@@ -54,21 +54,23 @@ TESTS_MMG_TETGEN = freevol_advection_primal/freevol_advectionS.edp \
 	freevol_igd_primal/freevol_igdS.edp \
 	freevol_swtopo_primal/freevol_swtopoS.edp
 
+# the examples which need UMFPACK (sparsesolver: GMRES without UMFPACK, which does not converge here)
+TESTS_UMFPACK = freevol_bbm1d.edp \
+	freevol_bbm2d.edp \
+	freevol_bbm2d_circle.edp \
+	freevol_euler2d.edp \
+	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp \
+	freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \
+	freevol_euler_primal/freevol_euler2d_with_viscosity_adapt.edp
+
 TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_advection_primal/freevol_advection1d_periodic_adapt.edp \
 	freevol_advection_primal/freevol_advection2d.edp \
 	freevol_advection_primal/freevol_advection2d_periodic_adapt.edp \
 	freevol_advection_primal/freevol_advection3d.edp \
-	freevol_bbm1d.edp \
-	freevol_bbm2d.edp \
-	freevol_bbm2d_circle.edp \
 	freevol_euler1d.edp \
-	freevol_euler2d.edp \
 	freevol_euler3d.edp \
-	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp \
-	freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \
 	freevol_euler_primal/freevol_euler1d_without_viscosity_adapt.edp \
-	freevol_euler_primal/freevol_euler2d_with_viscosity_adapt.edp \
 	freevol_euler_primal/freevol_euler2d_without_viscosity_adapt.edp \
 	freevol_igd_primal/freevol_igd1d.edp \
 	freevol_igd_primal/freevol_igd1d_periodic_adapt.edp \
@@ -81,7 +83,11 @@ TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_swtopo_primal/freevol_swtopo2d_periodic_adapt.edp \
 	freevol_swtopo_primal/freevol_swtopo3d.edp
 
-TESTS = $(TESTS_SEQ) $(TESTS_MMG) $(TESTS_MMG_TETGEN) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
+TESTS = $(TESTS_SEQ) $(TESTS_UMFPACK) $(TESTS_MMG) $(TESTS_MMG_TETGEN) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
+
+if UMFPACK
+CONDITIONAL_UMFPACK = $(TESTS_UMFPACK)
+endif UMFPACK
 
 if MMG
 CONDITIONAL_MMG = $(TESTS_MMG)
@@ -100,7 +106,7 @@ endif PARMMG
 endif PETSC
 endif MPI
 
-LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
+LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_UMFPACK) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
 EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_igd_primal/*.edp freevol_igd_primal/*.idp \
 	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \

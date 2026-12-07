@@ -43,18 +43,20 @@ TESTS_MMG_TETGEN = freevol_advection_dual/freevol_advectiondmS.edp \
 	freevol_swtopo_dual/freevol_swtopodmS.edp \
 	test_P0dualS.edp
 
+# the examples which need UMFPACK (sparsesolver: GMRES without UMFPACK, which does not converge here)
+TESTS_UMFPACK = freevol_eulerdm.edp \
+	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_adapt.edp \
+	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_exact_adapt.edp \
+	freevol_euler_dual/freevol_eulerdm2d_with_viscosity_adapt.edp
+
 TESTS_SEQ = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_advection_dual/freevol_advectiondm1d_periodic_adapt.edp \
 	freevol_advection_dual/freevol_advectiondm2d.edp \
 	freevol_advection_dual/freevol_advectiondm2d_periodic_adapt.edp \
 	freevol_advection_dual/freevol_advectiondm3d.edp \
-	freevol_eulerdm.edp \
 	freevol_eulerdm1d.edp \
 	freevol_eulerdm3d.edp \
-	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_adapt.edp \
-	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_exact_adapt.edp \
 	freevol_euler_dual/freevol_eulerdm1d_without_viscosity_adapt.edp \
-	freevol_euler_dual/freevol_eulerdm2d_with_viscosity_adapt.edp \
 	freevol_euler_dual/freevol_eulerdm2d_without_viscosity_adapt.edp \
 	freevol_igd_dual/freevol_igddm1d.edp \
 	freevol_igd_dual/freevol_igddm1d_periodic_adapt.edp \
@@ -70,7 +72,11 @@ TESTS_SEQ = freevol_advection_dual/freevol_advectiondm1d.edp \
 	test_meshD.edp \
 	testdualmesh.edp
 
-TESTS = $(TESTS_SEQ) $(TESTS_MMG) $(TESTS_MMG_TETGEN)
+TESTS = $(TESTS_SEQ) $(TESTS_UMFPACK) $(TESTS_MMG) $(TESTS_MMG_TETGEN)
+
+if UMFPACK
+CONDITIONAL_UMFPACK = $(TESTS_UMFPACK)
+endif UMFPACK
 
 if MMG
 CONDITIONAL_MMG = $(TESTS_MMG)
@@ -79,7 +85,7 @@ CONDITIONAL_MMG_TETGEN = $(TESTS_MMG_TETGEN)
 endif TETGEN
 endif MMG
 
-LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN)
+LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_UMFPACK) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN)
 
 EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_igd_dual/*.edp freevol_igd_dual/*.idp \
 	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_adapt.edp freevol_euler_dual/freevol_eulerdm1d_with_viscosity_exact_adapt.edp \
