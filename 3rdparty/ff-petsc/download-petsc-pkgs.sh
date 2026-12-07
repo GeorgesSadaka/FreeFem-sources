@@ -29,25 +29,25 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/petsc-pkgs.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/empty"
 
-# the configure options, without those which would change the download folder or the PETSc build folder;
+# only the --download-* options: the list of PETSc depends on them only, and the other options may be checked
+# when they are read (e.g. --with-blaslapack-dir=<real install> of the complex configure: a nonexistent folder
+# before the build of the real version stops the configure);
 # the SLEPc packages (--download-X inside --download-slepc-configure-arguments) are kept apart
 args=()
 slepc_pkgs=""
 for a in "$@"; do
   case $a in
-    --with-packages-download-dir=*|PETSC_ARCH=*|--prefix=*) ;;
     --download-slepc-configure-arguments=*)
       for b in ${a#--download-slepc-configure-arguments=}; do
         case $b in --download-*) slepc_pkgs="$slepc_pkgs ${b#--download-}" ;; esac
-      done
-      args+=("$a") ;;
-    *) args+=("$a") ;;
+      done ;;
+    --download-*) args+=("$a") ;;
   esac
 done
-case " ${args[*]} " in
-  *" --download-"*) ;;
-  *) echo "download-petsc-pkgs: no --download-* option, nothing to download"; exit 0 ;;
-esac
+if [ ${#args[@]} -eq 0 ]; then
+  echo "download-petsc-pkgs: no --download-* option, nothing to download"
+  exit 0
+fi
 
 # 1. the list of PETSc: "name ['git clone URL', 'URL', ...]" for each package missing in the empty folder
 (cd "$srcdir" && "$python" ./configure "${args[@]}" --with-packages-download-dir="$tmp/empty" \
