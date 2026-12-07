@@ -105,12 +105,37 @@ jobs:
           ./configure --enable-download ${{ steps.flags.outputs.configure-flags }} \
           --prefix="$INSTALL_DIR"
 
-      - name: PETSc
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+        # all the archives of the external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc,
+        # which then does not use the network (this step fails if an archive cannot be downloaded)
+      - name: Download PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true'
         run: |
           ./3rdparty/getall -a -o PETSc
           cd 3rdparty/ff-petsc
-          sudo make petsc-slepc
+          make petsc-pkgs
+
+      - name: Save PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.petsc_pkg
+          key: ${{ steps.cache-petsc-pkg.outputs.cache-primary-key }}
+
+      - name: PETSc
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
+          cd 3rdparty/ff-petsc
+          make petsc-slepc
           cd -
           ./reconfigure
 
@@ -220,10 +245,35 @@ jobs:
           ./configure --enable-download ${{ matrix.cfg.opts }} \
           --prefix="${HOME}/freefem"
 
-      - name: PETSc
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+        # all the archives of the external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc,
+        # which then does not use the network (this step fails if an archive cannot be downloaded)
+      - name: Download PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true'
         run: |
           ./3rdparty/getall -a -o PETSc
+          cd 3rdparty/ff-petsc
+          make petsc-pkgs
+
+      - name: Save PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.petsc_pkg
+          key: ${{ steps.cache-petsc-pkg.outputs.cache-primary-key }}
+
+      - name: PETSc
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
           cd 3rdparty/ff-petsc
           make petsc-slepc
           cd -

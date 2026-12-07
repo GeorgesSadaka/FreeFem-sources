@@ -59,7 +59,7 @@ PETSC_DOWNLOAD_C := --with-metis-dir=$(DIR_INSTALL_REAL) \
 PETSC_DOWNLOAD := --download-metis --download-ptscotch \
 		--download-hypre --download-parmetis \
 		--download-superlu --download-suitesparse --download-tetgen \
-		--download-gsl=https://mirrors.kernel.org/gnu/gsl/gsl-2.8.tar.gz
+		--download-gsl
 ifneq ($(TOOL_DYLIB_mmg),)
 PETSC_DOWNLOAD += --download-mmg
 PETSC_DOWNLOAD_C += --with-mmg-dir=$(DIR_INSTALL_REAL)
@@ -111,7 +111,7 @@ endif
 endif
 
 ifeq ($(WIN32DLLTARGET),)
-PETSC_DOWNLOAD += --download-bison=https://mirrors.kernel.org/gnu/bison/bison-3.8.2.tar.gz
+PETSC_DOWNLOAD += --download-bison
 ifneq ($(FC),)
 ifneq ($(wildcard ~/.petsc_pkg),)
 PETSC_DOWNLOAD += --download-slepc-configure-arguments="--download-arpack --with-packages-download-dir=~/.petsc_pkg"
@@ -181,6 +181,13 @@ else
 endif
 
 petsc-slepc: Makefile.inc dir-install WHERE-all
+
+# download the external packages of PETSc and SLEPc into ~/.petsc_pkg (then the configure of PETSc does not use
+# the network): the packages of the real and of the complex configure, see download-petsc-pkgs.sh
+petsc-pkgs: Makefile.inc $(SRCDIR)/tag-tar
+	./download-petsc-pkgs.sh $(SRCDIR) $(FLAGS_CONF_PETSC_REAL)
+	./download-petsc-pkgs.sh $(SRCDIR) $(FLAGS_CONF_PETSC_COMPLEX)
+
 recompile: recompile-real recompile-complex
 recompile-real:
 	-rm */tag-make-real
