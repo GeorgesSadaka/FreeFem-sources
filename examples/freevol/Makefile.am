@@ -42,14 +42,23 @@ TESTS_DDM_PARMMG = freevol_advection_primal/freevol_advection3d_ddm_periodic_ada
 	freevol_swtopo_primal/freevol_swtopo3d_ddm_periodic_adaptddm.edp \
 	freevol_swtopo_primal/freevol_swtopoS_ddm_periodic_adaptddm.edp
 
+# the examples which need the plugin mmg (mmg3d, mmgs), and also tetgen (the surfaces: Sphere of MeshSurface.idp)
+TESTS_MMG = freevol_advection_primal/freevol_advection3d_periodic_adapt.edp \
+	freevol_advection_primal/freevol_advectionS_periodic_adapt.edp \
+	freevol_igd_primal/freevol_igd3d_periodic_adapt.edp \
+	freevol_igd_primal/freevol_igdS_periodic_adapt.edp \
+	freevol_swtopo_primal/freevol_swtopo3d_periodic_adapt.edp \
+	freevol_swtopo_primal/freevol_swtopoS_periodic_adapt.edp
+
+TESTS_MMG_TETGEN = freevol_advection_primal/freevol_advectionS.edp \
+	freevol_igd_primal/freevol_igdS.edp \
+	freevol_swtopo_primal/freevol_swtopoS.edp
+
 TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_advection_primal/freevol_advection1d_periodic_adapt.edp \
 	freevol_advection_primal/freevol_advection2d.edp \
 	freevol_advection_primal/freevol_advection2d_periodic_adapt.edp \
 	freevol_advection_primal/freevol_advection3d.edp \
-	freevol_advection_primal/freevol_advection3d_periodic_adapt.edp \
-	freevol_advection_primal/freevol_advectionS.edp \
-	freevol_advection_primal/freevol_advectionS_periodic_adapt.edp \
 	freevol_bbm1d.edp \
 	freevol_bbm2d.edp \
 	freevol_bbm2d_circle.edp \
@@ -66,19 +75,21 @@ TESTS_SEQ = freevol_advection_primal/freevol_advection1d.edp \
 	freevol_igd_primal/freevol_igd2d.edp \
 	freevol_igd_primal/freevol_igd2d_periodic_adapt.edp \
 	freevol_igd_primal/freevol_igd3d.edp \
-	freevol_igd_primal/freevol_igd3d_periodic_adapt.edp \
-	freevol_igd_primal/freevol_igdS.edp \
-	freevol_igd_primal/freevol_igdS_periodic_adapt.edp \
 	freevol_swtopo_primal/freevol_swtopo1d.edp \
 	freevol_swtopo_primal/freevol_swtopo1d_periodic_adapt.edp \
 	freevol_swtopo_primal/freevol_swtopo2d.edp \
 	freevol_swtopo_primal/freevol_swtopo2d_periodic_adapt.edp \
-	freevol_swtopo_primal/freevol_swtopo3d.edp \
-	freevol_swtopo_primal/freevol_swtopo3d_periodic_adapt.edp \
-	freevol_swtopo_primal/freevol_swtopoS.edp \
-	freevol_swtopo_primal/freevol_swtopoS_periodic_adapt.edp
+	freevol_swtopo_primal/freevol_swtopo3d.edp
 
-TESTS = $(TESTS_SEQ) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
+TESTS = $(TESTS_SEQ) $(TESTS_MMG) $(TESTS_MMG_TETGEN) $(TESTS_DDM) $(TESTS_DDM_PARMMG)
+
+if MMG
+CONDITIONAL_MMG = $(TESTS_MMG)
+if TETGEN
+CONDITIONAL_MMG_TETGEN = $(TESTS_MMG_TETGEN)
+endif TETGEN
+endif MMG
+
 
 if MPI
 if PETSC
@@ -89,7 +100,7 @@ endif PARMMG
 endif PETSC
 endif MPI
 
-LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
+LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN) $(CONDITIONAL_DDM) $(CONDITIONAL_DDM_PARMMG)
 
 EXTRA_DIST = *.edp freevol_advection_primal/*.edp freevol_igd_primal/*.edp freevol_igd_primal/*.idp \
 	freevol_euler_primal/freevol_euler1d_with_viscosity_adapt.edp freevol_euler_primal/freevol_euler1d_with_viscosity_exact_adapt.edp \

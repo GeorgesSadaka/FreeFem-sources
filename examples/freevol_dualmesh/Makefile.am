@@ -29,14 +29,25 @@ all-local: all.edp freefem++.pref
 # shallow water ones in freevol_swtopo_dual/;
 # the parallel examples *_ddm.edp are run with ff-mpirun (not in make check); the long ones are shortened by a line
 # // PARAM -Tf ... (bin/test-driver-ff)
-TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
+# the examples which need the plugin mmg (mmg3d, mmgs), and also tetgen (the surfaces: Sphere of MeshSurface.idp)
+TESTS_MMG = freevol_advection_dual/freevol_advectiondm3d_periodic_adapt.edp \
+	freevol_advection_dual/freevol_advectiondmS_periodic_adapt.edp \
+	freevol_igd_dual/freevol_igddm3d_periodic_adapt.edp \
+	freevol_igd_dual/freevol_igddmS_periodic_adapt.edp \
+	freevol_swtopo_dual/freevol_swtopodm3d_periodic_adapt.edp \
+	freevol_swtopo_dual/freevol_swtopodmS_periodic_adapt.edp
+
+TESTS_MMG_TETGEN = freevol_advection_dual/freevol_advectiondmS.edp \
+	freevol_gasdmS.edp \
+	freevol_igd_dual/freevol_igddmS.edp \
+	freevol_swtopo_dual/freevol_swtopodmS.edp \
+	test_P0dualS.edp
+
+TESTS_SEQ = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_advection_dual/freevol_advectiondm1d_periodic_adapt.edp \
 	freevol_advection_dual/freevol_advectiondm2d.edp \
 	freevol_advection_dual/freevol_advectiondm2d_periodic_adapt.edp \
 	freevol_advection_dual/freevol_advectiondm3d.edp \
-	freevol_advection_dual/freevol_advectiondm3d_periodic_adapt.edp \
-	freevol_advection_dual/freevol_advectiondmS.edp \
-	freevol_advection_dual/freevol_advectiondmS_periodic_adapt.edp \
 	freevol_eulerdm.edp \
 	freevol_eulerdm1d.edp \
 	freevol_eulerdm3d.edp \
@@ -45,29 +56,30 @@ TESTS = freevol_advection_dual/freevol_advectiondm1d.edp \
 	freevol_euler_dual/freevol_eulerdm1d_without_viscosity_adapt.edp \
 	freevol_euler_dual/freevol_eulerdm2d_with_viscosity_adapt.edp \
 	freevol_euler_dual/freevol_eulerdm2d_without_viscosity_adapt.edp \
-	freevol_gasdmS.edp \
 	freevol_igd_dual/freevol_igddm1d.edp \
 	freevol_igd_dual/freevol_igddm1d_periodic_adapt.edp \
 	freevol_igd_dual/freevol_igddm2d.edp \
 	freevol_igd_dual/freevol_igddm2d_periodic_adapt.edp \
 	freevol_igd_dual/freevol_igddm3d.edp \
-	freevol_igd_dual/freevol_igddm3d_periodic_adapt.edp \
-	freevol_igd_dual/freevol_igddmS.edp \
-	freevol_igd_dual/freevol_igddmS_periodic_adapt.edp \
 	freevol_swtopo_dual/freevol_swtopodm1d.edp \
 	freevol_swtopo_dual/freevol_swtopodm1d_periodic_adapt.edp \
 	freevol_swtopo_dual/freevol_swtopodm2d.edp \
 	freevol_swtopo_dual/freevol_swtopodm2d_periodic_adapt.edp \
 	freevol_swtopo_dual/freevol_swtopodm3d.edp \
-	freevol_swtopo_dual/freevol_swtopodm3d_periodic_adapt.edp \
-	freevol_swtopo_dual/freevol_swtopodmS.edp \
-	freevol_swtopo_dual/freevol_swtopodmS_periodic_adapt.edp \
 	test_P0dual.edp \
-	test_P0dualS.edp \
 	test_meshD.edp \
 	testdualmesh.edp
 
-LIST_CONDITIONAL = $(TESTS)
+TESTS = $(TESTS_SEQ) $(TESTS_MMG) $(TESTS_MMG_TETGEN)
+
+if MMG
+CONDITIONAL_MMG = $(TESTS_MMG)
+if TETGEN
+CONDITIONAL_MMG_TETGEN = $(TESTS_MMG_TETGEN)
+endif TETGEN
+endif MMG
+
+LIST_CONDITIONAL = $(TESTS_SEQ) $(CONDITIONAL_MMG) $(CONDITIONAL_MMG_TETGEN)
 
 EXTRA_DIST = *.edp freevol_advection_dual/*.edp freevol_igd_dual/*.edp freevol_igd_dual/*.idp \
 	freevol_euler_dual/freevol_eulerdm1d_with_viscosity_adapt.edp freevol_euler_dual/freevol_eulerdm1d_with_viscosity_exact_adapt.edp \
