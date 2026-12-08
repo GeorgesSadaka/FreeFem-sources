@@ -52,6 +52,8 @@ jobs:
 
     name: Ubuntu ${{ matrix.version }} with ${{ matrix.build_type }} \
             - ${{ github.workflow }}
+    permissions:
+      contents: write # develop pre-release
     env:
       INSTALL_DIR: /usr/local
     runs-on: ubuntu-${{ matrix.version }}
@@ -179,6 +181,35 @@ jobs:
           name: install_tree_${{ matrix.version }}
           path: install_tree.tar.gz
           retention-days: 1
+
+        # develop pre-release (fork only): the .deb of this Ubuntu version, as soon as this job has finished
+      - name: Package .deb for the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        run: |
+          VERSION=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          STAGING=${{ github.workspace }}/develop_staging
+          mkdir -p "$STAGING$INSTALL_DIR"
+          sudo make install DESTDIR="$STAGING"
+          sudo cp -r "$INSTALL_DIR/ff-petsc" "$STAGING$INSTALL_DIR"
+          bash etc/actions/releases/package_deb_ubuntu.sh "$STAGING$INSTALL_DIR" "$VERSION"
+          for f in FreeFEM-"$VERSION"-*.deb; do mv "$f" "${f/FreeFEM-$VERSION-/FreeFEM-$VERSION-develop-}"; done
+          ls -l FreeFEM-*-develop-*.deb
+
+      - name: Upload .deb to the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # the pre-release develop-latest: created by the first job, its tag moved to the tested commit
+          if ! gh release view develop-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release create develop-latest -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "FreeFEM develop (latest build)" \
+              --notes "Packages built automatically from the develop branch, replaced after each push on develop: not an official release." \
+              || gh release view develop-latest -R "$REPO" > /dev/null
+          fi
+          gh api -X PATCH "repos/$REPO/git/refs/tags/develop-latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload develop-latest FreeFEM-*-develop-*.deb -R "$REPO" --clobber
 
   macos:
     if: ${{ inputs.skip_macos == false }}

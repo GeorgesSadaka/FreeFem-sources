@@ -8,6 +8,9 @@
 # of SLEPc (e.g. ARPACK, from --download-slepc-configure-arguments) are read in the SLEPc archive.
 # Each package is tried on all its URLs (those of PETSc, then the mirrors of mirror_urls), with several attempts
 # for each URL; an archive is kept only if it can be read by tar.
+# A package given with its URL (--download-X=https://..., e.g. the patched MUMPS of FreeFEM on Windows) is downloaded
+# from this URL only, and saved under the name PETSc looks for: with the download folder, PETSc replaces
+# --download-X=<URL> by the archive it finds there.
 #
 # usage: download-petsc-pkgs.sh <PETSc source folder> <PETSc configure options...>
 #   (make petsc-pkgs gives the options of the real and of the complex configure)
@@ -35,12 +38,17 @@ mkdir -p "$tmp/empty"
 # the SLEPc packages (--download-X inside --download-slepc-configure-arguments) are kept apart
 args=()
 slepc_pkgs=""
+: > "$tmp/explicit.txt"
 for a in "$@"; do
   case $a in
     --download-slepc-configure-arguments=*)
       for b in ${a#--download-slepc-configure-arguments=}; do
         case $b in --download-*) slepc_pkgs="$slepc_pkgs ${b#--download-}" ;; esac
       done ;;
+    --download-*=http://*|--download-*=https://*)
+      b=${a#--download-}
+      echo "${b%%=*} ${b#*=}" >> "$tmp/explicit.txt"
+      args+=("$a") ;;
     --download-*) args+=("$a") ;;
   esac
 done
@@ -62,7 +70,7 @@ fi
 
 # 2. for each package: the archive name looked for by PETSc (name-FILENAME of its first tarball URL) and the URLs
 #    to try (the tarball URLs of PETSc, then mirrors); git URLs are skipped (an archive is needed)
-"$python" - "$tmp/list.txt" > "$tmp/todo.txt" <<'EOF'
+"$python" - "$tmp/list.txt" "$tmp/explicit.txt" > "$tmp/todo.txt" <<'EOF'
 import ast, os, re, sys
 
 def mirror_urls(url):
@@ -78,6 +86,10 @@ def mirror_urls(url):
                 extra.append('https://' + host + '/gnu/' + m.group(2))
     return extra
 
+# the packages given with their URL on the command line: this URL only
+explicit = dict(l.split(None, 1) for l in open(sys.argv[2]).read().split('\n') if l.strip())
+explicit = {k: v.strip() for k, v in explicit.items()}
+
 for line in open(sys.argv[1]):
     m = re.match(r'^(\S+) (\[.*\])\s*$', line)
     if not m:
@@ -87,9 +99,12 @@ for line in open(sys.argv[1]):
     if not tarballs:
         print('ERROR', name, 'no tarball URL in', urls)
         continue
-    todo = list(tarballs)
-    for u in tarballs:
-        todo += [e for e in mirror_urls(u) if e not in todo]
+    if name in explicit:
+        todo = [explicit[name]]
+    else:
+        todo = list(tarballs)
+        for u in tarballs:
+            todo += [e for e in mirror_urls(u) if e not in todo]
     print(name, name + '-' + os.path.basename(tarballs[0]), ' '.join(todo))
 EOF
 

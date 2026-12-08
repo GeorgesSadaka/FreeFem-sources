@@ -46,6 +46,8 @@ jobs:
 
   get_deb_packages:
     needs: set_versions
+    permissions:
+      contents: write
     uses: ./.github/workflows/release_deb.yml
     with:
       release_version: ${{ needs.set_versions.outputs.ff_version }}
@@ -53,6 +55,8 @@ jobs:
 
   get_exe_packages:
     needs: set_versions
+    permissions:
+      contents: write
     uses: ./.github/workflows/full-msmpi.yml
     with:
       release_version: ${{ needs.set_versions.outputs.ff_version }}

@@ -17,6 +17,8 @@ on:
 
 jobs:
   build_freefem_ubuntu:
+    permissions:
+      contents: write
     uses: ./.github/workflows/full-mpich.yml
     with:
       ubuntu_versions: ${{ inputs.ubuntu_versions }}
