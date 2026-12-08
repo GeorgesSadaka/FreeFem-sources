@@ -310,30 +310,40 @@ static void ffPrintVars(Stack stack)
 void RunPauseConsole(Stack stack, Block *capturedBlock)
 {
   extern void ff_finalize(); // see lg.ypp: runs the AtEnd hooks (e.g. fingraphique)
-  if (mpirank==0)
+  // the commands of the console: written at each opening (pause() or Ctrl-C), just above the first prompt, and by
+  // the command keys; the variables only on demand (vars)
+  auto keys = [](){ if (mpirank==0)
     cout << "\n-- pause() : FreeFEM debug console -- type one FreeFEM "
          << "statement per line (ending in ';'), 'resume' alone to "
          << "continue the script, 'vars' alone to list the script's "
-         << "variables, or 'kill' alone to end FreeFEM --" << endl;
-  // Show the variables right away, as if `vars` had been typed.
-  if (mpirank==0) cout << "variables:" << endl;
-  ffPrintVars(stack);
+         << "variables, or 'kill' alone to end FreeFEM --" << endl; };
+  keys();
   string line;
   while (true)
   {
     if (mpirank==0) cout << "pause> " << flush;
-    if (!std::getline(cin,line)) break; // EOF (Ctrl-D)
+    // the keyboard is read on the process 0 only (mpiexec gives the input to the process 0): its line is sent to all
+    // the processes, so they all execute it, resume or end together (otherwise the other processes, reading an empty
+    // input, left the console at once and the script stayed blocked after resume)
+    bool ok = true;
+    if (mpirank==0) ok = (bool) std::getline(cin,line);
+    if (ffapi::mpi_bcast_line) ffapi::mpi_bcast_line(line, ok);
+    if (!ok) break; // EOF (Ctrl-D)
     size_t b = line.find_first_not_of(" \t\r");
     if (b==string::npos) continue; // blank line: keep prompting
     size_t e = line.find_last_not_of(" \t\r");
     string trimmed = line.substr(b,e-b+1);
-    if (trimmed=="resume" || trimmed=="resume;") break;
-    if (trimmed=="kill" || trimmed=="kill;") {
+    // a command typed with a ';' or a ':' after it (as written in the list of the commands): the same command
+    string cmd = trimmed;
+    while (!cmd.empty() && (cmd.back()==';' || cmd.back()==':' || cmd.back()==' ' || cmd.back()=='\t')) cmd.pop_back();
+    if (cmd=="resume") break;
+    if (cmd=="kill") {
       if (mpirank==0) cout << "-- kill: ending FreeFEM --" << endl;
       ff_finalize();
-      exit(1);
+      exit(0); // a stop asked by the user, not an error (a nonzero code made mpiexec report a failure)
     }
-    if (trimmed=="vars" || trimmed=="vars;") { ffPrintVars(stack); continue; }
+    if (cmd=="vars") { if (mpirank==0) cout << "variables:" << endl; ffPrintVars(stack); continue; }
+    if (cmd=="keys") { keys(); continue; }
 
     ff_pauseNestedFather = capturedBlock;
     ff_pauseNestedStack  = stack;
@@ -671,7 +681,9 @@ void ff_dbg_statement(Stack s,int fid,int lo,int hi,int gaplo,bool nested) {
     dbgStarted=true;
     if (!dbgConnect()) { ff_dbg_active=false; return; }
     dbgStopAt("entry");
-    return;
+    // The breakpoints arrive during the entry stop: after a "go", still test
+    // them on this first statement (a step already stops at the next one).
+    if (dbgMode!=DBG_RUN) return;
   }
   const char *reason=nullptr;
   const set<int> *b=dbgFiles[fid].bps;

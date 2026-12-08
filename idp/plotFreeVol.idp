@@ -109,40 +109,25 @@ macro plotFreeVol1d(Th,H,zb,OPT){
 }//
 
 // plotFreeVol1dDual(Th, H, zb, {options of plot}): the same for the finite volumes on the dual mesh of the meshL Th
-// (meshdualL, the unknowns P1 on Th: one value by vertex = by control volume): the water and the ground are stairs,
-// one step by control volume, from the middle of the segment on the left of the vertex to the middle of the one on
-// its right (the ends of Th at the ends)
-// fv1Stairs(Th, V, X1, Z1): the points of the stairs of V (P1 on Th), x increasing (a vertical step only between
-// two different values)
-NewMacro fv1Stairs(Th, V, X1, Z1)
+// (meshdualL, the unknowns P1 on Th: one value by vertex = by control volume): the water and the ground are the P1
+// lines through the values at the vertices (more readable than stairs, one step by control volume)
+// fv1Line(Th, V, X1, Z1): the points of the line of V (P1 on Th), x increasing (the vertices of Th)
+NewMacro fv1Line(Th, V, X1, Z1)
 {
   int nv = Th.nv;
-  real[int] xs(nv), vs(nv);
+  real[int] xs(nv);
   int[int] ps(nv);
   for (int i = 0; i < nv; i++) { xs[i] = Th(i).x; ps[i] = i; }
   sort(xs, ps);// the vertices along x
-  for (int i = 0; i < nv; i++) vs[i] = V[][ps[i]];
-  // a vertical step only above 1e-6 of the size of the figure (x and values): the smaller steps would be edges of
-  // length 0 for buildmesh (border points closer than 1e-7 of the diameter)
-  real sc = max(max(vs.max - vs.min, xs[nv-1] - xs[0]), 1.e-30);
-  real[int] X(2*nv), Z(2*nv);
-  int n = 0;
-  X[n] = xs[0]; Z[n] = vs[0]; n++;
-  for (int i = 0; i < nv-1; i++) {
-    real m = (xs[i] + xs[i+1])/2;
-    X[n] = m; Z[n] = vs[i]; n++;
-    if (abs(vs[i+1] - vs[i]) > 1.e-6*sc) { X[n] = m; Z[n] = vs[i+1]; n++; }
-  }
-  X[n] = xs[nv-1]; Z[n] = vs[nv-1]; n++;
-  X1.resize(n); Z1.resize(n);
-  X1 = X(0:n-1); Z1 = Z(0:n-1);
+  X1.resize(nv); Z1.resize(nv);
+  for (int i = 0; i < nv; i++) { X1[i] = xs[i]; Z1[i] = V[][ps[i]]; }
 } EndMacro
 macro plotFreeVol1dDual(Th,H,zb,OPT){
   fespace fv1Ph1(Th,P1);
   fv1Ph1 fv1E=H+zb, fv1Z=zb;
   real[int] fv1Xw(1), fv1Zw(1), fv1Xg(1), fv1Zg(1);
-  { fv1Stairs(Th, fv1E, fv1Xw, fv1Zw) }
-  { fv1Stairs(Th, fv1Z, fv1Xg, fv1Zg) }
+  { fv1Line(Th, fv1E, fv1Xw, fv1Zw) }
+  { fv1Line(Th, fv1Z, fv1Xg, fv1Zg) }
   if(!fv1init1) { fv1zbot=fv1Zg.min-0.25*(fv1Zw.max-fv1Zg.min+1.e-10); fv1init1=true; }
   mesh fv1Sw, fv1Sg;
   { fv1FermeturePts(fv1Xw, fv1Zw, fv1zbot, fv1Sw) }

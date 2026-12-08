@@ -34,6 +34,7 @@
 #endif
 
 #include <complex>
+#include <csignal>
 #include "AFunction.hpp"
 #include <cstdarg>
 #include <cstring>
@@ -840,7 +841,17 @@ AnyType ListOfInst::operator()(Stack s) const {
                 ff_ctrlCRequested=0;
                 RunPauseConsole(s,ff_dbg_rootBlock); // see AFunction.hpp
             }
+            if (!ff_sigintHandler) { // the first statement: the handler set by main (signalInterruptHandler, lg.ypp)
+                ff_sigintHandler = signal(SIGINT, SIG_IGN);
+                signal(SIGINT, ff_sigintHandler);
+#ifndef _WIN32
+                // SIGUSR1: the Ctrl-C relayed by ff-mpirun to the FreeFEM processes (no library uses it; a SIGINT
+                // could reach a thread of MPI during a call to mmg and end the program)
+                signal(SIGUSR1, ff_sigintHandler);
+#endif
+            }
             r=(*list[i])(s);
+            signal(SIGINT, ff_sigintHandler); // a library may have replaced it (see error.hpp)
 	    sptr->clean(); // modif FH mars 2006  clean Ptr
 	    s1=CPUtime();
 	    if (showCPU)

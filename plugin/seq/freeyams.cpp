@@ -846,6 +846,7 @@ AnyType yams_Op_meshS::operator( )(Stack stack) const {
   }
 
   int infondang = 0, infocc = 0;
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int res = yams_main(yamsmesh, intopt, fopt, infondang, infocc);
   if (verbosity > 10) cout << " yamsmesh->dim " << yamsmesh->dim << endl;
 
@@ -1194,6 +1195,7 @@ AnyType yams_Op_mesh3::operator( )(Stack stack) const {
   }
 
   int infondang = 0, infocc = 0;
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int res = yams_main(yamsmesh, intopt, fopt, infondang, infocc);
   if (verbosity > 10) cout << " yamsmesh->dim " << yamsmesh->dim << endl;
 

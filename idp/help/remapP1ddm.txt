@@ -27,4 +27,4 @@ remapP1ddm(Tho, uo[], Do[], Th, Dn[], u[]) for meshS (after parmmgs, Dn =
   2 discrete surfaces have different areas): the mass is exact and H + zb
   stays constant (a lake at rest stays at rest).
   Several fields between the same meshes: remapP1ddmBuild, remapP1ddmApply,
-  remapP1ddmFree. See examples/freevol_dualmesh/freevol_*_dual/*_ddm_periodic_adaptddm.edp.
+  remapP1ddmFree. See examples/freevol_dualmesh/freevol_*/*_periodic_adapt_ddm.edp.

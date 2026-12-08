@@ -120,6 +120,10 @@ template<class D, class M> D *Dual_MeshN_set(D* const &pdm, const DualMeshOfN<M>
  if (sub) DualSubAgain(pdm);
  return pdm;
 }
+// Thstar.cvarea: the measures of the control volumes ([i]: the control volume of the vertex i), a view on the array
+// of the dual mesh (as dualmeshcvarea(a, Thstar), without a copy)
+template<class D> KN_<double> DualN_cvareaM(D* const pdm){ if (!pdm->dim) ExecError("meshdualL/meshdual3/meshdualS: the dual mesh is not built (builddualmesh)"); return pdm->cvvol; }
+KN_<double> Dual_Mesh_cvareaM(dualmesh* const pdm){ if (!pdm->cvarea) ExecError("meshdual: the dual mesh is not built (builddualmesh)"); return *(pdm->cvarea); }
 template<class D> long DualN_ncv(D* const pdm){ if (!pdm->dim) ExecError("meshdualL/meshdual3/meshdualS: the dual mesh is not built (builddualmesh)"); return pdm->nv; }
 template<class D> long DualN_npe(D* const pdm){ if (!pdm->dim) ExecError("meshdualL/meshdual3/meshdualS: the dual mesh is not built (builddualmesh)"); return pdm->npe; }
 template<class D> long DualN_nde(D* const pdm){ if (!pdm->dim) ExecError("meshdualL/meshdual3/meshdualS: the dual mesh is not built (builddualmesh)"); return pdm->nde; }
@@ -1533,6 +1537,9 @@ void Load_Init_fvdualmesh () {
     TheOperators->Add("<-", new OneOperator2_<dualmeshS *, dualmeshS *, DualMeshOfN<MeshS> >  (Dual_MeshN_init<dualmeshS,MeshS>));// meshdualS Thstar = builddualmesh(ThS);
     TheOperators->Add("=", new OneOperator2_<dualmeshS *, dualmeshS *, DualMeshOfN<MeshS> >  (Dual_MeshN_set<dualmeshS,MeshS>));
     Add< dualmeshL * >("ncv", ".", new OneOperator1<long, dualmeshL * const>  (DualN_ncv<dualmeshL>));
+    Add< dualmeshL * >("cvarea", ".", new OneOperator1<KN_<double>, dualmeshL * const>  (DualN_cvareaM<dualmeshL>));
+    Add< dualmesh3 * >("cvarea", ".", new OneOperator1<KN_<double>, dualmesh3 * const>  (DualN_cvareaM<dualmesh3>));
+    Add< dualmeshS * >("cvarea", ".", new OneOperator1<KN_<double>, dualmeshS * const>  (DualN_cvareaM<dualmeshS>));
     Add< dualmeshL * >("npe", ".", new OneOperator1<long, dualmeshL * const>  (DualN_npe<dualmeshL>));
     Add< dualmeshL * >("nde", ".", new OneOperator1<long, dualmeshL * const>  (DualN_nde<dualmeshL>));
     Add< dualmeshL * >("ndbe", ".", new OneOperator1<long, dualmeshL * const>  (DualN_ndbe<dualmeshL>));
@@ -1581,6 +1588,7 @@ void Load_Init_fvdualmesh () {
     Add< dualmesh * >("nde", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_nde));
     Add< dualmesh * >("ndv", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_ndv));
     Add< dualmesh * >("ncv", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_ncv));
+    Add< dualmesh * >("cvarea", ".", new OneOperator1<KN_<double>, dualmesh * const>  (Dual_Mesh_cvareaM));
     Add< dualmesh * >("ndbe", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_ndbe));
     Add< dualmesh * >("maxinterf", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_maxinterf));
     Global.Add("dualmeshdvxy", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_dvxy));

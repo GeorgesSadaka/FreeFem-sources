@@ -304,6 +304,23 @@ static  void ffapi_mpi_init(int &argc, char** &argv){
 #endif
   }
 
+static void ffapi_mpi_bcast_line(std::string &line, bool &ok){
+#ifndef FFLANG
+#ifdef PARALLELE
+    int init = 0, size = 1;
+    MPI_Initialized(&init);
+    if (!init) return;
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+    if (size < 2) return;
+    long n[2] = {ok ? 1 : 0, (long) line.size()};// from the process 0: read or not, the length
+    MPI_Bcast(n, 2, MPI_LONG, 0, MPI_COMM_WORLD);
+    ok = n[0] != 0;
+    line.resize(n[1]);
+    if (n[1] > 0) MPI_Bcast(&line[0], (int) n[1], MPI_CHAR, 0, MPI_COMM_WORLD);
+#endif
+#endif
+  }
+
 static  bool ffapi_protectedservermode(){
 #ifdef FFLANG
     return !options->LocalClient;
@@ -332,6 +349,7 @@ static  bool ffapi_protectedservermode(){
     ffapi::winbinmode = ffapi::ffapi_winbinmode;
     ffapi::mpi_init = ffapi::ffapi_mpi_init;
     ffapi::mpi_finalize = ffapi::ffapi_mpi_finalize;
+    ffapi::mpi_bcast_line = ffapi::ffapi_mpi_bcast_line;
     ffapi::protectedservermode = ffapi::ffapi_protectedservermode;
   }
 }

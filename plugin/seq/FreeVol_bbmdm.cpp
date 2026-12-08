@@ -14,9 +14,6 @@
 /* You should have received a copy of the GNU Lesser General Public License */
 /* along with FreeFEM. If not, see <http://www.gnu.org/licenses/>.          */
 /****************************************************************************/
-// Under Linux (with FreeFEM++), compile into a plugin with
-// ff-c++ -shared -fPIC FreeVol_bbmdm.cpp -I$FREEFEMPP_DIR/include -L$FREEFEMPP_DIR/lib FreeVol.so
-// or simply ff-c++ -shared -fPIC FreeVol_bbmdm.cpp FreeVol.so
 // SUMMARY : ...
 // LICENSE : LGPLv3
 // ORG     : LJLL Universite Pierre et Marie Curie, Paris, FRANCE
@@ -30,7 +27,7 @@
      E = [eta,u,v], F(E) = ((1+eta) u, eta + |u|^2/2, 0), G(E) = ((1+eta) v, 0, eta + |u|^2/2)
    this model gives R = div([F(E),G(E)]) by the finite volume method on the control volumes (fluxupdate): the
    script solves then A_BBM W = -R by P1 finite elements on the same mesh (the unknowns are P1: one value per
-   vertex = per control volume) and updates E (see the examples in freevol_dualmesh/freevol_bbm_dual)
+   vertex = per control volume) and updates E (see the examples in freevol_dualmesh/freevol_bbm)
    unknown E is P1 (one value by vertex), the control volumes are the cells of the dual mesh of the mesh of the
    unknowns, built in the script and given to fvscheme; the method is given by the type of the dual mesh:
    1D (meshL):  meshdualL Thstar = builddualmesh(Th), the median dual mesh, fvscheme FV(Thstar, [eta,u], eq="bbmdm", ...)

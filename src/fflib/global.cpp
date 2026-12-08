@@ -81,6 +81,7 @@ namespace ffapi {
 
     void (*mpi_init)(int &argc, char **& argv);
     void (*mpi_finalize)();
+    void (*mpi_bcast_line)(std::string &line, bool &ok);
 
     // Permanent server control
     // ------------------------
@@ -154,6 +155,7 @@ YYSTYPE *plglval;
 
  int TheCurrentLine=-1; // unset: by default
  volatile int ff_ctrlCRequested=0; // set by the SIGINT handler, see error.hpp
+ void (*ff_sigintHandler)(int)=0; // the SIGINT handler of FreeFEM, see error.hpp
 //int NbNewVarWithDel =0; // add FH sep 2016 (bof bof global variable not got but hard to set in E_F0 or C_F0
  long mpisize=0,mpirank=0;
 

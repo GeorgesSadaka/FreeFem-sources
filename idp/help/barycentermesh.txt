@@ -3,7 +3,8 @@ barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
   vertex i of Th1 is the barycenter of the element i of Th, so the values of
   a P0 function of Th are the values of a P1 function of Th1 at its first
   vertices, in the same order. For the coupling of the finite volumes (P0 on
-  Th) with finite elements (P1 on Th1), see freevol_bbm2d.edp.
+  Th) with finite elements (P1 on Th1), see freevol_euler2d_viscous.edp
+  (examples/freevol_primalmesh/freevol_euler: the viscous terms).
   The elements of Th1: label 0. The border of Th1: the labels of the border
   of Th. By default Th1 also has the vertices of the border of Th and covers
   Th (see below); addborder=0: Th1 stops at the barycenters of the elements
@@ -18,7 +19,9 @@ barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
     no border).
   meshS (surface): the polygon of the barycenters around each vertex of Th,
     cut in triangles, with the orientation of Th (a closed surface: no
-    border).
+    border). With the border: around a vertex a of the border the triangles
+    (a, 2 successive barycenters), and on each border edge (a, b) of Th the
+    triangle (a, b, the barycenter of its triangle).
   mesh3 (3D): the Delaunay triangulation of the barycenters (TetGen; the
     plugin tetgen is loaded by barycentermesh, no load in the script), with
     a condition on Th: no tetrahedron with 2 faces on the border,
@@ -32,7 +35,7 @@ barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
     structured meshes of cube; it depends on the numbering).
     The internal border faces of Th (interfaces between regions or between
     processes) are ignored.
-  The border of Th (mesh, meshL, mesh3; the default, addborder=1): after
+  The border of Th (mesh, meshL, meshS, mesh3; the default, addborder=1): after
     the barycenters (0..nt-1: the vertex i is the barycenter of the element
     i), the vertices of Th1 are the vertices of the border of Th; Th1
     covers Th and its border is the border of Th, with its labels. For
@@ -44,7 +47,7 @@ barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
   barycentermesh(Th, addborder=0): only the barycenters; Th1 stops at the
     barycenters of the elements of the border (u1[] = u[] for the whole
     arrays; natural conditions on the border of Th1).
-  barycentermesh(Th, owned=D[]) (mesh, mesh3; in parallel, the scripts with
+  barycentermesh(Th, owned=D[]) (mesh, meshS, mesh3; in parallel, the scripts with
     the two meshes): only the part of Th1 of the process. Th: the local
     mesh with its overlap, D (P0 on Th): 1 on the cells of the process (the
     partition of unity of a P0 Mat). An element of Th1 goes to the process

@@ -14,9 +14,6 @@
 /* You should have received a copy of the GNU Lesser General Public License */
 /* along with FreeFEM. If not, see <http://www.gnu.org/licenses/>.          */
 /****************************************************************************/
-// Under Linux (with FreeFEM++), compile into a plugin with
-// ff-c++ -shared -fPIC FreeVol_swtopo.cpp -I$FREEFEMPP_DIR/include -L$FREEFEMPP_DIR/lib FreeVol.so
-// or simply ff-c++ -shared -fPIC FreeVol_swtopo.cpp FreeVol.so
 // SUMMARY : ...
 // LICENSE : LGPLv3
 // ORG     : LJLL Universite Pierre et Marie Curie, Paris, FRANCE

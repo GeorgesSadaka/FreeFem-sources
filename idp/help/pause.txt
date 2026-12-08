@@ -1,0 +1,31 @@
+pause() : stops the script and opens the debug console in the terminal, at
+  the place of the call: the variables of the script are the ones of this
+  place. Ctrl-C during a computation does the same (the computation is
+  interrupted, not ended), as many times as needed; a Ctrl-C during a
+  remeshing (mmg3d, mmgs, parmmg3d, parmmgs, mshmet, yams) opens the console
+  after the call.
+  At each opening, the list of the commands, then the prompt pause>:
+    a FreeFEM statement (ending in ';') : executed at once on the variables
+      of the script (cout << u[].max << endl; , real a = 2*b; , plot(u); ...)
+    vars   : the variables of the script, with their type, and the value of
+             the int, real, bool and complex ones (not listed at the opening)
+    resume : continues the script
+    kill   : ends FreeFEM (exit code 0)
+    keys   : writes the list of the commands again
+    Ctrl-D : continues the script (end of the input)
+  A command may be followed by ';' or ':' (resume; , resume: ...).
+  In parallel (ff-mpirun): the console is on the process 0, its lines are
+  sent to all the processes (they all execute them, resume or end together).
+  ff-mpirun relays each Ctrl-C of the terminal to the FreeFEM processes (as
+  the signal SIGUSR1), so it can be used several times (mpirun alone aborts
+  at the second one); from another terminal, pkill -USR1 -f FreeFem++-mpi
+  does the same (all the processes: each one must open the console). To end
+  a blocked run: Ctrl-\ or kill.
+  Example: for (int i = 0; i < 100; i++) { ...; if (i == 50) pause(); }
+  Debugger of VS Code (not on Windows): with the debug adapter of FreeFEM
+  (it sets FF_DEBUG_SOCKET, the socket FreeFem++ connects to), breakpoints on
+  the lines of the .edp, F5 continues, F10 next statement, F11 into a func,
+  the variables in the panel, statements typed in the Debug Console. The
+  first stop is at the start of the script; a breakpoint on the first
+  statement is also taken after F5.
+  See help(help).

@@ -184,6 +184,7 @@ inline void MshmetM3Metric(const Mesh3 &Th, const KN< double > &tabsol, int nbso
   MSHMET_pMesh mshmetmesh = mesh3_to_MSHMET_pMesh(Th);
   MSHMET_pSol mshmetsol = sol_mshmet(3, Th.nv, nbsol, nbsol, typtab.data( ), tabsol);
   mshmetmesh->info.iso = iso ? 1 : 0;
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int res = mshmet::MSHMET_mshmet(intopt, fopt, mshmetmesh, mshmetsol);
   if (res > 0) {
     myMSHMET_free(mshmetmesh, mshmetsol);

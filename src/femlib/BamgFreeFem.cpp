@@ -53,6 +53,8 @@ using namespace std;
 #include "MeshPoint.hpp"
 #include "PlotStream.hpp"
 #include "BamgFreeFem.hpp"
+#include "libmeshb7.h"
+#include <cstring>
 #include <set>
 const Fem2D::Mesh *bamg2msh( bamg::Triangles* tTh,bool renumbering)
 {
@@ -1372,7 +1374,65 @@ const Fem2D::Mesh *  Triangulate( const  KN_<double> & xx,const  KN_<double> & y
     return m;
 
 }
+// The binary format .meshb (libMeshb, double precision) of a 2D mesh: the vertices (x, y, label), the triangles and
+// the boundary edges (vertices numbered from 1, label)
+static bool EndsWith(const string &s, const char *e) {
+  size_t l = strlen(e);
+  return s.size( ) >= l && s.compare(s.size( ) - l, l, e) == 0;
+}
+bool IsMeshb(const string &s) { return EndsWith(s, ".meshb"); }
+
+void SaveMeshb(const Fem2D::Mesh &Th, const string &filename) {
+  int64_t out = GmfOpenMesh(filename.c_str( ), GmfWrite, GmfDouble, 2);
+  if (!out) ExecError("savemesh: unable to open the file " + filename);
+  GmfSetKwd(out, GmfVertices, Th.nv);
+  for (int i = 0; i < Th.nv; i++) {
+    double x = Th(i).x, y = Th(i).y;
+    GmfSetLin(out, GmfVertices, x, y, (int)Th(i).lab);
+  }
+  GmfSetKwd(out, GmfTriangles, Th.nt);
+  for (int k = 0; k < Th.nt; k++) GmfSetLin(out, GmfTriangles, Th(k, 0) + 1, Th(k, 1) + 1, Th(k, 2) + 1, (int)Th[k].lab);
+  GmfSetKwd(out, GmfEdges, Th.neb);
+  for (int i = 0; i < Th.neb; i++)
+    GmfSetLin(out, GmfEdges, Th(Th.bedges[i][0]) + 1, Th(Th.bedges[i][1]) + 1, (int)Th.bedges[i].lab);
+  GmfCloseMesh(out);
+}
+
+const Fem2D::Mesh *ReadMeshb(const string &filename) {
+  using namespace Fem2D;
+  int ver, dim;
+  int64_t inm = GmfOpenMesh(filename.c_str( ), GmfRead, &ver, &dim);
+  if (!inm) ExecError("readmesh: unable to open the file " + filename);
+  if (dim != 2) { GmfCloseMesh(inm); ExecError("readmesh: the file " + filename + " is not a 2D mesh"); }
+  int nv = GmfStatKwd(inm, GmfVertices), nt = GmfStatKwd(inm, GmfTriangles), nbe = GmfStatKwd(inm, GmfEdges);
+  if (nv <= 0 || nt <= 0) { GmfCloseMesh(inm); ExecError("readmesh: no vertex or no triangle in " + filename); }
+  Vertex *v = new Vertex[nv];
+  Triangle *t = new Triangle[nt];
+  BoundaryEdge *b = new BoundaryEdge[nbe];
+  int iv[3], lab;
+  GmfGotoKwd(inm, GmfVertices);
+  for (int i = 0; i < nv; i++) {
+    if (ver < 2) { float x, y; GmfGetLin(inm, GmfVertices, &x, &y, &lab); v[i].x = x; v[i].y = y; }
+    else GmfGetLin(inm, GmfVertices, &v[i].x, &v[i].y, &lab);
+    v[i].lab = lab;
+  }
+  GmfGotoKwd(inm, GmfTriangles);
+  for (int k = 0; k < nt; k++) {
+    GmfGetLin(inm, GmfTriangles, &iv[0], &iv[1], &iv[2], &lab);
+    t[k].set(v, iv[0] - 1, iv[1] - 1, iv[2] - 1, lab);
+  }
+  if (nbe) GmfGotoKwd(inm, GmfEdges);
+  for (int i = 0; i < nbe; i++) {
+    GmfGetLin(inm, GmfEdges, &iv[0], &iv[1], &lab);
+    b[i].set(v, iv[0] - 1, iv[1] - 1, lab);
+  }
+  GmfCloseMesh(inm);
+  if (verbosity > 1) cout << "  -- readmesh " << filename << ": " << nv << " vertices, " << nt << " triangles, " << nbe << " boundary edges" << endl;
+  return new Mesh(nv, nt, nbe, v, t, b);
+}
+
 const Fem2D::Mesh *  ReadMeshbamg( string * const & s) {
+  if (IsMeshb(*s)) return ReadMeshb(*s);// the binary format of libMeshb
   using bamg::Triangles;
   Triangles * bTh= new Triangles(s->c_str());
  const Fem2D::Mesh * m=bamg2msh(bTh,false);// no renum

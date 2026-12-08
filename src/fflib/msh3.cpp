@@ -9825,8 +9825,9 @@ class OrientNormal : public OneOperator {
 // of the segments; a closed curve without fixed vertex: its first vertex), on the polyline of ThL; the size is also
 // limited by the curvature of the curve (the angle of two neighbouring segments <= thetamax: the new segments do not
 // cut the bends); the labels of the segments and of the boundary points, the orientation of the segments are kept
-// options (names of adaptmesh 2D): err (0.01), hmin (length of the mesh / nbvx), hmax (length of the mesh),
-// ratio (1.8; <= 1: no gradation), nbvx (9000: the size is increased if needed), abserror (false: each function
+// options (names of adaptmesh 2D): err (0.01), hmin (length of the mesh / 9000), hmax (length of the mesh),
+// ratio (1.8; <= 1: no gradation), nbvx (not used any more, a message: the number of vertices is the one the sizes
+// ask, the vertices are stored in growing arrays), abserror (false: each function
 // scaled by its range max - min, as rescaling in adaptmesh 2D; true: absolute error), cutoff (1e-6: the smallest
 // range), nbjacoby (0: the number of smoothings of the size), thetamax (10 degrees), verbosity
 // ============================================================================================================
@@ -9899,8 +9900,14 @@ AnyType AdaptationL::operator( )(Stack stack) const {
   double len = 0;
   for (int k = 0; k < nt; ++k) len += Th[k].mesure( );
   const double err = arg(2, stack, 0.01), ratio = arg(4, stack, 1.8), cutoff = arg(6, stack, 1e-6);
-  const long nbvx = max(10L, arg(3, stack, 9000L)), nbjacoby = arg(7, stack, 0L);
-  const double hmax = arg(1, stack, len), hmin = min(arg(0, stack, len/nbvx), hmax);
+  const long nbjacoby = arg(7, stack, 0L);
+  static bool nbvxmessage = false;// nbvx is not used any more: the message once
+  if (nargs[3] && verbosity && mpirank == 0 && !nbvxmessage) {
+    nbvxmessage = true;
+    cout << " -- adaptmesh (meshL): the parameter nbvx is not used any more, the number of vertices is computed "
+            "automatically from the sizes" << endl;
+  }
+  const double hmax = arg(1, stack, len), hmin = min(arg(0, stack, len/9000.), hmax);
   const bool abserror = arg(5, stack, false);
   const double thetamax = arg(9, stack, 10.)*M_PI/180.;
   if (err <= 0) ExecError("adaptmesh (meshL): err must be > 0");
@@ -9960,7 +9967,6 @@ AnyType AdaptationL::operator( )(Stack stack) const {
   // the size at the vertices of each piece: from the second derivative along the curve
   int nc = chains.size( );
   vector< vector< double > > hc(nc), sc(nc);
-  double nbtot = 0;
   for (int ic = 0; ic < nc; ++ic) {
     const vector< int > &c = chains[ic];
     int m = c.size( ) - 1;
@@ -9996,11 +10002,7 @@ AnyType AdaptationL::operator( )(Stack stack) const {
         for (int q = 1; q <= m; ++q) h[q] = min(h[q], h[q - 1] + (ratio - 1.)*sp[q - 1]);
         for (int q = m - 1; q >= 0; --q) h[q] = min(h[q], h[q + 1] + (ratio - 1.)*sp[q]);
       }
-    for (int q = 0; q < m; ++q) nbtot += AdaptL_IntInvH(sp[q], h[q], h[q + 1]);
   }
-  double coefh = nbtot > nbvx ? nbtot/nbvx : 1.;// too many vertices: larger sizes
-  if (coefh > 1. && verb > 0 && mpirank == 0)
-    cout << "  -- adaptmesh (meshL): more than nbvx = " << nbvx << " vertices, the size is multiplied by " << coefh << endl;
   // the new vertices: the fixed ones, then the new ones of each piece
   KN< int > newv(nv);
   newv = -1;
@@ -10015,7 +10017,7 @@ AnyType AdaptationL::operator( )(Stack stack) const {
     int m = c.size( ) - 1;
     double I = 0;
     vector< double > Ik(m);
-    for (int q = 0; q < m; ++q) { Ik[q] = AdaptL_IntInvH(sp[q], coefh*h[q], coefh*h[q + 1]); I += Ik[q]; }
+    for (int q = 0; q < m; ++q) { Ik[q] = AdaptL_IntInvH(sp[q], h[q], h[q + 1]); I += Ik[q]; }
     int n = max(1, (int)floor(I + 0.5));
     vector< int > nodes(1, newv[c[0]]);
     int q = 0;
@@ -10023,7 +10025,7 @@ AnyType AdaptationL::operator( )(Stack stack) const {
     for (int r = 1; r < n; ++r) {
       double target = r*I/n;
       while (q < m - 1 && cum + Ik[q] < target) cum += Ik[q++];
-      double sig = AdaptL_InvIntInvH(sp[q], coefh*h[q], coefh*h[q + 1], target - cum);
+      double sig = AdaptL_InvIntInvH(sp[q], h[q], h[q + 1], target - cum);
       sig = min(max(sig, 0.), sp[q]);
       R3 A(Th(c[q])), B(Th(c[q + 1]));
       nodes.push_back(P.size( ));
@@ -12001,10 +12003,12 @@ static void Load_Init_msh3( ) {
 // <<msh3_load_init>> static loading: calling Load_Init() from a function which is accessible from
 // [[file:~/ff/src/fflib/load.cpp::static_load_msh3]]
 extern void Load_Init_fvdualmesh(); 
+extern void Load_Init_barycentermesh();// barycentermesh, splitpbface (barycentermesh.cpp)
 extern void Load_Init_FreeVol();// the finite volumes (FreeVol.cpp), after the dual meshes
 void msh3_Load_Init( ) {
     Load_Init_msh3( );
     Load_Init_fvdualmesh();
+    Load_Init_barycentermesh();
     Load_Init_FreeVol();
 }
 

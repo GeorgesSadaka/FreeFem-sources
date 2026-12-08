@@ -1,5 +1,6 @@
 // freevol_euler_riemann.idp: the exact solution of the Riemann problem of the Euler system (E. F. Toro, Riemann
-// Solvers and Numerical Methods for Fluid Dynamics, chapter 4), for freevol_euler1d.edp and freevol_euler3d.edp
+// Solvers and Numerical Methods for Fluid Dynamics, chapter 4), for freevol_euler1d.edp and
+// freevol_euler3d.edp
 //   given before the include: gamma, the states rhoL, uL, pL | rhoR, uR, pR (no vacuum generated)
 //   p*, u* (the intermediate state) by bisection on the pressure function, then riemann(xi) sets rexa, uexa,
 //   pexa, the exact solution at xi = (x-x0)/t, and returns rexa

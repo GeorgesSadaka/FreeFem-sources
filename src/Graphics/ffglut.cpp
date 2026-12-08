@@ -2010,20 +2010,25 @@ void OnePlotMeshDS::Section(R3 N,R c,vector<R3> & P,vector<R> & V) const
     for(int k=0;k<T.nt;++k)
     {
         R3 Q[3]={T[k][0],T[k][1],T[k][2]};
+        R dq[3];
         int km=0;
-        for(int i=0;i<3;++i) km += ((N,Q[i])-c < 0);
+        for(int i=0;i<3;++i) { dq[i]=(N,Q[i])-c; km += (dq[i] < 0);}
         if(km==0 || km==3) continue;// no intersection
         R3 F=(Q[0]+Q[1]+Q[2])/3.;
+        //  the distances to the plane of the middles and of the centroid: from the ones of the vertices (not (N,S)-c,
+        //  rounded: as in OnePlotMeshD3::DrawSection, a plane through the vertices would give flat pieces, not drawn)
+        R dF=(dq[0]+dq[1]+dq[2])/3.;
         for(int l=0;l<3;++l)
         {
             R3 A=Q[l], B=(Q[l]+Q[(l+1)%3])*0.5, C=(Q[l]+Q[(l+2)%3])*0.5;
+            R dA=dq[l], dB=(dq[l]+dq[(l+1)%3])*0.5, dC=(dq[l]+dq[(l+2)%3])*0.5;
             R f=val[T(k,l)];
             R3 Ts[2][3]={{A,B,F},{A,F,C}};
+            R dT[2][3]={{dA,dB,dF},{dA,dF,dC}};
             for(int t=0;t<2;++t)
             {
-                R d[3], ff[3]={f,f,f}, g[2];
+                R d[3]={dT[t][0],dT[t][1],dT[t][2]}, ff[3]={f,f,f}, g[2];
                 R3 Qc[2];
-                for(int i=0;i<3;++i) d[i]=(N,Ts[t][i])-c;
                 if(!CutTria(Ts[t],d,ff,Qc,g)) continue;
                 P.push_back(Qc[0]); P.push_back(Qc[1]);
                 V.push_back(f); V.push_back(f);
@@ -2132,6 +2137,11 @@ void OnePlotMeshD3::DrawSection(OneWindow *win,R3 N,R c,R fmn,R fmx,bool edges,b
             if(dmin>0 || dmax<0) continue;
             R3 G=(P[0]+P[1]+P[2]+P[3])*0.25, F[4];// F[o]: the centroid of the face opposite to the vertex o
             for(int o=0;o<4;++o) F[o]=(P[0]+P[1]+P[2]+P[3]-P[o])/3.;
+            //  the distances to the plane of G, of the middles and of the centroids: from the ones of the vertices (not
+            //  (N,S)-c, rounded: a face of K in the plane (d = 0 at its 3 vertices) gave a centroid at -1e-16, then
+            //  the pieces of the face were flat polygons, not drawn: holes in the section)
+            R dG=(d[0]+d[1]+d[2]+d[3])*0.25, dF[4];
+            for(int o=0;o<4;++o) dF[o]=(d[0]+d[1]+d[2]+d[3]-d[o])/3.;
             if(pass==0)
                 for(int i=0;i<4;++i)
                 {
@@ -2141,8 +2151,7 @@ void OnePlotMeshD3::DrawSection(OneWindow *win,R3 N,R c,R fmn,R fmx,bool edges,b
                         {
                             if(o==i || m==i || m==o) continue;// the face opposite to o, the edge [i,m] in it
                             R3 S[4]={G,P[i],(P[i]+P[m])*0.5,F[o]}, Pc[4];
-                            R ds[4], ff[4]={0.,0.,0.,0.}, g[4];
-                            for(int l=0;l<4;++l) ds[l]=(N,S[l])-c;
+                            R ds[4]={dG,d[i],(d[i]+d[m])*0.5,dF[o]}, ff[4]={0.,0.,0.,0.}, g[4];
                             int n=CutTet(S,ds,ff,Pc,g);
                             if(n<3) continue;
                             glBegin(GL_POLYGON);
@@ -2157,9 +2166,8 @@ void OnePlotMeshD3::DrawSection(OneWindow *win,R3 N,R c,R fmn,R fmx,bool edges,b
                     for(int f=2;f<4;++f)
                     { //  the interface triangle (G, M, centroid of the face opposite to the vertex ed[e][f])
                         R3 S[3]={G,M,F[ed[e][f]]}, Ps[3];
-                        R ds[3];
+                        R ds[3]={dG,(d[ed[e][0]]+d[ed[e][1]])*0.5,dF[ed[e][f]]};// as the pieces (above)
                         int np=0;
-                        for(int l=0;l<3;++l) ds[l]=(N,S[l])-c;
                         for(int l=0;l<3;++l)
                         {
                             int l1=(l+1)%3;
@@ -4394,6 +4402,7 @@ void OnePlotFEL::Draw(OneWindow *win)
         glNewList(gllists+klist,GL_COMPILE_AND_EXECUTE); // save  la list aevc  affichage
         if(debug>100)
             cout << win->Bmin << ", Bmax:   " << win->Bmax << " Viso: "<< plot.Viso << endl;
+        glLineWidth(3*kscreenscale);// before the batch: no state change between glBegin and glEnd
         {
         FFBatch batch(2);// one glBegin for all the elements
         for(int k=0;k<Th.nt;++k, o+= nK) {
@@ -4417,6 +4426,7 @@ void OnePlotFEL::Draw(OneWindow *win)
             
         }
         }
+        glLineWidth(kscreenscale);
         glEndList();  // fin de la list
         
     }
@@ -5266,8 +5276,9 @@ static void GraphTics(R vmin,R vmax,int nbmax,vector<R> & tics,int & prec)
     R step = p*( r>5 ? 10 : (r>2 ? 5 : (r>1 ? 2 : 1)));
     R k0=ceil(vmin/step-1e-9), k1=floor(vmax/step+1e-9);
     if( !(k1-k0 < 100) ) return;
-    for (R k=k0;k<=k1;++k)
-        tics.push_back(k*step+0.);// +0. to remove -0
+    int nk=(int) (k1-k0);// an integer loop: ++k on a large real k (k0 ~ 1e16) does not change k
+    for (int i=0;i<=nk;++i)
+        tics.push_back((k0+i)*step+0.);// +0. to remove -0
     R vm=max(fabs(vmin),fabs(vmax));
     prec = min(15,max(2,(int) ceil(log10(vm/step))+1));
     //  at least the digits of the integer part of the largest tic (100 written 100, not 1e+02)
@@ -5414,6 +5425,43 @@ bool OnePlotFEL::Graph1d(R2 & Pmn,R2 & Pmx,bool lx,bool ly) const
     return true;
 }
 
+void OnePlotCurve::GraphValues(R x,vector<R> & vals) const
+{ // the values of the polygonal curve at the abscissa x (a step, 2 points at x: counted once)
+    if(zz.N() || cc.N()) return;
+    for (int i=1;i<xx.N();i++)
+    {
+        R xa=xx[i-1], xb=xx[i];
+        if((x-xa)*(x-xb)<=0 && !(x==xb && i+1<xx.N() && xx[i+1]!=xb))
+        {
+            R w= xb!=xa ? (x-xa)/(xb-xa) : 0;
+            vals.push_back(yy[i-1]+w*(yy[i]-yy[i-1]));
+        }
+    }
+}
+
+void OnePlotFEL::GraphValues(R x,vector<R> & vals) const
+{ // the values of the function at the abscissa x: on the sub segments of the elements which contain x (a vertex
+  // between 2 elements: the value of each one, kept once if they are equal)
+    if( what != 14 && what != 20) return;
+    int nsubT= Ksub.N()/2, nsubV=Psub.N();
+    if(Th->nt==0 || nsubV==0) return;
+    int nK=v.N()/ Th->nt;
+    for(int k=0,o=0;k<Th->nt;++k, o+= nK)
+    {
+        const MeshL::Element & K=(*Th)[k];
+        for(int sk=0;sk<nsubT;++sk)
+        {
+            int i0= Ksub[sk*2+0], i1=Ksub[sk*2+1];
+            R xa=K(Psub[i0]).x, xb=K(Psub[i1]).x;
+            if((x-xa)*(x-xb)>0 || xa==xb) continue;
+            R val=v[o+i0]+(x-xa)/(xb-xa)*(v[o+i1]-v[o+i0]);
+            bool isnew=true;
+            for(size_t q=0;q<vals.size();++q) if(fabs(vals[q]-val)<=1e-12*(fabs(val)+fabs(vals[q]))) isnew=false;
+            if(isnew && vals.size()<4) vals.push_back(val);
+        }
+    }
+}
+
 void OnePlotFEL::DrawGraph(OneWindow *win)
 { // 1d graph: the function on each sub segment of each element (so the jumps are not plotted)
     ThePlot & plot=*win->theplot;
@@ -5499,6 +5547,9 @@ void OnePlotCurve::Draw(OneWindow *win)
         glPointSize(1);
         return;
     }
+    //  2d view: the curve is drawn over the colors of the functions of the plot (fill=1), as the border
+    const bool over2d = win->plotdim==2 && glIsEnabled(GL_DEPTH_TEST);
+    if(over2d) glDisable(GL_DEPTH_TEST);
     if(cas%2)
         glBegin(GL_POINTS);
     else
@@ -5521,6 +5572,7 @@ void OnePlotCurve::Draw(OneWindow *win)
         }
 
     glEnd();
+    if(over2d) glEnable(GL_DEPTH_TEST);
 
 }
 
@@ -5890,8 +5942,10 @@ void OneWindow::set(ThePlot *p)
         //  the options changed with the keys in this window: the same for every plot (previous with p, next)
         if(ovFill>=0) p->fill=ovFill;
         //  value= given in the script: the color bar of the pretty rendering shown (value=1) or not (value=0) for this
-        //  plot; the next plot without value= gets back the state of the key v
-        if(p->pValue) { if(prettybarSaved<0) prettybarSaved=prettybar; prettybar=p->value; }
+        //  plot; the next plot without value= gets back the state of the key v; once the key v is used in this
+        //  window (ovValue), its choice wins over value= for all the next plots
+        if(ovValue>=0) { prettybar=ovValue; prettybarSaved=-1; }
+        else if(p->pValue) { if(prettybarSaved<0) prettybarSaved=prettybar; prettybar=p->value; }
         else if(prettybarSaved>=0) { prettybar=prettybarSaved; prettybarSaved=-1; }
         if(ovValue>=0) p->value=ovValue;
         //  p0=smooth or p0=element in cmm: the P0 functions drawn smooth or by element for this plot (as the key S);
@@ -6035,6 +6089,12 @@ void OneWindow::DefaultView(int state)
             theplot->GraphBound(Gmn,Gmx,graphlogx,graphlogy);
             if(Gmn.x>Gmx.x) Gmn.x=0.,Gmx.x=1.;// no value (log scale)
             if(Gmn.y>Gmx.y) Gmn.y=0.,Gmx.y=1.;
+            // a constant curve (up to the rounding errors): the axis around the value (+-10%, +-1 at 0, as gnuplot)
+            if(Gmx.y-Gmn.y <= 1e-12*max(fabs(Gmn.y),fabs(Gmx.y)))
+            {
+                R c=(Gmn.y+Gmx.y)/2, d= graphlogy ? 0.1 : (c!=0. ? 0.1*fabs(c) : 1.);
+                Gmn.y=c-d; Gmx.y=c+d;
+            }
             A=R3(Gmn.x,Gmn.y,0.);
             B=R3(Gmx.x,Gmx.y,0.);
             D=R3(A,B);
@@ -6188,20 +6248,22 @@ void  OneWindow::SetView()
         glLoadIdentity();
         ShowGlerror(" Set PM 1");
         R2 B0=Bmin, B1=Bmax;
-        bool pi=false,pa=false;
-        if(!Graph1d() && PrettyOn() && prettybar && theplot) theplot->PrettyPlots(this,pi,pa);
+        bool pi=false,pa=false,pic=false,pac=false;// drawn with the colormap of the pretty rendering; pic, pac: and its
+                                                  // color bar shown (key v)
+        if(!Graph1d() && PrettyOn() && theplot) theplot->PrettyPlots(this,pi,pa);
+        pic = pi && prettybar; pac = pa && prettybar;
         //  margins in pixel: on the right for the color bar (pretty rendering),
         //  on the left and at the bottom for the axes (key j)
         int s=GraphScale();
-        R mr = (pi || pa) ? min(120.*s,0.4*width) : 0.;
-        //  value=1 without the color bar: the key of the values (PlotValue) on the right, from 0.85*width
+        R mr = (pic || pac) ? min(120.*s,0.4*width) : 0.;
+        //  value=1 for what is not drawn with the colormap: the key of the values (PlotValue) on the right
         if(theplot && theplot->value && !Graph1d() && plotdim==2
            && ((theplot->withiso && !pi) || (theplot->witharrow && !pa)))
             mr = max(mr,0.15*width+10.*s);
         R ml = 0., mb = 0., mt = 0.;
         if(axes && !Graph1d())
         {
-            ml = min(70.*s + (pi && pa ? 120.*s : 0.),0.3*width);// the bar of the arrows is on the left
+            ml = min(70.*s + (pic && pac ? 120.*s : 0.),0.3*width);// the bar of the arrows is on the left
             mb = min(50.*s,0.3*height);
             mt = min(35.*s,0.2*height);// the title and the value at the top of the y axis
             mr = max(mr,min(30.*s,0.1*width));// the value at the end of the x axis
@@ -7865,6 +7927,51 @@ void OneWindow::DrawGraph()
         InkColor();
         snprintf(buf,sizeof(buf),"%.*g, %.*g",px+2,xv,py+2,yv);
         GraphText(6*s,6*s,buf);
+        if(probe)
+        { // key P: a vertical line at the abscissa of the mouse, a point on each curve and the value of each
+          // curve there, on the top left corner of the graph (as on the graphs of the cuts, key c)
+            char pb[256];
+            glColor3d(0.4,0.4,0.4);
+            glLineWidth(s);
+            glBegin(GL_LINES);
+            glVertex2d(xmouse,y0); glVertex2d(xmouse,y1);
+            glEnd();
+            const char *xl= theplot->gxlabel.empty() ? "x" : theplot->gxlabel.c_str();
+            int l=snprintf(pb,sizeof(pb),"%s = %.5g  :",xl,xv);
+            int nc=0, nv=0;
+            for (list<OnePlot *>::iterator i= theplot->plots.begin();i != theplot->plots.end(); ++i) nc++;
+            glPointSize(7*s);
+            int k=0;
+            for (list<OnePlot *>::iterator i= theplot->plots.begin();i != theplot->plots.end() && l<(int) sizeof(pb)-40; ++i, ++k)
+            {
+                vector<R> vals;
+                (*i)->GraphValues(xv,vals);
+                if(vals.empty()) continue;
+                GraphColor((*i)->num,theplot->grey);
+                glBegin(GL_POINTS);
+                for(size_t q=0;q<vals.size();++q)
+                {
+                    if(graphlogy && vals[q]<=0) continue;
+                    R yg= graphlogy ? log10(vals[q]) : vals[q];
+                    if(yg>=Bmin.y && yg<=Bmax.y) glVertex2d(xmouse,y0+(yg-Bmin.y)*ay);
+                }
+                glEnd();
+                if(nc>1)
+                {
+                    if(k < (int) theplot->glegend.size()) l+=snprintf(pb+l,sizeof(pb)-l,"  %s =",theplot->glegend[k].c_str());
+                    else l+=snprintf(pb+l,sizeof(pb)-l,"  curve %d =",k+1);
+                }
+                for(size_t q=0;q<vals.size() && l<(int) sizeof(pb)-20;++q)
+                    l+=snprintf(pb+l,sizeof(pb)-l,q ? ", %.6g" : " %.6g",vals[q]);
+                ++nv;
+            }
+            glPointSize(1);
+            if(nv)
+            {
+                InkColor();
+                GraphText(x0+8*s,y1-8*s-fh,pb);
+            }
+        }
     }
     glLineWidth(kscreenscale);
     SetView();// for picking..
@@ -8032,6 +8139,7 @@ void ThePlot::DrawHelp(OneWindow *win)
         win->Show("   G) grid   v) key of the curves   F) bold text   x) y) log scale in x, in y",i++);
         win->Show("   +) -) zoom   arrows) translate   =) reset the view   b) black background   g) curves in black",i++);
         win->Show("   mouse: left button) translate   wheel or right button) zoom   cursor) coordinates at the bottom",i++);
+        win->Show("   P) value of each curve at the abscissa of the cursor (top left) on/off",i++);
         return;
     }
     win->Show("View:",i++);
@@ -8359,14 +8467,15 @@ void ThePlot::Draw(OneWindow *win)
             win->DrawCommentaire(cm->c_str(),0.1,0.97);
         }
         if(value)
-        {
+        { //  the key of the values (value=1) only for what is not drawn with the colormap of the pretty rendering:
+          //  for that one the key v shows or hides its color bar, the key of the values does not replace it
             int k0=0;
-            if(withiso && !(colorbar && prettyiso))
+            if(withiso && !prettyiso)
             {
                 win->PlotValue(Viso,k0,"IsoValue");
                 k0=1+Viso.N();
             }
-            if(witharrow && !(colorbar && prettyarrow))
+            if(witharrow && !prettyarrow)
                 win->PlotValue(Varrow,k0,"Vec Value");
         }
         // for picking..
@@ -9570,8 +9679,13 @@ void ThePlot::DrawIsoEfill(const R3 Pt[2],const R ff[2],const R3 Nt[2],const R *
                 else if(viewdim==2)
                     P[i]= R3(PQ[i].x,PQ[i].y,rapz*z[i]);
       
-            glLineWidth(3*kscreenscale);
-            glPolygonMode(GL_FRONT,GL_LINE);
+            //  in a batch (one glBegin for all the segments): the line width is set by the caller, no state
+            //  change between glBegin and glEnd (GL_INVALID_OPERATION, error 502)
+            if(ffbatch!=2)
+            {
+                glLineWidth(3*kscreenscale);
+                glPolygonMode(GL_FRONT,GL_LINE);
+            }
            
             if(ffbatch!=2) glBegin(GL_LINES);
             for (int i=0;i<im;i++) {
@@ -9579,7 +9693,7 @@ void ThePlot::DrawIsoEfill(const R3 Pt[2],const R ff[2],const R3 Nt[2],const R *
                 glVertex3f(P[i].x, P[i].y, P[i].z);
             }
             if(ffbatch!=2) glEnd();
-            glLineWidth(kscreenscale);
+            if(ffbatch!=2) glLineWidth(kscreenscale);
         }
     }
 }
@@ -10056,6 +10170,16 @@ static void Key( unsigned char key, int x, int y )
             win->plotdim=win->plotdim==2?3:2;
             if(win->theplot && win->theplot->datadim==2) win->ovPlotdim=win->plotdim;
             win->changeiso=win->changearrow=true;// the lists depend on the dimension of the view
+            if(win->theplot && win->theplot->graph1d)
+            { // a function on a meshL along the x axis: the 1d graph in 2d (axes x, value), the curve in 3d: the
+              // view of the new dimension, as plot(..., dim=2) or plot(..., dim=3)
+                const int pd=win->theplot->plotdim;
+                win->theplot->plotdim=win->plotdim;
+                //  the graph: its own scale on each axis; the curve in 3d: the same scale (as when the plot is read)
+                if(!win->theplot->uaspectratio) win->theplot->aspectratio = win->plotdim==3;
+                win->DefaultView(1);
+                win->theplot->plotdim=pd;
+            }
             break;
         case '2':
             win->changePlotdim=win->changePlotdim==0 ? 1 : 0;
@@ -10119,7 +10243,10 @@ static void Key( unsigned char key, int x, int y )
             if(win->Graph1d())
                 win->graphkey = ! win->graphkey;
             else if(win->PrettyOn() && (win->theplot->PrettyPlots(win,pi,pa),pi||pa))
+            {
                 win->prettybar = ! win->prettybar;
+                win->ovValue = win->prettybar;// kept for the next plots (wins over value= of the script)
+            }
             else
             {
                 win->theplot->value = ! win->theplot->value  ;

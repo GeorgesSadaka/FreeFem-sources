@@ -40,6 +40,33 @@ extern int TheCurrentLine;
 // clears it and opens the same debug console as pause() (RunPauseConsole,
 // declared in AFunction.hpp) at the current line -- "halt like a pause()".
 extern volatile int ff_ctrlCRequested;
+// The SIGINT handler of FreeFEM (signalInterruptHandler of lg.ypp, set at the start, read at the first statement), installed again after each
+// statement by ListOfInst::operator(): libraries called by the plugins install their own one and keep it (mmg3d,
+// mmgs, parmmg, mshmet: signal(SIGINT, MMG5_excfun), which ends the program with "Unexpected error: Abnormal end"),
+// so without this, after the first remeshing a Ctrl-C ended FreeFEM instead of opening the debug console.
+extern void (*ff_sigintHandler)(int);
+// During a call to a library which installs its own SIGINT handler (mmg, ParMmg, mshmet, yams): a Ctrl-C would end
+// the program. FFSigintGuard blocks SIGINT for its scope, then puts back the handler of FreeFEM and unblocks it: a
+// Ctrl-C during the call is delivered to FreeFEM at the end (the debug console opens at the next statement).
+#ifndef _WIN32
+#include <csignal>
+#include <signal.h>
+struct FFSigintGuard {
+  struct sigaction old;
+  sigset_t oldmask;
+  FFSigintGuard() {
+    sigaction(SIGINT, 0, &old);
+    sigset_t s; sigemptyset(&s); sigaddset(&s, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &s, &oldmask);
+  }
+  ~FFSigintGuard() {
+    sigaction(SIGINT, &old, 0);
+    pthread_sigmask(SIG_SETMASK, &oldmask, 0);
+  }
+};
+#else
+struct FFSigintGuard { };// Windows: the libraries are called as they are
+#endif
 
 #if defined(__GNUC__) && __GNUC__+0 < 3
 #include <strstream.h>

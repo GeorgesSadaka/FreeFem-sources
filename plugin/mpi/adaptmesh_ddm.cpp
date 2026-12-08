@@ -23,12 +23,12 @@
 //   load "adaptmesh_ddm"
 //   Th = adaptmeshddm(Th, u, [vx,vy], err=0.01, nbpass=3, nblayer=6, comm=mpiCommWorld);
 //   All the parameters of adaptmesh (metric=, periodic=, nomeshgeneration=,
-//   splitin2, nbvx, ...); with one process, result identical to adaptmesh.
+//   splitin2, ...); with one process, result identical to adaptmesh.
 //   periodic= in parallel: periodic boundaries frozen during the passes, then
 //   a last pass adapts again a band around them on a single process.
 //   splitin2 in parallel: splitting of the global mesh at the end.
-//   nbvx: limit of the total number of vertices, shared between the processes
-//   according to the number of vertices predicted by the metric.
+//   nbvx: not used any more (a message), the number of vertices of each piece is
+//   computed from the metric, and the piece is meshed again larger if it is full.
 //
 // Distributed mode (as parmmg3d with nodeCommunicators), with owned=:
 //   Th = LOCAL mesh with overlap (MatCreate), u defined on Th,
@@ -469,6 +469,42 @@ static void AllGather(MPI_Comm comm, int mpisize, const vector<T> &loc, vector<T
     std::copy(loc.begin(), loc.end(), all.begin());
 }
 
+// nbvx is not used any more: the message once (process 0)
+static void NbvxMessage(bool given) {
+  static bool done = false;
+  if (given && verbosity && mpirank == 0 && !done) {
+    done = true;
+    cout << " -- adaptmeshddm: the parameter nbvx is not used any more, the number of vertices is computed "
+            "automatically from the metric" << endl;
+  }
+}
+
+// The maximal number of vertices of a piece from the metric (as adaptmesh): mass = integral of sqrt(det M) on the
+// piece, a unit equilateral triangle of the metric has the area sqrt(3)/4, so nv ~ nt/2 = (2/sqrt(3)) mass; flo =
+// the vertices of the background piece (keepbackvertices inserts them first, 0 = no triangle), + 1000 for the
+// boundary
+static long AutoCap(double mass, double flo) {
+  if (flo <= 0) return 0;
+  return (long)(1.5 * 2. / sqrt(3.) * mass) + (long)flo + 1000L;
+}
+
+// The adapted mesh of the background BTh with at most cap vertices; if it is full (bamg stops inserting the
+// vertices: a coarser mesh) or the vertices of the boundary do not fit: again with twice the size
+static bamg::Triangles *NewAdapted(long cap, bamg::Triangles &BTh, int kbv) {
+  for (int iter = 0;; iter++) {
+    bamg::Triangles *nTh = 0;
+    try {
+      nTh = new bamg::Triangles(cap, BTh, kbv);
+    } catch (bamg::ErrorMesh &e) {
+      if (iter >= 4) throw;
+    }
+    if (nTh && (nTh->nbv < 0.95 * cap || iter >= 4)) return nTh;
+    if (verbosity > 1) cout << "  -- adaptmeshddm: more than " << cap << " vertices, again with " << 2 * cap << endl;
+    delete nTh;
+    cap *= 2;
+  }
+}
+
 AnyType AdaptationDDM::operator()(Stack stack) const {
   if (nargs[31]) return Distributed(stack);
   using namespace bamg;
@@ -478,7 +514,8 @@ AnyType AdaptationDDM::operator()(Stack stack) const {
 
   Real8 err = arg(2, stack, 0.01);
   Real8 errg = arg(3, stack, Min(0.01, err));
-  long nbsx = Max(100L, arg(4, stack, 9000L));
+  NbvxMessage(nargs[4]);
+  long nbsx = 9000L;// not used: the size from the metric (AutoCap)
   long nbsmooth = arg(5, stack, 3L);
   long nbjacobi = arg(6, stack, 0L);
   const Real8 raison = arg(7, stack, 1.8);
@@ -943,42 +980,14 @@ AnyType AdaptationDDM::operator()(Stack stack) const {
       }
     }
 
-    // nbvx limits the total number of vertices: the budget (nbvx - frozen vertices)
-    // is shared in proportion to the number of vertices predicted by the metric, with
-    // a floor per process = vertices of the background submesh + 10 (bamg
-    // can keep them all, keepbackvertices, and overflows if nbvx is too
-    // small); the budget of the processes at the floor is removed from the others
-    long nbsxl = nbsx;
-    if (mpisize > 1) {
-      double lmf[2] = {lmass, ntl ? nvl + 10. : 0.};
-      vector<double> amf(2 * mpisize);
-      MPI_Allgather(lmf, 2, MPI_DOUBLE, amf.data(), 2, MPI_DOUBLE, comm);
-      long nfix = 0;
-      for (int iv = 0; iv < Th.nv; iv++) nfix += !vact[iv];
-      vector<double> cap(mpisize, 0.);
-      vector<char> fixe(mpisize, 0);
-      for (int r = 0; r < mpisize; r++) fixe[r] = amf[2 * r + 1] == 0;    // without triangle
-      for (bool change = true; change;) {
-        change = false;
-        double budget = nbsx - nfix, m = 0;
-        for (int r = 0; r < mpisize; r++)
-          if (fixe[r])
-            budget -= amf[2 * r + 1];
-          else
-            m += amf[2 * r];
-        for (int r = 0; r < mpisize; r++)
-          if (!fixe[r]) {
-            cap[r] = m > 0 ? budget * amf[2 * r] / m : 0;
-            if (cap[r] < amf[2 * r + 1]) fixe[r] = 1, change = true;
-          }
-      }
-      nbsxl = fixe[mpirank] ? (long)amf[2 * mpirank + 1] : Max((long)llround(cap[mpirank]), (long)nvl + 10);
-    }
+    // the maximal number of vertices of the submesh from the metric (lmass: the vertices predicted by the metric,
+    // nvl: the vertices of the background submesh)
+    long nbsxl = AutoCap(lmass, ntl ? nvl + 10. : 0.);
 
     if (ntl) try {
         if (mpirank) verbosity = 0;
         Triangles &BTh(*oTh);
-        Triangles *nTh = new Triangles(nbsxl, BTh, KeepBackVertices);    // Adaptation
+        Triangles *nTh = NewAdapted(nbsxl, BTh, KeepBackVertices);    // Adaptation
         if (splitbamg) nTh->SplitElement(1);    // as adaptmesh (otherwise: at the end)
         if (SplitEdgeWith2Boundary) nTh->SplitInternalEdgeWithBorderVertices();
         if (verbosity > 3) nTh->ShowHistogram();
@@ -1271,7 +1280,7 @@ static void GenerateDPiece(Mesh *loc, bamg::Triangles *oTh, long cap, const GenP
   using namespace bamg;
   vector<MetricAnIso> m0(oTh->nbv);
   for (int i = 0; i < oTh->nbv; i++) m0[i] = (*oTh)[i].m;
-  Triangles *nTh = new Triangles(cap, *oTh, g.kbv);
+  Triangles *nTh = NewAdapted(cap, *oTh, g.kbv);
   if (g.splitpbedge) nTh->SplitInternalEdgeWithBorderVertices();
   if (g.nbsmooth) nTh->SmoothingVertex(g.nbsmooth, g.omega);
   lwarn += nTh->warning;
@@ -1313,31 +1322,6 @@ static void GenerateDPiece(Mesh *loc, bamg::Triangles *oTh, long cap, const GenP
       if (!out.vlab[out.bed[2 * i + j]]) out.vlab[out.bed[2 * i + j]] = out.blab[i];
 }
 
-// Share of nbvx of a process: budget shared in proportion to lmass, floor
-// flo (0 = process without triangle), see the global mode.
-static long ShareBudget(MPI_Comm comm, int size, int rank, double lmass, double flo, double budget) {
-  double lmf[2] = {lmass, flo};
-  vector<double> amf(2 * size);
-  MPI_Allgather(lmf, 2, MPI_DOUBLE, amf.data(), 2, MPI_DOUBLE, comm);
-  vector<double> cap(size, 0.);
-  vector<char> fixe(size, 0);
-  for (int r = 0; r < size; r++) fixe[r] = amf[2 * r + 1] == 0;
-  for (bool change = true; change;) {
-    change = false;
-    double b = budget, m = 0;
-    for (int r = 0; r < size; r++)
-      if (fixe[r])
-        b -= amf[2 * r + 1];
-      else
-        m += amf[2 * r];
-    for (int r = 0; r < size; r++)
-      if (!fixe[r]) {
-        cap[r] = m > 0 ? b * amf[2 * r] / m : 0;
-        if (cap[r] < amf[2 * r + 1]) fixe[r] = 1, change = true;
-      }
-  }
-  return fixe[rank] ? (long)amf[2 * rank + 1] : std::max((long)llround(cap[rank]), (long)flo);
-}
 
 // number of vertices predicted by the metric of a piece (integral of sqrt(det M))
 static double PieceMass(const DPiece &P) {
@@ -1691,7 +1675,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
 
   Real8 err = arg(2, stack, 0.01);
   Real8 errg = arg(3, stack, Min(0.01, err));
-  long nbsx = Max(100L, arg(4, stack, 9000L));
+  NbvxMessage(nargs[4]);
   long nbsmooth = arg(5, stack, 3L);
   long nbjacobi = arg(6, stack, 0L);
   const Real8 raison = arg(7, stack, 1.8);
@@ -1999,7 +1983,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
     return SetAny<pmesh>(Thh);
   }
 
-  long cap = ShareBudget(comm, mpisize, mpirank, lmass, ntl ? l2g.size() + 10. : 0., nbsx);
+  long cap = AutoCap(lmass, ntl ? l2g.size() + 10. : 0.);// the size from the metric
   try {
     if (mpirank) verbosity = 0;
     if (ntl) GenerateDPiece(loc, oTh, cap, gp, labi, keep, P, seeds, lwarn);
@@ -2098,10 +2082,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
     std::set<DXY> seedB;
     Migrate(P, tgt, comm, mpisize, tol, F, B, seedB);
 
-    // budget: nbvx minus the vertices of the frozen part (all processes)
-    long nf = F.nv(), gnf;
-    MPI_Allreduce(&nf, &gnf, 1, MPI_LONG, MPI_SUM, comm);
-    long capb = ShareBudget(comm, mpisize, mpirank, PieceMass(B), B.nt() ? B.nv() + 10. : 0., nbsx - gnf);
+    long capb = AutoCap(PieceMass(B), B.nt() ? B.nv() + 10. : 0.);// the size from the metric
     RemeshPiece(B, capb, false, Bn);
     P = MergePieces(F, Bn, tol);
     seeds.assign(P.nv(), 0);
@@ -2132,9 +2113,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
       DPiece F, B, Bn;
       std::set<DXY> seedB;
       Migrate(P, tgt, comm, mpisize, tol, F, B, seedB);
-      long nf = F.nv(), gnf;
-      MPI_Allreduce(&nf, &gnf, 1, MPI_LONG, MPI_SUM, comm);
-      long capb = ShareBudget(comm, mpisize, mpirank, PieceMass(B), B.nt() ? B.nv() + 10. : 0., nbsx - gnf);
+      long capb = AutoCap(PieceMass(B), B.nt() ? B.nv() + 10. : 0.);// the size from the metric
       RemeshPiece(B, capb, true, Bn);
       P = MergePieces(F, Bn, tol);
       if (verbosity > 1) {

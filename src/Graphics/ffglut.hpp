@@ -87,6 +87,8 @@ struct OnePlot
     // true if the plot can be drawn in a 1d graph a la gnuplot, and add the bound of the graph
     //  lx, ly: log scale in x, y (then the bound are the log10 of the positive values)
     virtual bool Graph1d(R2 & Pmn,R2 & Pmx,bool lx=false,bool ly=false) const {return false;}
+    // 1d graph: the values of the curve at the abscissa x (key P)
+    virtual void GraphValues(R x,vector<R> & vals) const {}
     virtual void Draw(OneWindow *win) =0;
     virtual bool NextCase() {return false;}
     //  the value of the function at the point P (under the mouse): ncomp = 1 (val) or 2, 3 (vec, val = norm)
@@ -455,6 +457,7 @@ struct OnePlotFEL: public OnePlot
     void Draw(OneWindow *win);
     void DrawGraph(OneWindow *win);
     bool Graph1d(R2 & Pmn,R2 & Pmx,bool lx=false,bool ly=false) const;
+    void GraphValues(R x,vector<R> & vals) const;
     bool  vc2v();
     bool  NextCase() { cas++; return vc2v();}
 };
@@ -463,6 +466,7 @@ struct OnePlotCurve: public OnePlot {
     KN<double> xx,yy,zz,cc;
     int cas;
     bool Graph1d(R2 & Pmn,R2 & Pmx,bool lx=false,bool ly=false) const;
+    void GraphValues(R x,vector<R> & vals) const;
     OnePlotCurve(PlotStream & f,int nfield=2,ThePlot *theplot=0);
     void Draw(OneWindow *win);
     void  dyn_bfv(OneWindow *win,R & fmn,R &fmx,R & vmn2,R & vmx2) const;

@@ -87,7 +87,7 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../femlib/VirtualSolverSparseSuite.hpp \
 	../femlib/VirtualSolverSkyLine.hpp \
 	fvdualmesh.hpp fvdualmesh.cpp msh3.cpp msh3.hpp renumb.hpp \
-	FreeVol.cpp FreeVol.hpp FreeVolDualMesh.hpp ffhelp.cpp
+	FreeVol.cpp FreeVol.hpp FreeVolDualMesh.hpp barycentermesh.cpp ffhelp.cpp
 
 libff_a_SOURCES=$(libff_a_SOURCES2)  strversionnumber.cpp
 

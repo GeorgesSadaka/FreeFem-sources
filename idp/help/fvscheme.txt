@@ -69,4 +69,4 @@ fvscheme : a finite volume scheme (FreeVol module of the kernel, no load).
       dt = 0.9*fluxupdate(FV, [u], [ur], [uBC]); u[] -= dt*ur[];
       fluxupdate(FV, [u], [ur], [uBC]); u[] -= dt*ur[]; u[] += up[]; u[] *= .5;
     }
-  Examples: examples/freevol, examples/freevol_dualmesh.
+  Examples: examples/freevol_primalmesh, examples/freevol_dualmesh.

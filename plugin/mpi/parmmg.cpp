@@ -922,6 +922,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     }
   }
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier = communicators == NULL
     ? (iso ? PMMG_parmmg_centralized(mesh) : PMMG_parmmglib_centralized(mesh))
     : (iso ? PMMG_parmmg_distributed(mesh) : PMMG_parmmglib_distributed(mesh));

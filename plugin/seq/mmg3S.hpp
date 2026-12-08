@@ -63,6 +63,7 @@ static int Remesh3(const VPiece &P, const std::vector< long > &reqlabs, const Re
   if (prm.hmax > 0) MMG3D_Set_dparameter(mesh, sol, MMG3D_DPARAM_hmax, prm.hmax);
   if (prm.hausd > 0) MMG3D_Set_dparameter(mesh, sol, MMG3D_DPARAM_hausd, prm.hausd);
   if (prm.hgrad > 0) MMG3D_Set_dparameter(mesh, sol, MMG3D_DPARAM_hgrad, prm.hgrad);
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier = MMG3D_mmg3dlib(mesh, sol);
   if (ier == MMG5_STRONGFAILURE) { MMG3D_Free_all(MMG5_ARG_start, MMG5_ARG_ppMesh, &mesh, MMG5_ARG_ppMet, &sol, MMG5_ARG_end); return 0; }
   MMG5_int np, ne, nprism, nt, nquad, na;

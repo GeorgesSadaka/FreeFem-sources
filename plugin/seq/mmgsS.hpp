@@ -108,6 +108,7 @@ static int RemeshS(const SPiece &P, const std::vector< long > &reqlabs, const Re
   if (prm.hmax > 0) MMGS_Set_dparameter(mesh, sol, MMGS_DPARAM_hmax, prm.hmax);
   if (prm.hausd > 0) MMGS_Set_dparameter(mesh, sol, MMGS_DPARAM_hausd, prm.hausd);
   if (prm.hgrad > 0) MMGS_Set_dparameter(mesh, sol, MMGS_DPARAM_hgrad, prm.hgrad);
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier = MMGS_mmgslib(mesh, sol);
   if (ier == MMG5_STRONGFAILURE) { MMGS_Free_all(MMG5_ARG_start, MMG5_ARG_ppMesh, &mesh, MMG5_ARG_ppMet, &sol, MMG5_ARG_end); return 0; }
   MMG5_int np, nt, ne;

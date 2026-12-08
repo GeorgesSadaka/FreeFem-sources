@@ -252,7 +252,8 @@ ENDIFMACRO
                     meshName[i - 1] = meshName[i];
         }
         if(!removeZeros && (fakeInterface != -111111 || overlap != 1)) {
-            if(suppSmooth[].min < 0.501) {
+            PhGlobalPrivate borderSelPrivate = (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501);/* the cells of the border band (trunc tests at the barycenter, as P0) */
+            if(suppSmooth[].min < 0.501 && borderSelPrivate[].max > 0.5) {/* no empty trunc (mshptg fails): a thin neighbor, e.g. after an adaptation */
                 supp = supp;
                 borderName[level - 1] = trunc(globalName, (suppSmooth > (overlap - 0.999) / real(2 * overlap)) && (suppSmooth < 0.501), label = (abs(fakeInterface) + 1) * 100);
                 if(s > 1)
@@ -952,7 +953,12 @@ IFMACRO(ThName#Overlap)
             Isend(processor(value, ThName#Comm, rqSend[i]), ThName);
 ENDIFMACRO
 IFMACRO(!ThName#Overlap)
-        ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
+        {/* the cells away from the border: none on a thin process, e.g. after an adaptation (an empty trunc fails in mshptg); trunc tests at the barycenter, as P0 */
+            fespace PhGammaPrivate(ThName, P0);
+            PhGammaPrivate interiorPrivate = gamma < 0.01;
+            if(interiorPrivate[].max > 0.5)
+                ThTab[neighborsName.n + 1] = trunc(ThName, gamma < 0.01, label = -111112);
+        }
 ENDIFMACRO
         mpiWaitAll(rqRecv);
 IFMACRO(dimension,3)

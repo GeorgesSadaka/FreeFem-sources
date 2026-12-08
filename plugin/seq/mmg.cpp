@@ -660,6 +660,7 @@ AnyType mmg_Op<Mesh>::operator( )(Stack stack) const {
   if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_hgradreq,      arg(i,stack,0.));    i++;   /*!< [val], Control required gradation */
   if (nargs[i]) MMG2D_Set_dparameter(mesh,sol,MMG2D_DPARAM_ls,            arg(i,stack,0.));    i++;   /*!< [val], Value of level-set */
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier;
   if (!iso)
     ier = MMG2D_mmg2dlib(mesh,sol);
@@ -897,6 +898,7 @@ AnyType mmg_Op<Mesh3>::operator( )(Stack stack) const {
 
   bool bls = MMG3D_Get_iparameter(mesh,MMG3D_IPARAM_iso);
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier;
   if (!bls)
     ier = MMG3D_mmg3dlib(mesh,sol);
@@ -1133,6 +1135,7 @@ AnyType mmg_Op<MeshS>::operator( )(Stack stack) const {
   if (nargs[i]) MMGS_Set_dparameter(mesh,sol,MMGS_DPARAM_hgradreq,      arg(i,stack,0.));    i++;   /*!< [val], Control required gradation */
   if (nargs[i]) MMGS_Set_dparameter(mesh,sol,MMGS_DPARAM_ls,            arg(i,stack,0.));    i++;   /*!< [val], Value of level-set */
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int ier;
   if (!iso)
     ier = MMGS_mmgslib(mesh,sol);

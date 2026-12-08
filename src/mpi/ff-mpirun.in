@@ -12,7 +12,17 @@ case "@MPIRUN@" in
 *) eval mpirun="@MPIRUN@"  ;; 
 esac
 fi
-if [ -n "@MPI_RUN_OPTION@"  ] ;then mpi_run_option="@MPI_RUN_OPTION@"  ; fi	
+if [ -n "@MPI_RUN_OPTION@"  ] ;then mpi_run_option="@MPI_RUN_OPTION@"  ; fi
+# Linux: the libraries of the MPI of mpirun (ex. the MPICH of ff-petsc: <ff-petsc>/r/bin/mpiexec, <ff-petsc>/r/lib)
+# first in LD_LIBRARY_PATH; otherwise another MPI with the same library name in LD_LIBRARY_PATH (ex. libmpi.so.12 of
+# Intel MPI, set by the oneAPI environment) is loaded by FreeFem++-mpi and PETSc (undefined symbol MPIX_...)
+case "$mpirun" in
+*/*) mpilib=`dirname "$mpirun"`/../lib
+     if [ "`uname -s`" = "Linux" ] && ls "$mpilib"/libmpi.so* > /dev/null 2>&1; then
+       mpilib=`cd "$mpilib" && pwd`
+       export LD_LIBRARY_PATH="$mpilib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+     fi;;
+esac
 ffmpi=FreeFem++-mpi
 if [ -x "$0" -a -x "$dir/$ffmpi" ]; then 
  if [ -n "@WIN32DLLTARGET@" -a -x "$dir/../bin-win32/$ffmpi.exe" ] ; then 
@@ -61,4 +71,32 @@ shift
 done
 echo "${a[*]}"
 if [ -n "$dry" ]; then echo which $ffmpi : `which  "$ffmpi"`; fi
-if [ -z "$dry" ]; then eval  "${a[*]}"; fi
+if [ -n "$dry" ]; then exit 0; fi
+# Ctrl-C in a terminal (the debug console of FreeFEM, see help(pause)): the terminal sends it to all the foreground
+# processes, mpirun too, and mpirun (hydra of MPICH) aborts at the second one ("Press Ctrl-C again to force abort").
+# So, when the keyboard is a terminal (not Windows): mpirun runs in its own process group (job control: set -m), it
+# does not get the Ctrl-C of the terminal; this script reads the keyboard and passes the lines to mpirun by a fifo,
+# and sends each Ctrl-C to the FreeFEM processes only (as SIGUSR1), as many times as needed.
+case "`uname -s`" in MINGW*|MSYS*|CYGWIN*) interactive=0;; *) interactive=1;; esac
+if [ "$interactive" -eq 0 ] || [ ! -t 0 ] || ! command -v mkfifo > /dev/null 2>&1; then eval  "${a[*]}"; exit $?; fi
+fifo=`mktemp -u "${TMPDIR:-/tmp}/ff-mpirun.XXXXXX"` && mkfifo -m 600 "$fifo" || { eval  "${a[*]}"; exit $?; }
+set -m
+eval "exec ${a[*]}" < "$fifo" &   # mpirun: its own process group
+mpipid=$!
+set +m
+exec 4<&0   # the keyboard (a background command without job control reads /dev/null: cat reads it from 4)
+( trap '' INT; exec cat <&4 ) > "$fifo" &   # the keyboard lines for mpirun: in the foreground group, Ctrl-C ignored
+catpid=$!
+disown "$catpid" 2> /dev/null   # killed at the end: no message "Terminated" of bash for it
+ffprocs() { # the FreeFEM processes started by mpirun (its descendants named FreeFem++-mpi*)
+  ps -A -o pid= -o ppid= -o comm= | awk -v r="$mpipid" '{ p[$1]=$2; c[$1]=$3 }
+    END { for (i in p) { j=i; while (j in p && j!=r && j>1) j=p[j]; if (j==r && c[i] ~ /FreeFem\+\+-mpi/) print i } }'
+}
+# SIGUSR1, not SIGINT: FreeFEM takes it as a Ctrl-C, and no library installs a handler for it (mmg, ParMmg, mshmet
+# end the program on a SIGINT, which a thread of MPI can get during their call)
+trap 'kill -USR1 `ffprocs` 2> /dev/null' INT
+st=0
+while kill -0 "$mpipid" 2> /dev/null; do wait "$mpipid"; st=$?; done   # wait: interrupted by each Ctrl-C
+kill "$catpid" 2> /dev/null
+rm -f "$fifo"
+exit $st

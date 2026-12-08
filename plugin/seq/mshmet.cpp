@@ -415,6 +415,7 @@ AnyType mshmet3d_Op< MMesh >::operator( )(Stack stack) const {
     metric_mshmet(mshmetsol, &mshmetmesh->info, metric);
   }
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int res = MSHMET_mshmet(intopt, fopt, mshmetmesh, mshmetsol);
 
   if (res > 0) {
@@ -685,6 +686,7 @@ AnyType mshmet2d_Op::operator( )(Stack stack) const {
     metric_mshmet(mshmetsol, &mshmetmesh->info, metric);
   }
 
+  FFSigintGuard sigintGuard;// Ctrl-C during the library call: given to FreeFEM after it (see error.hpp)
   int res = MSHMET_mshmet(intopt, fopt, mshmetmesh, mshmetsol);
 
   if (res > 0) {
