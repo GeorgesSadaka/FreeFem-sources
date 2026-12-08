@@ -44,27 +44,16 @@ Name: "{app}\examples\3dCurve"; Permissions: everyone-full
 Name: "{app}\examples\examples"; Permissions: everyone-full
 Name: "{app}\examples\eigen"; Permissions: everyone-full
 ; FreeVol (finite volumes): examples on the primal mesh and on the dual mesh
-Name: "{app}\examples\freevol"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_advection_primal"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_bbm_primal"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_bbm_primal\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_euler_primal"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_euler_primal\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_igd_primal"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_igd_primal\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_swtopo_primal"; Permissions: everyone-full
-Name: "{app}\examples\freevol\freevol_swtopo_primal\extra"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_advection"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_euler"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_igd"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Permissions: everyone-full
 Name: "{app}\examples\freevol_dualmesh"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_advection_dual"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_advection_dual\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_bbm_dual"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_bbm_dual\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_euler_dual"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_euler_dual\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_igd_dual"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_igd_dual\extra"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual"; Permissions: everyone-full
-Name: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual\extra"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_advection"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_euler"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_igd"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Permissions: everyone-full
 Name: "{app}\idp"; Permissions: everyone-full
 Name: "{app}\idp\help"; Permissions: everyone-full
 IFMPI Name: "{app}\examples\mpi"; Permissions: everyone-full
@@ -143,49 +132,32 @@ Source: "examples\3d\lac-leman-v4.msh"; DestDir: "{app}\examples\3d"
 Source: "examples\3dSurf\*.edp"; DestDir: "{app}\examples\3dSurf"
 Source: "examples\3dSurf\plane.ply"; DestDir: "{app}\examples\3dSurf"
 Source: "examples\3dCurve\*.edp"; DestDir: "{app}\examples\3dCurve"
-; FreeVol (finite volumes)
-Source: "examples\freevol\*.edp"; DestDir: "{app}\examples\freevol"
-Source: "examples\freevol\freevol_advection_primal\*.edp"; DestDir: "{app}\examples\freevol\freevol_advection_primal"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_advection_primal\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_advection_primal"
-Source: "examples\freevol\freevol_bbm_primal\*.edp"; DestDir: "{app}\examples\freevol\freevol_bbm_primal"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_bbm_primal\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_bbm_primal"
-Source: "examples\freevol\freevol_bbm_primal\extra\*.edp"; DestDir: "{app}\examples\freevol\freevol_bbm_primal\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_bbm_primal\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_bbm_primal\extra"
-Source: "examples\freevol\freevol_euler_primal\*.edp"; DestDir: "{app}\examples\freevol\freevol_euler_primal"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_euler_primal\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_euler_primal"
-Source: "examples\freevol\freevol_euler_primal\extra\*.edp"; DestDir: "{app}\examples\freevol\freevol_euler_primal\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_euler_primal\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_euler_primal\extra"
-Source: "examples\freevol\freevol_igd_primal\*.edp"; DestDir: "{app}\examples\freevol\freevol_igd_primal"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_igd_primal\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_igd_primal"
-Source: "examples\freevol\freevol_igd_primal\extra\*.edp"; DestDir: "{app}\examples\freevol\freevol_igd_primal\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_igd_primal\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_igd_primal\extra"
-Source: "examples\freevol\freevol_swtopo_primal\*.edp"; DestDir: "{app}\examples\freevol\freevol_swtopo_primal"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_swtopo_primal\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_swtopo_primal"
-Source: "examples\freevol\freevol_swtopo_primal\*.idp"; DestDir: "{app}\examples\freevol\freevol_swtopo_primal"
-Source: "examples\freevol\freevol_swtopo_primal\extra\*.edp"; DestDir: "{app}\examples\freevol\freevol_swtopo_primal\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol\freevol_swtopo_primal\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol\freevol_swtopo_primal\extra"
-Source: "examples\freevol_dualmesh\*.edp"; DestDir: "{app}\examples\freevol_dualmesh"
-Source: "examples\freevol_dualmesh\mesh-sing.msh"; DestDir: "{app}\examples\freevol_dualmesh"
-Source: "examples\freevol_dualmesh\freevol_advection_dual\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection_dual"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_advection_dual\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection_dual"
-Source: "examples\freevol_dualmesh\freevol_advection_dual\extra\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection_dual\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_advection_dual\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection_dual\extra"
-Source: "examples\freevol_dualmesh\freevol_bbm_dual\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_bbm_dual"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_bbm_dual\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_bbm_dual"
-Source: "examples\freevol_dualmesh\freevol_bbm_dual\extra\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_bbm_dual\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_bbm_dual\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_bbm_dual\extra"
-Source: "examples\freevol_dualmesh\freevol_euler_dual\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler_dual"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_euler_dual\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler_dual"
-Source: "examples\freevol_dualmesh\freevol_euler_dual\extra\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler_dual\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_euler_dual\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler_dual\extra"
-Source: "examples\freevol_dualmesh\freevol_igd_dual\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd_dual"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_igd_dual\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd_dual"
-Source: "examples\freevol_dualmesh\freevol_igd_dual\extra\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd_dual\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_igd_dual\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd_dual\extra"
-Source: "examples\freevol_dualmesh\freevol_swtopo_dual\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_swtopo_dual\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual"
-Source: "examples\freevol_dualmesh\freevol_swtopo_dual\extra\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual\extra"; Excludes: "*_ddm*"
-IFMPI Source: "examples\freevol_dualmesh\freevol_swtopo_dual\extra\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo_dual\extra"
+; FreeVol (finite volumes): skipifsourcedoesntexist, the folders and files of the examples may change (a pattern
+; without file would stop the compilation of the installer); the data of the cases: *.idp of each folder
+Source: "examples\freevol_primalmesh\freevol_advection\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_advection\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_advection\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_euler\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_euler\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_euler\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_igd\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_igd\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_igd\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_swtopo\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_swtopo\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_swtopo\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_advection\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_advection\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_advection\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_euler\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_euler\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_euler\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_igd\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_igd\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_igd\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_swtopo\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_swtopo\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_swtopo\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
 IFMPI Source: "examples\mpi\ff*.txt"; DestDir: "{app}\examples\mpi"
 IFMPI Source: "examples\mpi\*.edp"; DestDir: "{app}\examples\mpi"
 IFMPI Source: "examples\mpi\chamonix_surf.meshb"; DestDir: "{app}\examples\mpi"
@@ -233,7 +205,7 @@ Name: "{group}\Examples\Eigenvalues"; Filename: "{app}\examples\eigen"
 Name: "{group}\Examples\3d"; Filename: "{app}\examples\3d"
 Name: "{group}\Examples\3dSurf"; Filename: "{app}\examples\3dSurf"
 Name: "{group}\Examples\3dCurve"; Filename: "{app}\examples\3dCurve"
-Name: "{group}\Examples\FreeVol"; Filename: "{app}\examples\freevol"
+Name: "{group}\Examples\FreeVol"; Filename: "{app}\examples\freevol_primalmesh"
 Name: "{group}\Examples\FreeVol dual"; Filename: "{app}\examples\freevol_dualmesh"
 IFMPI Name: "{group}\Examples\mpi"; Filename: "{app}\examples\mpi"
 IFMPI Name: "{group}\Examples\hpddm"; Filename: "{app}\examples\hpddm"

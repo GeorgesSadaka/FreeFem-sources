@@ -454,7 +454,7 @@ LIST_GENERATE_FILE= configure config.h.in \
     examples/3d/Makefile.in \
     examples/3dSurf/Makefile.in \
     examples/3dCurve/Makefile.in \
-    examples/freevol/Makefile.in \
+    examples/freevol_primalmesh/Makefile.in \
     examples/freevol_dualmesh/Makefile.in
 
 LIST_GENERATE_FILE_AM= \
@@ -497,7 +497,7 @@ LIST_GENERATE_FILE_AM= \
     examples/3d/Makefile.am \
     examples/3dSurf/Makefile.am \
     examples/3dCurve/Makefile.am \
-    examples/freevol/Makefile.am \
+    examples/freevol_primalmesh/Makefile.am \
     examples/freevol_dualmesh/Makefile.am
 
 

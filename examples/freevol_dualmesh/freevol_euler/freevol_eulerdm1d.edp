@@ -1,0 +1,71 @@
+// Euler equations of gas dynamics in 1D (meshL) by finite volumes on the median dual mesh (P1
+//   unknowns on Th, one control volume of Thstar = builddualmesh(Th) per vertex)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+// cases (macro case, the data in freevol_eulerdm_cases_1D.idp): the Riemann problems 1DSod, 1DLax, 1DToro123 (two
+//   rarefactions), 1DCollision (two shocks) on [0,1], a left and a right state separated at x = 0.5, Neumann at both
+//   ends (the waves stay inside), with their exact solution
+// each time step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
+// the plots (P1 on Th): rho and the exact density; at the end rho, u and p with the exact ones
+// at the end: the mass and energy balance errors (with the fluxes at the ends), the minimum of rho over all the
+//   steps, the L1 errors on rho, u and p (one value per control volume)
+// see also: freevol_eulerdm1d_adapt.edp (with mesh adaptation), freevol_eulerdm1d_viscous.edp
+// options: -n (segments, 400), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -lim
+//          (limiter, 1), -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+// cases: 1DSod, 1DLax, 1DToro123, 1DCollision
+macro case() 1DSod//
+include "freevol_eulerdm_cases_1D.idp"// the data of the case (gamma, Npx, rho0, u0, p0, Tf, ...), the exact solution riemann, exact
+Tf=getARGV("-Tf",Tf);
+string name = "euler 1D dual";
+Npx=getARGV("-n",Npx); int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshL Th = segment(Npx, [x, 0, 0]);// labels: 1 at x=0, 2 at x=1
+meshdualL Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes
+fespace VhK(Th,[P1,P1,P1]);
+fespace Vh(Th,P1);
+VhK [rho,rhou,E]=[rho0,rho0*u0,.5*rho0*u0^2+p0/(gamma-1.)],[rhoBC,rhouBC,EBC]=[0,0,0],[rhor,rhour,Er]=[0,0,0];
+VhK [rhop,rhoup,Ep];// for the Heun scheme
+int[int] labBC=[1,1,2,1];// Neumann
+real mass0=int1d(Th)(rho), momentum0=int1d(Th)(rhou), energy0=int1d(Th)(E);// the sums |C_i| U_i
+real rmin=min(rhoL,rhoR);// the minimum of rho over all the steps
+Vh rex, xv=x;// the exact density and the vertices (the centers of the control volumes)
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ exact(rex[],xv[],t); Vh rhos=rho; plot(rhos,rex,cmm=name+": rho at t = 0 ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,E], [rhor,rhour,Er], [rhoBC,rhouBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  { Vh rhos=rho; rmin=min(rmin,rhos[].min); }
+  if (t > tplot - 1e-10) {
+    { exact(rex[],xv[],t); Vh rhos=rho; plot(rhos,rex,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p with the exact solution (P1 on Th), and the errors (one value per
+// control volume, at its vertex: the lumped quadrature)
+Vh rhos=rho, u=rhou/max(rho,1.e-13), p=(gamma-1.)*(E-.5*rhou^2/max(rho,1.e-13)), rhoe, ue, pe;
+for (int i=0;i<Th.nv;i++) { riemann((xv[][i]-x0)/t); rhoe[][i]=rexa; ue[][i]=uexa; pe[][i]=pexa; }
+{ plot(rhos,rhoe,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=1); }
+{ plot(u,ue,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u | legend=numerical,exact",wait=1); }
+{ plot(p,pe,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p | legend=numerical,exact",wait=1); }
+Vh rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it << " steps , "
+     << Thstar.ncv << " control volumes" << endl;
+// the fluxes at the ends (the waves stay inside): in at x=0 (the left state), out at x=1 (the right state)
+cout << "  conservation (mass, momentum, energy, with the fluxes at the ends): " << int1d(Th)(rho)-mass0-(rhoL*uL-rhoR*uR)*t << " "
+     << int1d(Th)(rhou)-momentum0-(rhoL*uL^2+pL-rhoR*uR^2-pR)*t << " " << int1d(Th)(E)-energy0-((EL+pL)*uL-(ER+pR)*uR)*t << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << " , min rho over all the steps " << rmin << endl;
+cout << "  L1 error on rho = " << int1d(Th,qfe=qf1pElump)(abs(rhos-rhoe)) << " , on u = " << int1d(Th,qfe=qf1pElump)(abs(u-ue))
+     << " , on p = " << int1d(Th,qfe=qf1pElump)(abs(p-pe)) << endl;

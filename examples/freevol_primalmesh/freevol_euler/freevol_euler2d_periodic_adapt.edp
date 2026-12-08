@@ -1,0 +1,90 @@
+// Euler equations of gas dynamics in 2D by finite volumes (P0 on Th), without viscosity, periodic, with mesh
+//   adaptation
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+// cases (macro case, the data in freevol_euler_cases_2D.idp), periodic in x and y:
+//   2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5), p = 1) on the unit square, it stays constant
+//   2DPeriodicContact (the default): a Gaussian bump of density rho = 1 + 0.5 g(x,y), u = (1, 0.5), p = 1, on the
+//     unit square, Tf = 1: a contact transported at the velocity u (the exact solution: rho translated)
+//   2DPeriodicVortex: the isentropic vortex in [-L,L]^2, L = 5, transported at the velocity (1, 0), Tf = 2L (one
+//     period: the vortex is back at its initial position)
+//   the numerical flux: HLLC for all the cases (nfl of the case)
+// periodic: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]) glues the sides 1 and 3 (the same x), 2 and 4 (the
+//   same y)
+// each time step: fvscheme(..., eq="euler"), MUSCL and Heun
+// adaptation (every nadapt steps): adaptmesh on rho (periodic: the boundary vertices match), conservative transfer
+//   by remapP0 (the unknowns and the boundary data)
+// the plots: rho on the cells, in 2D (plot(rho, dim=2, fill=1))
+// at the end: the conservation of the mass, the momentum and the energy, the bounds of rho, the L2 error of rho
+// see also: freevol_euler2d_periodic_adapt_ddm.edp (parallel),
+//   freevol_euler2d_viscous_periodic_adapt.edp, freevol_euler2d_adapt.edp,
+//   freevol_euler1d_periodic_adapt.edp
+// options: -adapt (1; 0: fixed mesh), -n (segments per side, 50; 2DPeriodicVortex: 40), -nadapt (20), -err (0.01),
+//          -hmin (L/50), -hmax (L/10) (L: the side of the domain), -Tf, -L (2DPeriodicVortex: 5), -order (2 or 1),
+//          -lim (limiter, 1), -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+// cases: 2DPeriodicConstant, 2DPeriodicContact, 2DPeriodicVortex
+macro case() 2DPeriodicContact//
+include "freevol_euler_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, p0, Tf, bbsw, labBC, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 2D periodic adapted" : "euler 2D periodic fixed";
+nfl=getARGV("-nf",nfl); int order=getARGV("-order",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real Ldom;
+{ real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain
+real erru=getARGV("-err",0.01), hmin=getARGV("-hmin",Ldom/50), hmax=getARGV("-hmax",Ldom/10);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+fespace PhK(Th, [P0,P0,P0,P0]);
+fespace Ph(Th, P0);
+PhK [rho,rhou,rhov,E]=[rho0,rho0*u0,rho0*v0,.5*rho0*(u0^2+v0^2)+p0/(gamma-1.)],[rhoBC,rhouBC,rhovBC,EBC]=[0,0,0,0],
+  [rhor,rhour,rhovr,Er]=[0,0,0,0];
+PhK [rhop,rhoup,rhovp,Ep];// for the Heun scheme
+real mass0=int2d(Th)(rho), momentumx0=int2d(Th)(rhou), momentumy0=int2d(Th)(rhov), energy0=int2d(Th)(E);
+real[int] params = [gamma];
+// labBC of the case: no effect on the periodic boundaries
+fvscheme FV([rho,rhou,rhov,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params,
+  periodic=[[1,x],[3,x],[2,y],[4,y]]);
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=0,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)"); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    mesh Tho = Th;                          // the old mesh and the old values
+    fespace PhoK(Tho, [P0,P0,P0,P0]);
+    PhoK [rhoo,rhouo,rhovo,Eo], [rhoBCo,rhouBCo,rhovBCo,EBCo];
+    rhoo[] = rho[]; rhoBCo[] = rhoBC[];     // the same mesh: copies of the arrays
+    Th = adaptmesh(Th, rho, err=erru, hmin=hmin, hmax=hmax, periodic=[[1,x],[3,x],[2,y],[4,y]]);
+    [rho,rhou,rhov,E] = [0,0,0,0]; [rhoBC,rhouBC,rhovBC,EBC] = [0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the conservative transfer: the geometry once
+    remapP0Apply(Rmap, rhoo[], rho[]);      // the 4 components together (the same limiter)
+    remapP0Apply(Rmap, rhoBCo[], rhoBC[]);  // the boundary values, in the same way
+    remapP0Free(Rmap);
+    [rhor,rhour,rhovr,Er] = [0,0,0,0]; [rhop,rhoup,rhovp,Ep] = [0,0,0,0];
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,E], [rhor,rhour,rhovr,Er], [rhoBC,rhouBC,rhovBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=0,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)"); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot of rho
+{ Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=1,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)"); }
+Ph rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Th.nt << " triangles" << endl;
+cout << "  conservation (mass, momentum x, momentum y, energy): " << int2d(Th)(rho)-mass0 << " "
+     << int2d(Th)(rhou)-momentumx0 << " " << int2d(Th)(rhov)-momentumy0 << " " << int2d(Th)(E)-energy0 << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;
+func rhoex=rhoexact(t);// the exact density: the initial one translated (periodic)
+cout << "  L2 error on rho = " << sqrt(int2d(Th)((rhof-rhoex)^2)) << endl;

@@ -1,0 +1,110 @@
+// the cases of freevol_eulerdm3d.edp (walls) and of
+//   freevol_eulerdm3d_periodic_adapt.edp, freevol_eulerdm3d_viscous_periodic_adapt.edp,
+//   freevol_eulerdm3d_periodic_adapt_ddm.edp, freevol_eulerdm3d_viscous_periodic_adapt_ddm.edp (periodic, 3DPeriodic...)
+//   (the Euler system of gas dynamics in 3D on the median dual mesh, mesh3: P1 unknowns, one control volume by vertex,
+//   p = (gamma-1)(E - rho |u|^2/2)), chosen in
+//   the script by macro case() <name>// before include "freevol_eulerdm_cases_3D.idp" (getARGV.idp included before: options of
+//   the cases); 3DBlast and 3DShockTube are the cases of freevol_euler3d.edp (P0 unknowns)
+// each case defines: gamma (the gas law), the mesh Th (option -n: its size), rho0, u0, v0, w0, p0 (the initial data:
+// density, velocity, pressure), Tf (final time), dtplot (plot interval) and labBC ([label,type,...], type 1 Neumann, 2
+// wall), and the data of the viscous terms (freevol_eulerdm3d_viscous_adapt.edp): the viscosity cmu, clambda,
+// the heat conductivity kcondT, no slip on labwall, uy = 0 on labslip, uz = 0 on labslipz, ux = uxin, uy = uz = 0 and
+// ei = eiin on labin (-1: none) (in the case 3DViscousShockTube)
+//   - 3DBlast: a ball of gas at high pressure (p = 10 in the ball of radius 0.5, 1 outside, rho = 1, at rest) in the
+//     box [-1,1]^3 with walls (10 segments per side), up to t = 0.2 (mass and energy conserved, positivity,
+//     symmetry x,y,z -> y,z,x)
+//   - 3DShockTube: the Sod shock tube 1DSod of freevol_eulerdm1d.edp in the bar [0,1]x[0,0.02]^2
+//     with walls (option -n: cells along the bar, 100), up to t = 0.2 (x0, rhoL, uL, pL, rhoR, uR, pR: for the exact
+//     solution)
+//   - 3DViscousShockTube: the viscous shock tube (the data of Daru and Tenaud 2000, 2DViscousShockTube of
+//     freevol_eulerdm_cases_2D.idp) in the box [0,1]x[0,0.5]x[0,W]: rho = 120 (x < 0.5), 1.2 (x > 0.5), at rest,
+//     p = rho/gamma, walls, Tf = 1 (option -n: segments along x, 40; n/2 along y, 2 along z, W = 2/n: the same box
+//     as freevol_euler_cases_3D.idp)
+//   - 3DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5, 0.25), p = 1) in the unit cube periodic: it stays
+//     constant, also after each adaptation (option -n: segments per side, 16)
+//   - 3DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y+z)), u = (1, 0.5, 0.25), p = 1, up to t = 0.3: the
+//     mass, the momentum and the energy are conserved exactly, also by the adaptations (option -n)
+//   - 3DViscousPeriodicConstant, 3DViscousPeriodicWave: the same two periodic cases with the viscous terms (cmu,
+//     clambda, kcondT)
+IFMACRO(case,3DBlast)
+   real gamma=1.4;
+   real Tf=.2, dtplot=Tf/10;
+   int Npx=getARGV("-n",10);
+   mesh3 Th = cube(Npx,Npx,Npx,[2*x-1,2*y-1,2*z-1]);
+   func rho0 = 1.;
+   func u0 = 0.; func v0 = 0.; func w0 = 0.;
+   func p0 = 1.+9.*((x^2+y^2+z^2)<.25);// p = 10 in the ball, 1 outside
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DShockTube)
+   real gamma=1.4;
+   real Tf=.2, dtplot=Tf/10;
+   int Npx=getARGV("-n",100);
+   real x0=0.5, rhoL=1., uL=0., pL=1., rhoR=0.125, uR=0., pR=0.1;
+   mesh3 Th = cube(Npx,1,1,[x,0.02*y,0.02*z]);
+   func wL = (x<x0-1.e-8)+0.5*(abs(x-x0)<=1.e-8);// the vertices x = x0: the mean of the conserved variables
+   func rho0 = wL*rhoL+(1-wL)*rhoR;
+   func u0 = 0.; func v0 = 0.; func w0 = 0.;
+   func p0 = wL*pL+(1-wL)*pR;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the bar
+ENDIFMACRO
+IFMACRO(case,3DViscousShockTube)
+   real gamma=1.4;
+   real Tf=1., dtplot=.02;
+   int Npx=getARGV("-n",24);// a short computation (a few minutes)
+   mesh3 Th = cube(Npx,Npx/2,2,[x,0.5*y,2./Npx*z]);// labels 1 y=0, 2 x=1, 3 y=0.5, 4 x=0, 5 z=0, 6 z=W
+   real x0=0.5;
+   func wL = (x<x0-1.e-8)+0.5*(abs(x-x0)<=1.e-8);// the vertices x = x0: the mean of the conserved variables
+   func rhoc = wL*120.+(1-wL)*1.2;
+   func rho0 = rhoc; func u0 = 0.; func v0 = 0.; func w0 = 0.; func p0 = rhoc/gamma;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the box
+   // the data of the viscous terms: no slip on the bottom y = 0 and on the ends x = 0, x = 1; uy = 0 on the top
+   // (symmetry); uz = 0 on the sides z
+   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
+   int[int] labwall=[1,2,4], labslip=[3], labslipz=[5,6], labin=[-1];
+   real uxin=0., eiin=0.;
+ENDIFMACRO
+IFMACRO(case,3DPeriodicConstant)
+   real gamma=1.4;
+   real Tf=.3, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1.;
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DPeriodicWave)
+   real gamma=1.4;
+   real Tf=.3, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1. + 0.2*sin(2.*pi*(x+y+z));
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DViscousPeriodicConstant)
+   real gamma=1.4;
+   real Tf=.3, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1.;
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+   real cmu=1.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DViscousPeriodicWave)
+   real gamma=1.4;
+   real Tf=.3, dtplot=Tf/10;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1. + 0.2*sin(2.*pi*(x+y+z));
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+   real cmu=1.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO

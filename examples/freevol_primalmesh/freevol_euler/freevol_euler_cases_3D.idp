@@ -1,0 +1,124 @@
+// the cases of freevol_euler3d.edp (walls) and of freevol_euler3d_periodic_adapt.edp,
+//   freevol_euler3d_viscous_periodic_adapt.edp, freevol_euler3d_periodic_adapt_ddm.edp (periodic,
+//   3DPeriodic...) (the Euler system of gas dynamics in 3D, mesh3, P0 unknowns, p = (gamma-1)(E - rho |u|^2/2)), chosen
+//   in the script by macro case() <name>// before include "freevol_euler_cases_3D.idp" (getARGV.idp included before: options of
+//   the cases)
+// each case defines: gamma (the gas law), the mesh Th (option -n: its size), rho0, u0, v0, w0, p0 (the initial data:
+// density, velocity, pressure), Tf (final time), dtplot (plot interval) and labBC ([label,type,...], type 1 Neumann, 2
+// wall); the periodic cases: rhoexact(tt) (the exact density at the time tt)
+//   - 3DBlast: a ball of gas at high pressure (p = 10 in the ball of radius 0.5, 1 outside, rho = 1, at rest) in the
+//     box [-1,1]^3 with walls (10 segments per side), up to t = 0.2 (mass and energy conserved, positivity,
+//     symmetry x,y,z -> y,z,x)
+//   - 3DShockTube: the Sod shock tube 1DSod of freevol_euler1d.edp in the bar [0,1]x[0,0.02]^2 with
+//     walls (option -n: cells along the bar, 100), up to t = 0.2 (x0, rhoL, uL, pL, rhoR, uR, pR: for the exact
+//     solution)
+//   - 3DViscousShockTube (freevol_euler3d_viscous_adapt.edp): the viscous shock tube (the data of Daru and
+//     Tenaud 2000, as 2DViscousShockTube) in the box [0,1]x[0,0.5]x[0,W] with walls (option -n: cells along x, 40;
+//     n/2 along y, 2 along z, W = 2/n), Tf = 1, and the data of the viscous terms: the viscosity cmu, clambda, the
+//     heat conductivity kcondT (Prandtl 0.73), no slip on labwall, uy = 0 on labslip, uz = 0 on labslipz, ux = uxin,
+//     uy = uz = 0 and ei = eiin on labin (-1: none)
+//   - 3DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5, 0.25), p = 1) in the unit cube periodic: it stays
+//     constant (option -n: segments per side, 16)
+//   - 3DPeriodicContact: a periodic Gaussian bump of density rho = 1 + 0.5 g(x,y,z), u = (1, 0.5, 0.25), p = 1, up
+//     to t = 1: a contact discontinuity transported at the velocity u (option -n)
+//   - 3DViscousPeriodicConstant, 3DViscousPeriodicContact: the same two periodic cases with the viscous terms (cmu,
+//     clambda, kcondT), up to t = 0.5 (half a turn: a short computation), option -n: 8
+IFMACRO(case,3DBlast)
+   real gamma=1.4;
+   real Tf=.2, dtplot=Tf/10;
+   int Npx=getARGV("-n",10);
+   mesh3 Th = cube(Npx,Npx,Npx,[2*x-1,2*y-1,2*z-1]);
+   func rho0 = 1.;
+   func u0 = 0.; func v0 = 0.; func w0 = 0.;
+   func p0 = 1.+9.*((x^2+y^2+z^2)<.25);// p = 10 in the ball, 1 outside
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the cube
+ENDIFMACRO
+IFMACRO(case,3DShockTube)
+   real gamma=1.4;
+   real Tf=.2, dtplot=Tf/10;
+   int Npx=getARGV("-n",100);
+   real x0=0.5, rhoL=1., uL=0., pL=1., rhoR=0.125, uR=0., pR=0.1;
+   mesh3 Th = cube(Npx,1,1,[x,0.02*y,0.02*z]);
+   func rho0 = (x<x0)*rhoL+(x>=x0)*rhoR;
+   func u0 = 0.; func v0 = 0.; func w0 = 0.;
+   func p0 = (x<x0)*pL+(x>=x0)*pR;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the bar
+ENDIFMACRO
+IFMACRO(case,3DViscousShockTube)
+   real gamma=1.4;
+   real Tf=1., dtplot=.02;
+   int Npx=getARGV("-n",12);// a short computation (a few minutes)
+   mesh3 Th = cube(Npx,Npx/2,2,[x,0.5*y,2./Npx*z]);// labels 1 y=0, 2 x=1, 3 y=0.5, 4 x=0, 5 z=0, 6 z=W
+   func rho0 = (x<0.5)? 120. : 1.2;
+   func u0 = 0.; func v0 = 0.; func w0 = 0.;
+   func p0 = rho0/gamma;
+   int[int] labBC=[1,2,2,2,3,2,4,2,5,2,6,2];// walls on the 6 faces of the box
+   // the viscous terms: no slip on y = 0, x = 0 and x = 1, the symmetry y = 0.5 (uy = 0), the sides z (uz = 0)
+   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
+   int[int] labwall=[1,2,4], labslip=[3], labslipz=[5,6], labin=[-1];
+   real uxin=0., eiin=0.;
+ENDIFMACRO
+IFMACRO(case,3DPeriodicConstant)
+   real gamma=1.4;
+   real Tf=1., dtplot=.1;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1.;
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   func real rhoexact(real tt) { return 1.; }
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DPeriodicContact)
+   real gamma=1.4;
+   real Tf=1., dtplot=.1;
+   int Npx=getARGV("-n",16);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   // the periodic initial data (the Gaussian and its neighboring images)
+   func real gp(real xx, real yy, real zz) {
+     real s = 0;
+     for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+       s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2+(zz-0.5-k)^2)/0.03);
+     return s;
+   }
+   func rho0 = 1. + 0.5*gp(x, y, z);
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   // rho0 translated by tt*(1, 0.5, 0.25) (periodic)
+   func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor(x - tt), y - 0.5*tt - floor(y - 0.5*tt), z - 0.25*tt - floor(z - 0.25*tt)); }
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DViscousPeriodicConstant)
+   real gamma=1.4;
+   real Tf=0.5, dtplot=.05;// half a turn: a short computation (a few minutes)
+   int Npx=getARGV("-n",8);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   func rho0 = 1.;
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   func real rhoexact(real tt) { return 1.; }
+   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+   real cmu=1.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO
+IFMACRO(case,3DViscousPeriodicContact)
+   real gamma=1.4;
+   real Tf=0.5, dtplot=.05;// half a turn: a short computation (a few minutes)
+   int Npx=getARGV("-n",8);
+   mesh3 Th = cube(Npx,Npx,Npx);// labels 1 y=0, 2 x=1, 3 y=1, 4 x=0, 5 z=0, 6 z=1
+   // the periodic initial data (the Gaussian and its neighboring images)
+   func real gp(real xx, real yy, real zz) {
+     real s = 0;
+     for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+       s += exp(-((xx-0.5-i)^2+(yy-0.5-j)^2+(zz-0.5-k)^2)/0.03);
+     return s;
+   }
+   func rho0 = 1. + 0.5*gp(x, y, z);
+   func u0 = 1.; func v0 = 0.5; func w0 = 0.25;
+   func p0 = 1.;
+   // rho0 translated by tt*(1, 0.5, 0.25) (periodic)
+   func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor(x - tt), y - 0.5*tt - floor(y - 0.5*tt), z - 0.25*tt - floor(z - 0.25*tt)); }
+   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+   real cmu=1.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+   int[int] labBC = [1,1, 2,1, 3,1, 4,1, 5,1, 6,1];// no effect on the periodic sides
+ENDIFMACRO

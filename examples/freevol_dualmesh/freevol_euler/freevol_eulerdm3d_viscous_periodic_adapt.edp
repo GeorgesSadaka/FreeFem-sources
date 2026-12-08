@@ -1,0 +1,184 @@
+// Navier-Stokes equations of gas dynamics in 3D on the median dual mesh, periodic, with mesh adaptation: the Euler
+//   system by finite volumes (P1 unknowns on Th, one control volume of Thstar = builddualmesh(Th) per vertex), the
+//   viscous terms and the heat conduction by P1 finite elements on Th
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2), plus the viscous stress 2 cmu D(u) + clambda div(u) I in the momentum and the
+//   energy equations and the heat conduction kcondT
+// cases (macro case, the data in freevol_eulerdm_cases_3D.idp), on the unit cube periodic in x, y and z, Tf = 0.3, the cases
+//   of freevol_eulerdm3d_periodic_adapt.edp with the viscous terms:
+//   3DViscousPeriodicConstant: a constant state (rho = 1, u = (1, 0.5, 0.25), p = 1), it stays constant
+//   3DViscousPeriodicWave (the default): a wave of density rho = 1 + 0.2 sin(2 pi (x+y+z)), u = (1, 0.5, 0.25),
+//     p = 1, transported at the velocity u and smoothed by the heat conduction
+// periodic: fvscheme(..., periodic=...): the control volumes of the linked vertices are one control volume; the
+//   finite elements are periodic too (fespace Vhp(Th,P1,periodic=...))
+// each time step:
+//   1) the Euler step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
+//   2) the viscous terms, implicit: the velocity, then the internal energy; lumped mass rho |C_i| / dt (|C_i|: the
+//      volume of the control volume, Thstar.cvarea). The matrices which do not depend on the solution (KU, KE, DX,
+//      DY, DZ, MD) are built once per mesh.
+//      The kinetic energy lost by the implicit step is given back as heat: the total energy is conserved
+// adaptation (every nadapt steps): mmg3d on rho (periodic=), Thstar = builddualmesh(Th), conservative transfer by
+//   remapP1, then the same values on the linked vertices
+// at the end: the conservation of the mass, the momentum and the energy, the bounds of rho
+// see also: freevol_eulerdm3d_periodic_adapt.edp, freevol_eulerdm3d_viscous_adapt.edp
+//   (walls), and on the cells of the primal mesh
+//   ../../freevol_primalmesh/freevol_euler/freevol_euler3d_viscous_periodic_adapt.edp
+// options: -adapt (1; 0: fixed mesh), -n (segments per side, 16), -nadapt (20), -err (0.05), -hmin (0.16), -hmax (0.2),
+//          -Tf (0.3), -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -lim (limiter, 1), -nw: no
+//          plot
+// PARAM -Tf 0.05 -n 8
+load "mmg"
+include "getARGV.idp"
+// cases: 3DViscousPeriodicConstant, 3DViscousPeriodicWave
+macro case() 3DViscousPeriodicWave//
+include "freevol_eulerdm_cases_3D.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, labBC, viscous data, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 3D dual viscous periodic adapted" : "euler 3D dual viscous periodic fixed";
+int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real erru=getARGV("-err",0.05), hmin=getARGV("-hmin",0.16), hmax=getARGV("-hmax",0.2);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshdual3 Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1,P1,P1]);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the functions on the control volumes (w = u: exact)
+// the finite elements of the viscous terms: periodic (the linked vertices are one dof)
+fespace Vhp(Th, P1, periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);
+fespace Vhp3(Th, [P1,P1,P1], periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// the velocity
+fespace Ph(Th, P0);                        // the gradients of P1
+VhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+VhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+int[int] labPeriodic = [1, 3, 2, 4, 5, 6];// the pairs of periodic sides for mmg3d(..., periodic=)
+real[int] U0(5), U1(5);// the sums |C_i| U_i: the mass, the momentum (x, y, z), the energy
+{ real[int] cv = Thstar.cvarea; Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = rhow, w4 = E;
+  U0 = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], cv'*w4[]]; }
+
+// the matrices of the viscous terms which do not depend on the solution: built once per mesh
+matrix KU, KE, DX, DY, DZ, MD;
+real[int] wK(1);// the weight of the lumped mass
+bool newops = true;
+
+// labBC of the case: no effect on the periodic sides
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params,
+            periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    newops = true;                          // a new mesh: the matrices of the viscous terms again
+    mesh3 Tho = Th;                         // the old mesh and the old values
+    fespace VhoK(Tho, [P1,P1,P1,P1,P1]);
+    VhoK [rhoo,rhouo,rhovo,rhowo,Eo], [rhoBCo,rhouBCo,rhovBCo,rhowBCo,EBCo];
+    rhoo[] = rho[]; rhoBCo[] = rhoBC[];     // the same mesh: copies of the arrays
+    Th = mmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, periodic=labPeriodic, verbose=-1);
+    Thstar = builddualmesh(Th);             // the dual of the new mesh: fvscheme finds it
+    [rho,rhou,rhov,rhow,E] = [0,0,0,0,0]; [rhoBC,rhouBC,rhovBC,rhowBC,EBC] = [0,0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP1Build(Tho, Th, Rmap);            // the conservative transfer: the geometry once
+    remapP1Apply(Rmap, rhoo[], rho[]);      // the 5 components together (the same limiter)
+    remapP1Apply(Rmap, rhoBCo[], rhoBC[]);  // the boundary values, in the same way
+    remapP1Free(Rmap);
+    [rhor,rhour,rhovr,rhowr,Er] = [0,0,0,0,0]; [rhop,rhoup,rhovp,rhowp,Ep] = [0,0,0,0,0];
+    {// the linked vertices are one control volume: the same values (their mean weighted by the volumes of the pieces)
+      real[int] cva = Thstar.cvarea;
+      matrix IP=interpolate(Vh,Vhp);
+      real[int] cvap=IP'*cva;
+      Vh f; Vhp fp;
+      for (int c = 0; c < 5; c++) {
+        for (int i = 0; i < Th.nv; i++) f[][i] = cva[i]*rho[][5*i+c];
+        fp[] = IP'*f[]; fp[] = fp[]./cvap; f[] = IP*fp[];
+        for (int i = 0; i < Th.nv; i++) rho[][5*i+c] = f[][i];
+      }
+    }
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes): the velocity, then the internal energy
+    Vhp uxn,uyn,uzn,ux,uy,uz,einew,ei,rho1;
+    rho1=rho;
+    uxn=rhou/max(rho,1.e-13);
+    uyn=rhov/max(rho,1.e-13);
+    uzn=rhow/max(rho,1.e-13);
+    ei = (E-.5*rho*(uxn^2+uyn^2+uzn^2))/max(rho,1.e-13);
+    if (newops) {
+      varf stiffU([ux,uy,uz],[vx,vy,vz])=
+          int3d(Th)(2.*cmu*(dx(ux)*dx(vx)+dy(uy)*dy(vy)+dz(uz)*dz(vz)+.5*(dy(ux)+dx(uy))*(dy(vx)+dx(vy))
+                             +.5*(dz(ux)+dx(uz))*(dz(vx)+dx(vz))+.5*(dz(uy)+dy(uz))*(dz(vy)+dy(vz))))
+          +int3d(Th)(clambda*(dx(ux)+dy(uy)+dz(uz))*(dx(vx)+dy(vy)+dz(vz)));
+      varf stiffE(einew,Et)=int3d(Th)(kcondT*(gamma-1.)*(dx(einew)*dx(Et)+dy(einew)*dy(Et)+dz(einew)*dz(Et)));
+      varf massD(p,Et)=int3d(Th)(p*Et);    // the dissipation (P0) in the right-hand side
+      KU=stiffU(Vhp3,Vhp3); KE=stiffE(Vhp,Vhp); MD=massD(Ph,Vhp);
+      DX=interpolate(Ph,Vhp,op=1); DY=interpolate(Ph,Vhp,op=2); DZ=interpolate(Ph,Vhp,op=3);
+      // the weight of the lumped mass: |C_i| (the control volume, the linked vertices together) / the lumped weight
+      real[int] cva = Thstar.cvarea;
+      matrix IP=interpolate(Vh,Vhp);        // Vhp -> Vh: the vertices of each dof
+      real[int] cvap=IP'*cva;
+      varf lump1(u,v)=int3d(Th,qfV=qfV1lump)(v);
+      real[int] d1=lump1(0,Vhp);
+      wK.resize(Vhp.ndof);
+      wK=cvap./d1;
+      newops=false;
+    }
+    rho1[]=rho1[].*wK;                           // rho |C_i| / (the lumped weight)
+    varf viscosity([ux,uy,uz],[vx,vy,vz])=
+        int3d(Th,qfV=qfV1lump)(rho1*(ux*vx+uy*vy+uz*vz)/dt)
+        +int3d(Th,qfV=qfV1lump)(-rho1*(uxn*vx+uyn*vy+uzn*vz)/dt)
+        ;
+    matrix Adiffusion=viscosity(Vhp3,Vhp3);
+    Adiffusion=Adiffusion+KU;                // the viscous terms: built once
+    real[int] rhs=viscosity(0,Vhp3);
+    set(Adiffusion,solver=sparsesolver);
+    rhs=-rhs;
+    Vhp3 [solx,soly,solz];
+    solx[]=Adiffusion^-1*rhs;
+    ux=solx; uy=soly; uz=solz;
+    varf viscE(einew,Et)=
+        int3d(Th,qfV=qfV1lump)(rho1*einew*Et/dt)
+        +int3d(Th,qfV=qfV1lump)(-rho1*ei*Et/dt)
+        // the kinetic energy lost by the implicit step is given back as heat
+        -int3d(Th,qfV=qfV1lump)(rho1*.5*((ux-uxn)^2+(uy-uyn)^2+(uz-uzn)^2)*Et/dt)
+    ;
+    matrix Aconduct=viscE(Vhp,Vhp);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    real[int] rhsT=viscE(0,Vhp);
+    rhsT=-rhsT;
+    // the dissipation 2 cmu D(u):D(u) + clambda (div u)^2: constant on each tetrahedron
+    Ph uxx, uxy, uxz, uyx, uyy, uyz, uzx, uzy, uzz, diss;
+    uxx[]=DX*ux[]; uxy[]=DY*ux[]; uxz[]=DZ*ux[];
+    uyx[]=DX*uy[]; uyy[]=DY*uy[]; uyz[]=DZ*uy[];
+    uzx[]=DX*uz[]; uzy[]=DY*uz[]; uzz[]=DZ*uz[];
+    diss=2.*cmu*(uxx^2+uyy^2+uzz^2+.5*(uxy+uyx)^2+.5*(uxz+uzx)^2+.5*(uyz+uzy)^2)+clambda*(uxx+uyy+uzz)^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(Aconduct,solver=sparsesolver);
+    einew[]=Aconduct^-1*rhsT;
+    einew = max(einew,1.e-12);
+    [rho,rhou,rhov,rhow,E]=[rho,rho*ux,rho*uy,rho*uz,.5*rho*(ux^2+uy^2+uz^2)+rho*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation (periodic: the mass, the momentum and the energy), the bounds of rho
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=1); }
+Vh rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Thstar.ncv << " control volumes" << endl;
+{ real[int] cv = Thstar.cvarea; Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = rhow, w4 = E;
+  U1 = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], cv'*w4[]]; }
+cout << "  conservation (mass, momentum x, y, z, energy): " << U1[0]-U0[0] << " " << U1[1]-U0[1] << " "
+     << U1[2]-U0[2] << " " << U1[3]-U0[3] << " " << U1[4]-U0[4] << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;
