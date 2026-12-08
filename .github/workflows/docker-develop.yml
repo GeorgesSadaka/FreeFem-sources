@@ -1,0 +1,152 @@
+name: Docker develop image
+
+# Docker image of the develop branch (fork only), built from etc/docker/Dockerfile for linux/amd64 and linux/arm64
+# (one native runner each), then joined in one multi-platform image pushed to the GitHub Container Registry:
+#   ghcr.io/<owner>/freefem:develop (the last push) and ghcr.io/<owner>/freefem:develop-<short sha>
+# No secret needed (the token of the workflow, permission packages: write). The image of the releases
+# (docker.yml, Docker Hub) is not changed.
+# Use: docker pull ghcr.io/<owner>/freefem:develop
+#      docker run --rm -v "$PWD:/data" ghcr.io/<owner>/freefem:develop   (runs the *.edp of the current folder)
+
+on:
+  push:
+    branches:
+      - develop
+  workflow_dispatch:
+
+concurrency:
+  group: docker-develop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ github.repository != 'FreeFem/FreeFem-sources' }}
+    name: Docker image ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+
+        # the name of a GHCR image is in lowercase
+      - name: Image name and version
+        run: |
+          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/freefem" >> $GITHUB_ENV
+          VERSION=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          echo "VERSION=$VERSION-develop" >> $GITHUB_ENV
+
+      - name: Log in to the GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./etc/docker/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            FREEFEM_VERSION=${{ env.VERSION }}
+          # the source of the image: this repository (GHCR links the package to it; the label of the Dockerfile names
+          # FreeFem/FreeFem-sources, which the token of a fork cannot write to)
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          outputs: type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-develop-${{ matrix.arch }}
+          cache-to: type=gha,scope=docker-develop-${{ matrix.arch }},mode=max
+
+        # the image runs a .edp, and a wrong .edp makes it fail
+      - name: Test the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euxo pipefail
+          IMAGE="${REGISTRY_IMAGE}@${DIGEST}"
+          docker pull --platform "linux/${{ matrix.arch }}" "$IMAGE"
+          mkdir -p smoke
+          printf '%s\n' 'mesh Th = square(10, 10); fespace Vh(Th, P1); Vh u, v;' \
+            'solve P(u, v) = int2d(Th)(dx(u)*dx(v) + dy(u)*dy(v)) - int2d(Th)(v) + on(1, 2, 3, 4, u = 0);' \
+            'cout << "FreeFEM container test: max u = " << u[].max << endl;' > smoke/success.edp
+          docker run --rm -e GLOB=success.edp -v "$PWD/smoke:/data:ro" "$IMAGE"
+          printf '%s\n' 'load "PETSc"' 'cout << "PETSc ok" << endl;' > smoke/petsc.edp
+          docker run --rm -e GLOB=petsc.edp -v "$PWD/smoke:/data:ro" "$IMAGE"
+          printf '%s\n' 'This is deliberately invalid FreeFEM syntax' > smoke/failure.edp
+          if docker run --rm -e GLOB=failure.edp -v "$PWD/smoke:/data:ro" "$IMAGE"; then
+            echo "the container did not return the error of FreeFEM" >&2
+            exit 1
+          fi
+
+      - name: Export the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-develop-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # the two images in one multi-platform image, with its tags
+  merge:
+    needs: build
+    name: Docker multi-platform image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Image name
+        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/freefem" >> $GITHUB_ENV
+
+      - name: Log in to the GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Download the digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: docker-develop-digest-*
+          merge-multiple: true
+
+      - name: Create and push the multi-platform image
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euxo pipefail
+          shopt -s nullglob
+          digests=(*)
+          if (( ${#digests[@]} != 2 )); then echo "2 digests expected, ${#digests[@]} found" >&2; exit 1; fi
+          args=()
+          for d in "${digests[@]}"; do args+=("${REGISTRY_IMAGE}@sha256:$d"); done
+          docker buildx imagetools create --tag "${REGISTRY_IMAGE}:develop" --tag "${REGISTRY_IMAGE}:develop-${GITHUB_SHA::9}" "${args[@]}"
+
+      - name: Check the two platforms
+        run: |
+          set -euxo pipefail
+          docker buildx imagetools inspect --raw "${REGISTRY_IMAGE}:develop" \
+            | jq --exit-status '([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique | sort) == ["amd64", "arm64"]'

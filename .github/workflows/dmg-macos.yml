@@ -1,0 +1,215 @@
+name: macOS .dmg (develop)
+
+# Builds FreeFEM (full version, PETSc and its MPICH) on a macOS runner, installed in
+# /Applications/FreeFem++.app/Contents/ff-<version> (the place of the official .dmg: the installation cannot be moved,
+# its path is in the executables), makes it independent of Homebrew (etc/actions/macos/bundle_dylibs.sh) and packs
+# FreeFem++.app, Install-app.sh and README.md in FreeFEM-<version>-develop-<arch>-macos<n>.dmg.
+# The .dmg is not signed with an Apple developer certificate (ad hoc signatures only) and not notarized.
+# Run by hand (Actions > macOS .dmg (develop) > Run workflow, once this file is on the default branch), or by a push
+# on the branch dmg-test (the other workflows do not run on this branch: one macOS job only); the .dmg is an artifact
+# of the run, and an asset of the pre-release develop-latest if asked.
+# The installed application is cached (key: the sources): a new run with the same sources does not build FreeFEM
+# again, only the steps after the installation (the libraries of Homebrew, the test, the .dmg).
+
+on:
+  push:
+    branches:
+      - dmg-test
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 'macOS version of the runner'
+        type: choice
+        options: ['15', '26']
+        default: '15'
+      variant:
+        description: 'full: with MPI and PETSc; minimal: sequential, without MPI (a fast build, to test the packaging)'
+        type: choice
+        options: ['full', 'minimal']
+        default: 'full'
+      release:
+        description: 'Upload the .dmg to the pre-release develop-latest'
+        type: boolean
+        default: false
+
+# a push on dmg-test: the variant below (minimal: about 15 min, to test the packaging; full: about 1 h 30 the first
+# time, PETSc is built)
+env:
+  VARIANT: ${{ inputs.variant || 'minimal' }}
+
+jobs:
+  dmg:
+    name: macOS ${{ inputs.macos || '15' }} .dmg
+    runs-on: macos-${{ inputs.macos || '15' }}
+    permissions:
+      contents: write # develop pre-release
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set environment
+        run: |
+          VERSION=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          case "$(uname -m)" in arm64) ARCH=Apple-Silicon ;; *) ARCH=Intel ;; esac
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "FF_PREFIX=/Applications/FreeFem++.app/Contents/ff-$VERSION" >> $GITHUB_ENV
+          if [ "$VARIANT" = minimal ]; then SUFFIX=-minimal; else SUFFIX=; fi
+          echo "DMG_NAME=FreeFEM-$VERSION-develop-$ARCH-macos${{ inputs.macos || '15' }}$SUFFIX" >> $GITHUB_ENV
+          if (( ${{ inputs.macos || '15' }} == 15 )); then
+            echo "LLVM_VERSION=18" >> $GITHUB_ENV
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          fi
+
+      - name: Install
+        run: |
+          brew install m4 bison autoconf automake
+          if (( ${{ inputs.macos || '15' }} != 26 )); then
+            brew remove llvm@$LLVM_VERSION
+          fi
+
+      - name: Symlink gfortran
+        run: ./etc/actions/macos/link_fortran.sh "$(uname -p)"
+
+      # the installation folder, owned by the runner (no sudo for make install)
+      - name: Installation folder
+        run: |
+          sudo mkdir -p "$FF_PREFIX"
+          sudo chown -R "$USER" /Applications/FreeFem++.app
+
+      - name: Extract PETSc info
+        id: petsc-info
+        run: |
+          VERSION=$(grep -E -o "petsc-([0-9]{1,}\.)+[0-9]{1,}" 3rdparty/getall | head -1)
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "image=$ImageOS" >> $GITHUB_OUTPUT
+
+        # the installed application, before the change of its libraries: the build is skipped if it is found
+      - name: Restore the installed application
+        id: cache-app
+        uses: actions/cache/restore@v5
+        with:
+          path: /Applications/FreeFem++.app
+          key: "ff-app-${{ env.VARIANT }}-${{ steps.petsc-info.outputs.image }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('configure.ac', 'Makefile.am', 'src/**', 'plugin/**', 'idp/**', 'examples/**', '3rdparty/ff-petsc/Makefile', '3rdparty/getall') }}"
+
+      - name: Cache PETSc installation
+        id: cache-petsc
+        if: env.VARIANT == 'full' && steps.cache-app.outputs.cache-hit != 'true'
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.FF_PREFIX }}/ff-petsc
+          key: "petsc-dmg-${{ steps.petsc-info.outputs.image }}-${{ env.VERSION }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
+
+        # -headerpad_max_install_names: room in the headers to change the paths of the libraries of Homebrew
+      - name: Configure
+        if: steps.cache-app.outputs.cache-hit != 'true'
+        run: |
+          autoreconf -i
+          if [ "$VARIANT" = minimal ]; then OPTS=--without-mpi; else OPTS=--enable-download; fi
+          ./configure $OPTS --enable-optim --enable-generic \
+          --prefix="$FF_PREFIX" LDFLAGS="-Wl,-headerpad_max_install_names"
+
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: env.VARIANT == 'full' && steps.cache-app.outputs.cache-hit != 'true' && steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+      - name: Download PETSc external packages
+        if: env.VARIANT == 'full' && steps.cache-app.outputs.cache-hit != 'true' && steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
+          ./3rdparty/getall -a -o PETSc
+          cd 3rdparty/ff-petsc
+          make petsc-pkgs
+
+      - name: PETSc
+        if: env.VARIANT == 'full' && steps.cache-app.outputs.cache-hit != 'true' && steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
+          cd 3rdparty/ff-petsc
+          make petsc-slepc
+          cd -
+          ./reconfigure
+
+      - name: Upload PETSc and reconfigure logs on fail
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PETSc-reconfigure-logs
+          path: |
+            3rdparty/ff-petsc/petsc-*/configure.log
+            config.log
+          compression-level: 9
+
+      - name: Build
+        if: steps.cache-app.outputs.cache-hit != 'true'
+        run: make -j 3
+
+        # FreeFem++.app (the launcher: drag and drop of a .edp) around the installation
+      - name: Install
+        if: steps.cache-app.outputs.cache-hit != 'true'
+        run: |
+          make install
+          make FreeFem++.app.tgz
+          tar zxf FreeFem++.app.tgz -C /Applications
+
+      - name: Save the installed application
+        if: steps.cache-app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: /Applications/FreeFem++.app
+          key: ${{ steps.cache-app.outputs.cache-primary-key }}
+
+        # the libraries of Homebrew (the runtime of gfortran) copied in the application, the references changed;
+        # the list of what is left is printed, the step fails if a reference to Homebrew is left
+      - name: Bundle the libraries of Homebrew
+        run: ./etc/actions/macos/bundle_dylibs.sh /Applications/FreeFem++.app "$FF_PREFIX/gnu"
+
+      - name: Test the installation
+        run: |
+          cd "$RUNNER_TEMP"
+          "$FF_PREFIX/bin/FreeFem++" -nw "$GITHUB_WORKSPACE/examples/tutorial/Laplace.edp"
+          if [ "$VARIANT" = full ]; then
+            printf 'load "PETSc"\ncout << "PETSc ok, mpisize = " << mpisize << endl;\n' > petsc.edp
+            "$FF_PREFIX/bin/ff-mpirun" -np 2 petsc.edp -nw
+          fi
+
+      - name: Build the .dmg
+        run: |
+          STAGE="$RUNNER_TEMP/$DMG_NAME"
+          mkdir -p "$STAGE"
+          ditto /Applications/FreeFem++.app "$STAGE/FreeFem++.app"
+          cp bin/script/Install-app.sh "$STAGE/"
+          FFTEST=$(cd "$STAGE" && find . -name Laplace.edp | head -1)
+          sed -e "s/@VV@/$VERSION/" -e "s%@APPFF@%$DMG_NAME%" -e "s%@FFTEST@%$FFTEST%" bin/script/README.md.in > "$STAGE/README.md"
+          xattr -rc "$STAGE"
+          # hdiutil sometimes fails with "Resource busy" on the runners: a few attempts
+          for i in 1 2 3 4 5; do
+            hdiutil create -srcfolder "$STAGE" -volname "$DMG_NAME" -fs HFS+ -format UDZO "$DMG_NAME.dmg" && break
+            rm -f "$DMG_NAME.dmg"
+            sleep 10
+          done
+          test -f "$DMG_NAME.dmg"
+          ls -l "$DMG_NAME.dmg"
+
+      - name: Upload the .dmg as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.DMG_NAME }}
+          path: ${{ env.DMG_NAME }}.dmg
+          compression-level: 0
+
+      - name: Upload the .dmg to the develop pre-release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view develop-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release create develop-latest -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "FreeFEM develop (latest build)" \
+              --notes "Packages built automatically from the develop branch, replaced after each push on develop: not an official release."
+          fi
+          gh release upload develop-latest "$DMG_NAME.dmg" -R "$REPO" --clobber
