@@ -32,7 +32,7 @@
 //   the coarsest mesh, too small for several processes)
 // run: ff-mpirun -np 2 freevol_euler3d_periodic_adapt_ddm.edp -wg
 // NBPROC 2
-// PARAM -nadapt 100
+// PARAM -nadapt 100 -Tf 0.1
 load "PETSc"// PETSc plugin
 load "parmmg"// parmmg3d: parallel mmg3d
 load "adaptmesh_ddm"// remapP0ddmBuild, remapP0ddmApply: parallel conservative transfer

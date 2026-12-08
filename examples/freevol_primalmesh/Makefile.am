@@ -37,8 +37,15 @@ TESTS_DDM = freevol_advection/freevol_advection2d_periodic_adapt_ddm.edp \
 	freevol_igd/freevol_igd2d_periodic_adapt_ddm.edp \
 	freevol_swtopo/freevol_swtopo2d_periodic_adapt_ddm.edp
 
+# not in make check: freevol_euler/freevol_euler3d_viscous_periodic_adapt_ddm.edp (more than the time limit of the
+# parallel tests, MPIEXEC_TIMEOUT = 50 s in bin/test-driver-ff: a refactorization of the implicit viscous terms at
+# each step)
 TESTS_DDM_PARMMG = freevol_advection/freevol_advection3d_periodic_adapt_ddm.edp \
 	freevol_advection/freevol_advectionS_periodic_adapt_ddm.edp \
+	freevol_euler/freevol_euler3d_adapt_ddm.edp \
+	freevol_euler/freevol_euler3d_periodic_adapt_ddm.edp \
+	freevol_euler/freevol_euler3d_viscous_adapt_ddm.edp \
+	freevol_euler/freevol_eulerS_periodic_adapt_ddm.edp \
 	freevol_euler/freevol_eulerS_viscous_periodic_adapt_ddm.edp \
 	freevol_igd/freevol_igd3d_periodic_adapt_ddm.edp \
 	freevol_igd/freevol_igdS_periodic_adapt_ddm.edp \
@@ -46,15 +53,19 @@ TESTS_DDM_PARMMG = freevol_advection/freevol_advection3d_periodic_adapt_ddm.edp 
 	freevol_swtopo/freevol_swtopoS_periodic_adapt_ddm.edp
 
 # the examples which need UMFPACK (sparsesolver: GMRES without UMFPACK, which does not converge here)
-TESTS_UMFPACK = freevol_euler/freevol_euler1d_viscous_adapt.edp \
+TESTS_UMFPACK = freevol_euler/freevol_euler1d_viscous.edp \
+	freevol_euler/freevol_euler1d_viscous_adapt.edp \
 	freevol_euler/freevol_euler1d_viscous_exact_adapt.edp \
 	freevol_euler/freevol_euler1d_viscous_periodic_adapt.edp \
+	freevol_euler/freevol_euler2d_viscous.edp \
 	freevol_euler/freevol_euler2d_viscous_adapt.edp \
-	freevol_euler/freevol_euler2d_viscous_periodic_adapt.edp
+	freevol_euler/freevol_euler2d_viscous_periodic_adapt.edp \
+	freevol_euler/freevol_euler3d_viscous.edp
 
 # the examples which need the plugin mmg (mmg3d, mmgs)
 TESTS_MMG = freevol_advection/freevol_advection3d_periodic_adapt.edp \
 	freevol_advection/freevol_advectionS_periodic_adapt.edp \
+	freevol_euler/freevol_euler3d_adapt.edp \
 	freevol_euler/freevol_euler3d_periodic_adapt.edp \
 	freevol_euler/freevol_eulerS_periodic_adapt.edp \
 	freevol_igd/freevol_igd3d_periodic_adapt.edp \
@@ -63,7 +74,8 @@ TESTS_MMG = freevol_advection/freevol_advection3d_periodic_adapt.edp \
 	freevol_swtopo/freevol_swtopoS_periodic_adapt.edp
 
 # the examples which need mmg and UMFPACK
-TESTS_MMG_UMFPACK = freevol_euler/freevol_euler3d_viscous_periodic_adapt.edp \
+TESTS_MMG_UMFPACK = freevol_euler/freevol_euler3d_viscous_adapt.edp \
+	freevol_euler/freevol_euler3d_viscous_periodic_adapt.edp \
 	freevol_euler/freevol_eulerS_viscous_periodic_adapt.edp
 
 # the examples which need mmg and tetgen (the surfaces: Sphere of MeshSurface.idp)
@@ -73,7 +85,7 @@ TESTS_MMG_TETGEN = freevol_advection/freevol_advectionS.edp \
 	freevol_swtopo/freevol_swtopoS.edp
 
 # the examples which need mmg, tetgen and UMFPACK
-TESTS_MMG_TETGEN_UMFPACK =
+TESTS_MMG_TETGEN_UMFPACK = freevol_euler/freevol_eulerS_viscous.edp
 
 TESTS_SEQ = freevol_advection/freevol_advection1d.edp \
 	freevol_advection/freevol_advection1d_periodic_adapt.edp \

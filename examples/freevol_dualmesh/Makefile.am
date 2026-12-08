@@ -51,15 +51,19 @@ TESTS_DDM_PARMMG = freevol_advection/freevol_advectiondm3d_periodic_adapt_ddm.ed
 	freevol_swtopo/freevol_swtopodmS_periodic_adapt_ddm.edp
 
 # the examples which need UMFPACK (sparsesolver: GMRES without UMFPACK, which does not converge here)
-TESTS_UMFPACK = freevol_euler/freevol_eulerdm1d_viscous_adapt.edp \
+TESTS_UMFPACK = freevol_euler/freevol_eulerdm1d_viscous.edp \
+	freevol_euler/freevol_eulerdm1d_viscous_adapt.edp \
 	freevol_euler/freevol_eulerdm1d_viscous_exact_adapt.edp \
 	freevol_euler/freevol_eulerdm1d_viscous_periodic_adapt.edp \
+	freevol_euler/freevol_eulerdm2d_viscous.edp \
 	freevol_euler/freevol_eulerdm2d_viscous_adapt.edp \
-	freevol_euler/freevol_eulerdm2d_viscous_periodic_adapt.edp
+	freevol_euler/freevol_eulerdm2d_viscous_periodic_adapt.edp \
+	freevol_euler/freevol_eulerdm3d_viscous.edp
 
 # the examples which need the plugin mmg (mmg3d, mmgs)
 TESTS_MMG = freevol_advection/freevol_advectiondm3d_periodic_adapt.edp \
 	freevol_advection/freevol_advectiondmS_periodic_adapt.edp \
+	freevol_euler/freevol_eulerdm3d_adapt.edp \
 	freevol_euler/freevol_eulerdm3d_periodic_adapt.edp \
 	freevol_euler/freevol_eulerdmS_periodic_adapt.edp \
 	freevol_igd/freevol_igddm3d_periodic_adapt.edp \
@@ -68,7 +72,8 @@ TESTS_MMG = freevol_advection/freevol_advectiondm3d_periodic_adapt.edp \
 	freevol_swtopo/freevol_swtopodmS_periodic_adapt.edp
 
 # the examples which need mmg and UMFPACK
-TESTS_MMG_UMFPACK = freevol_euler/freevol_eulerdm3d_viscous_periodic_adapt.edp \
+TESTS_MMG_UMFPACK = freevol_euler/freevol_eulerdm3d_viscous_adapt.edp \
+	freevol_euler/freevol_eulerdm3d_viscous_periodic_adapt.edp \
 	freevol_euler/freevol_eulerdmS_viscous_periodic_adapt.edp
 
 # the examples which need mmg and tetgen (the surfaces: Sphere of MeshSurface.idp)
@@ -78,7 +83,7 @@ TESTS_MMG_TETGEN = freevol_advection/freevol_advectiondmS.edp \
 	freevol_swtopo/freevol_swtopodmS.edp
 
 # the examples which need mmg, tetgen and UMFPACK
-TESTS_MMG_TETGEN_UMFPACK =
+TESTS_MMG_TETGEN_UMFPACK = freevol_euler/freevol_eulerdmS_viscous.edp
 
 TESTS_SEQ = freevol_advection/freevol_advectiondm1d.edp \
 	freevol_advection/freevol_advectiondm1d_periodic_adapt.edp \
