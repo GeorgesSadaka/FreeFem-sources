@@ -15,12 +15,20 @@ fi
 if [ -n "@MPI_RUN_OPTION@"  ] ;then mpi_run_option="@MPI_RUN_OPTION@"  ; fi
 # Linux: the libraries of the MPI of mpirun (ex. the MPICH of ff-petsc: <ff-petsc>/r/bin/mpiexec, <ff-petsc>/r/lib)
 # first in LD_LIBRARY_PATH; otherwise another MPI with the same library name in LD_LIBRARY_PATH (ex. libmpi.so.12 of
-# Intel MPI, set by the oneAPI environment) is loaded by FreeFem++-mpi and PETSc (undefined symbol MPIX_...)
+# Intel MPI, set by the oneAPI environment) is loaded by FreeFem++-mpi and PETSc (undefined symbol MPIX_...).
+# Only these libraries (links in a temporary folder), not their folder: <ff-petsc>/r/lib also holds the real PETSc,
+# whose libpetsc.so would hide the one of <ff-petsc>/c/lib for the plugin PETSc-complex (a crash in malloc).
 case "$mpirun" in
 */*) mpilib=`dirname "$mpirun"`/../lib
      if [ "`uname -s`" = "Linux" ] && ls "$mpilib"/libmpi.so* > /dev/null 2>&1; then
        mpilib=`cd "$mpilib" && pwd`
-       export LD_LIBRARY_PATH="$mpilib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+       if mpilinks=`mktemp -d "${TMPDIR:-/tmp}/ff-mpirun-lib.XXXXXX"`; then
+         trap 'rm -rf "$mpilinks"' EXIT
+         for f in "$mpilib"/libmpi*.so* "$mpilib"/libpmpi*.so*; do
+           if [ -e "$f" ]; then ln -s "$f" "$mpilinks/"; fi
+         done
+         export LD_LIBRARY_PATH="$mpilinks${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+       fi
      fi;;
 esac
 ffmpi=FreeFem++-mpi
