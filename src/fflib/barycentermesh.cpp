@@ -39,6 +39,24 @@ int mshptg8_(double *cr, double *h, long *c, long *nu, long *nbs, long nbsmx, lo
              long *sd, long nbsd, long *reft, long *nbt, double coef, double puis, long *err);
 }
 
+// P out of Th: Th.Find first (fast), but its answer "outside" is not sure on a mesh which is not convex (a mesh with
+// a hole, the frame of cells along the periodic sides of a process: the walk stops on a border), so "outside" is
+// checked on all the triangles of Th (as PointInMesh3 in 3d)
+static bool OutOfMesh2(const Mesh &Th, const R2 &P)
+{
+    R2 Phat;
+    bool outside;
+    Th.Find(P, Phat, outside);
+    if (!outside) return false;
+    for (int k = 0; k < Th.nt; ++k)
+    {
+        const R2 A = Th[k][0], B = Th[k][1], C = Th[k][2];
+        const double d = det(A, B, C), eps = 1e-10*fabs(d);
+        if (det(P, B, C) >= -eps && det(A, P, C) >= -eps && det(A, B, P) >= -eps) return false;
+    }
+    return true;
+}
+
 // barycentermesh(Th): the mesh Th1 whose vertices are the barycenters of the triangles of Th (the vertex i of Th1:
 // the barycenter of the triangle i of Th), for the coupling of the finite volumes (P0 on Th) and of the finite elements
 // (P1 on Th1) of freevol_bbm2d.edp: the values of a P0 function of Th are the values of a P1 function of Th1, in the
@@ -102,10 +120,8 @@ const Mesh *BarycenterMesh(const Mesh *const &pTh)
             int a = nu[3*i] - 1, b = nu[3*i+1] - 1, d = nu[3*i+2] - 1;
             if (a >= nt || b >= nt || d >= nt) continue;// a vertex on the border of Th
             R2 Ga = (R2(Th[a][0]) + R2(Th[a][1]) + R2(Th[a][2]))/3., Gb = (R2(Th[b][0]) + R2(Th[b][1]) + R2(Th[b][2]))/3.,
-               Gd = (R2(Th[d][0]) + R2(Th[d][1]) + R2(Th[d][2]))/3., G = (Ga + Gb + Gd)/3., Phat;
-            bool outside;
-            Th.Find(G, Phat, outside);
-            if (outside) continue;// out of Th (Th not convex)
+               Gd = (R2(Th[d][0]) + R2(Th[d][1]) + R2(Th[d][2]))/3., G = (Ga + Gb + Gd)/3.;
+            if (OutOfMesh2(Th, G)) continue;// out of Th (Th not convex)
             kept.push_back(i);
             used[a]++; used[b]++; used[d]++;
         }
@@ -238,10 +254,8 @@ static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
     for (long i = 0; i < nbt; ++i)
     {
         const int q[3] = {int(nu[3*i] - 1), int(nu[3*i+1] - 1), int(nu[3*i+2] - 1)};
-        R2 G = (P[q[0]] + P[q[1]] + P[q[2]])/3., Phat;
-        bool outside;
-        Th.Find(G, Phat, outside);
-        if (outside) continue;// out of Th (Th not convex)
+        R2 G = (P[q[0]] + P[q[1]] + P[q[2]])/3.;
+        if (OutOfMesh2(Th, G)) continue;// out of Th (Th not convex)
         {// flat: 3 aligned vertices of the border (a straight part of the border made of several edges, ex. a border
          // between processes along the diagonals of a structured mesh), out of Th (its center on the border)
             const double ar = det(P[q[0]], P[q[1]], P[q[2]]);
@@ -276,7 +290,25 @@ static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
         if (e == edges.end() || e->second != 1) ExecError("barycentermesh (addborder=1): an edge of the border of Th is not an edge of Th1");
         be[nbe1++] = Mesh::BorderElement(v, a, b, Th.bedges[i].lab);
     }
-    if (n1 != nbe1) ExecError("barycentermesh (addborder=1): Th1 does not cover Th (edges in one triangle which are not on the border)");
+    if (n1 != nbe1)
+    {// the edges in one triangle which are not on the border of Th (the first ones), to find the reason
+        set< pair<int,int> > sb;
+        for (int i : tb) { const int a = bv[Th(Th.bedges[i][0])], b = bv[Th(Th.bedges[i][1])]; sb.insert(make_pair(min(a,b), max(a,b))); }
+        int nshown = 0;
+        for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end() && nshown < 8; ++e)
+            if (e->second == 1 && !sb.count(e->first))
+            {
+                const int a = e->first.first, b = e->first.second;
+                cerr.precision(17);
+                cerr << "  barycentermesh: the edge (" << v[a].x << ", " << v[a].y << ")" << (a < nt ? " [barycenter]" : " [border]")
+                     << " - (" << v[b].x << ", " << v[b].y << ")" << (b < nt ? " [barycenter]" : " [border]")
+                     << " is in one triangle of Th1 only" << endl;
+                nshown++;
+            }
+        cerr << "  barycentermesh: " << n1 << " edges in one triangle, " << nbe1 << " edges on the border of Th, " << nt1
+             << " triangles kept of " << nbt << endl;
+        ExecError("barycentermesh (addborder=1): Th1 does not cover Th (edges in one triangle which are not on the border)");
+    }
     Mesh *pTh1 = new Mesh(nbs, nt1, nbe1, v, t, be);
     pTh1->MakeQuadTree();
     if (verbosity > 1) cout << "  barycentermesh (addborder=1): " << nbs << " vertices (" << nt << " barycenters), " << nt1 << " triangles, " << nbe1 << " border edges" << endl;
