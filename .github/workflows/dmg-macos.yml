@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       macos:
-        description: 'macOS version of the runner'
+        description: 'macOS version of the runner (15-intel: an Intel x86_64 runner, the .dmg for the Intel Macs)'
         type: choice
-        options: ['15', '26']
+        options: ['15', '26', '15-intel']
         default: '15'
       variant:
         description: 'full: with MPI and PETSc; minimal: sequential, without MPI (a fast build, to test the packaging)'
@@ -36,6 +36,7 @@ on:
 # time, PETSc is built)
 env:
   VARIANT: ${{ inputs.variant || 'minimal' }}
+  MACOS: ${{ inputs.macos || '15' }}
 
 jobs:
   dmg:
@@ -54,17 +55,19 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "FF_PREFIX=/Applications/FreeFem++.app/Contents/ff-$VERSION" >> $GITHUB_ENV
           if [ "$VARIANT" = minimal ]; then SUFFIX=-minimal; else SUFFIX=; fi
-          echo "DMG_NAME=FreeFEM-$VERSION-develop-$ARCH-macos${{ inputs.macos || '15' }}$SUFFIX" >> $GITHUB_ENV
-          if (( ${{ inputs.macos || '15' }} == 15 )); then
+          OSVER=${MACOS%%-*}  # 15 for 15-intel (the architecture is in ARCH)
+          echo "DMG_NAME=FreeFEM-$VERSION-develop-$ARCH-macos$OSVER$SUFFIX" >> $GITHUB_ENV
+          if [ "$OSVER" = 15 ]; then
             echo "LLVM_VERSION=18" >> $GITHUB_ENV
-            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+            if [ -d /Applications/Xcode_16.2.app ]; then sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer; fi
           fi
 
       - name: Install
         run: |
           brew install m4 bison autoconf automake
-          if (( ${{ inputs.macos || '15' }} != 26 )); then
-            brew remove llvm@$LLVM_VERSION
+          # the LLVM of Homebrew removed (the compilers of Xcode); not installed on every image (Intel)
+          if [ "${MACOS%%-*}" != 26 ]; then
+            brew remove llvm@$LLVM_VERSION || echo "llvm@$LLVM_VERSION not installed"
           fi
 
       - name: Symlink gfortran
@@ -89,7 +92,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: /Applications/FreeFem++.app
-          key: "ff-app-${{ env.VARIANT }}-${{ steps.petsc-info.outputs.image }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('configure.ac', 'Makefile.am', 'src/**', 'plugin/**', 'idp/**', 'examples/**', '3rdparty/ff-petsc/Makefile', '3rdparty/getall') }}"
+          key: "ff-app-${{ env.VARIANT }}-${{ steps.petsc-info.outputs.image }}-${{ runner.arch == 'X64' && 'x64-' || '' }}${{ steps.petsc-info.outputs.version }}-${{ hashFiles('configure.ac', 'Makefile.am', 'src/**', 'plugin/**', 'idp/**', 'examples/**', '3rdparty/ff-petsc/Makefile', '3rdparty/getall') }}"
 
       - name: Cache PETSc installation
         id: cache-petsc
@@ -97,7 +100,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.FF_PREFIX }}/ff-petsc
-          key: "petsc-dmg-${{ steps.petsc-info.outputs.image }}-${{ env.VERSION }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
+          key: "petsc-dmg-${{ steps.petsc-info.outputs.image }}-${{ runner.arch == 'X64' && 'x64-' || '' }}${{ env.VERSION }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
 
         # -headerpad_max_install_names: room in the headers to change the paths of the libraries of Homebrew
       - name: Configure
