@@ -14,6 +14,9 @@ pause() : stops the script and opens the debug console in the terminal, at
     keys   : writes the list of the commands again
     Ctrl-D : continues the script (end of the input)
   A command may be followed by ';' or ':' (resume; , resume: ...).
+  Editing of the line (not Windows): arrows left and right in the line,
+  up and down for the lines already typed, Home/End (Ctrl-A, Ctrl-E),
+  Backspace, Delete, Ctrl-K (to the end of the line), Ctrl-U (the line).
   In parallel (ff-mpirun): the console is on the process 0, its lines are
   sent to all the processes (they all execute them, resume or end together).
   ff-mpirun relays each Ctrl-C of the terminal to the FreeFEM processes (as

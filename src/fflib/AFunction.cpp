@@ -87,6 +87,7 @@ double myjn(long n, double x){ return jn((int) n,x);}
 #include <poll.h>
 #include <fcntl.h>
 #include <climits>
+#include <termios.h>
 #endif
 #include <cerrno>
 #include <set>
@@ -300,6 +301,93 @@ static void ffPrintVars(Stack stack)
   if (!any) cout << "  (no script variables currently visible)" << endl;
 }
 
+// The line of the debug console read from a terminal with a small line editor (not Windows): the arrows left and
+// right move in the line (instead of writing ^[[D ^[[C), up and down go through the lines already typed, Home/End
+// (and Ctrl-A, Ctrl-E), Backspace, Delete, Ctrl-K (to the end), Ctrl-U (the whole line); Ctrl-D on an empty line:
+// the end of the input. The terminal in non canonical mode without echo during the reading only (restored after,
+// the signals kept: Ctrl-C still interrupts). Not a terminal (a file, a pipe, the fifo of ff-mpirun): std::getline.
+#ifndef _WIN32
+static vector<string> ffConsoleHistory;
+static bool ffIsUtf8Cont(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+static size_t ffNbChars(const string &s, size_t a, size_t b)// the characters of s[a, b) (UTF-8)
+{ size_t n = 0; for (size_t i = a; i < b; ++i) if (!ffIsUtf8Cont(s[i])) ++n; return n; }
+static bool ffConsoleReadLine(const string &prompt, string &line)
+{
+  if (!isatty(0) || !isatty(1)) return (bool) std::getline(cin, line);
+  struct termios old, raw;
+  if (tcgetattr(0, &old) != 0) return (bool) std::getline(cin, line);
+  raw = old;
+  raw.c_lflag &= ~(ICANON | ECHO | IEXTEN);
+  raw.c_iflag &= ~(IXON | ICRNL);
+  raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0;
+  tcsetattr(0, TCSANOW, &raw);
+  struct Restore { struct termios t; ~Restore() { tcsetattr(0, TCSANOW, &t); } } restore = {old};
+  line.clear();
+  size_t pos = 0, hist = ffConsoleHistory.size();
+  string saved;// the line being typed, while going through the history
+  auto redraw = [&]() {
+    cout << "\r" << prompt << line << "\x1b[K";
+    size_t back = ffNbChars(line, pos, line.size());
+    if (back) cout << "\x1b[" << back << "D";
+    cout << flush;
+  };
+  auto getc = [](char &c) -> bool {
+    while (true) {
+      ssize_t r = read(0, &c, 1);
+      if (r == 1) return true;
+      if (r < 0 && errno == EINTR) continue;
+      return false;
+    }
+  };
+  char c;
+  while (getc(c)) {
+    if (c == '\r' || c == '\n') { cout << "\n" << flush; if (!line.empty()) ffConsoleHistory.push_back(line); return true; }
+    else if (c == 4) {// Ctrl-D: the end of the input on an empty line, otherwise delete
+      if (line.empty()) { cout << "\n" << flush; return false; }
+      if (pos < line.size()) { size_t e = pos + 1; while (e < line.size() && ffIsUtf8Cont(line[e])) ++e; line.erase(pos, e - pos); redraw(); }
+    }
+    else if (c == 127 || c == 8) {// Backspace
+      if (pos > 0) { size_t b = pos - 1; while (b > 0 && ffIsUtf8Cont(line[b])) --b; line.erase(b, pos - b); pos = b; redraw(); }
+    }
+    else if (c == 1) { pos = 0; redraw(); }// Ctrl-A
+    else if (c == 5) { pos = line.size(); redraw(); }// Ctrl-E
+    else if (c == 11) { line.erase(pos); redraw(); }// Ctrl-K
+    else if (c == 21) { line.clear(); pos = 0; redraw(); }// Ctrl-U
+    else if (c == 27) {// the escape sequences: ESC [ x, ESC [ n ~, ESC O x
+      char c1, c2;
+      if (!getc(c1)) break;
+      if (c1 != '[' && c1 != 'O') continue;
+      if (!getc(c2)) break;
+      if (c2 >= '0' && c2 <= '9') {// ESC [ n ~ (1, 7: Home, 4, 8: End, 3: Delete)
+        char c3; if (!getc(c3)) break;
+        if (c3 != '~') continue;
+        if (c2 == '1' || c2 == '7') c2 = 'H'; else if (c2 == '4' || c2 == '8') c2 = 'F';
+        else if (c2 == '3') {
+          if (pos < line.size()) { size_t e = pos + 1; while (e < line.size() && ffIsUtf8Cont(line[e])) ++e; line.erase(pos, e - pos); redraw(); }
+          continue;
+        }
+        else continue;
+      }
+      if (c2 == 'D') { if (pos > 0) { do --pos; while (pos > 0 && ffIsUtf8Cont(line[pos])); redraw(); } }// left
+      else if (c2 == 'C') { if (pos < line.size()) { do ++pos; while (pos < line.size() && ffIsUtf8Cont(line[pos])); redraw(); } }// right
+      else if (c2 == 'H') { pos = 0; redraw(); }
+      else if (c2 == 'F') { pos = line.size(); redraw(); }
+      else if (c2 == 'A' || c2 == 'B') {// up, down: the history
+        if (c2 == 'A' && hist > 0) { if (hist == ffConsoleHistory.size()) saved = line; line = ffConsoleHistory[--hist]; }
+        else if (c2 == 'B' && hist < ffConsoleHistory.size()) { ++hist; line = hist == ffConsoleHistory.size() ? saved : ffConsoleHistory[hist]; }
+        else continue;
+        pos = line.size(); redraw();
+      }
+    }
+    else if (static_cast<unsigned char>(c) >= 32 || c == '\t') { line.insert(pos, 1, c); ++pos; if (static_cast<unsigned char>(c) < 0xC0) redraw(); }// a lead byte of UTF-8: after the next ones
+  }
+  cout << "\n" << flush;
+  return false;
+}
+#else
+static bool ffConsoleReadLine(const string &, string &line) { return (bool) std::getline(cin, line); }
+#endif
+
 // Shared entry point for the debug console: used both by pause() (E_pause
 // below, capturedBlock = the live Block at the pause() call site) and by
 // the Ctrl-C (SIGINT) interrupt check in AFunction2.cpp's
@@ -326,7 +414,7 @@ void RunPauseConsole(Stack stack, Block *capturedBlock)
     // the processes, so they all execute it, resume or end together (otherwise the other processes, reading an empty
     // input, left the console at once and the script stayed blocked after resume)
     bool ok = true;
-    if (mpirank==0) ok = (bool) std::getline(cin,line);
+    if (mpirank==0) ok = ffConsoleReadLine("pause> ", line);
     if (ffapi::mpi_bcast_line) ffapi::mpi_bcast_line(line, ok);
     if (!ok) break; // EOF (Ctrl-D)
     size_t b = line.find_first_not_of(" \t\r");

@@ -93,7 +93,10 @@ eval "exec ${a[*]}" < "$fifo" &   # mpirun: its own process group
 mpipid=$!
 set +m
 exec 4<&0   # the keyboard (a background command without job control reads /dev/null: cat reads it from 4)
-( trap '' INT; exec cat <&4 ) > "$fifo" &   # the keyboard lines for mpirun: in the foreground group, Ctrl-C ignored
+# the keyboard lines for mpirun: in the foreground group, Ctrl-C ignored; read -e (readline): the arrows move in the
+# line (not ^[[D ^[[C in the debug console, see help(pause)), up and down: the lines already typed
+( trap '' INT; set -o history 2> /dev/null; HISTFILE=
+  while IFS= read -r -e ffline <&4; do printf '%s\n' "$ffline"; [ -n "$ffline" ] && history -s -- "$ffline"; done ) > "$fifo" &
 catpid=$!
 disown "$catpid" 2> /dev/null   # killed at the end: no message "Terminated" of bash for it
 ffprocs() { # the FreeFEM processes started by mpirun (its descendants named FreeFem++-mpi*)
