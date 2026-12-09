@@ -36,7 +36,9 @@ macro meshtype()S// EOM
 include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 // cases: 3DSPeriodicConstant, 3DSPeriodicBump
-macro case() 3DSPeriodicBump//
+IFMACRO(!case)
+  macro case() 3DSPeriodicBump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_igddm_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, labBC, ...)
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "igd S dual adapted" : "igd S dual fixed";

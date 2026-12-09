@@ -17,52 +17,52 @@
 
 // ------------------------------ the unit sphere (Sphere20 of MeshSurface.idp, no boundary) ------------------------------
 IFMACRO(case,3DSLakeAtRest)
-   int Npx=getARGV("-n",10);
-   meshS Th = Sphere20(1., Npx, 1, 0);// the sphere of radius 1, 20 Npx^2 triangles
-   real gr=1., Tf=1., dtplot=Tf/12;
-   func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
-   func h0 = 1 - z0;
-   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+  int Npx=getARGV("-n",10);
+  meshS Th = Sphere20(1., Npx, 1, 0);// the sphere of radius 1, 20 Npx^2 triangles
+  real gr=1., Tf=1., dtplot=Tf/12;
+  func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
+  func h0 = 1 - z0;
+  func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
 ENDIFMACRO
 IFMACRO(case,3DSHump)
-   int Npx=getARGV("-n",10);
-   meshS Th = Sphere20(1., Npx, 1, 0);
-   real gr=1., Tf=3., dtplot=Tf/12;
-   func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
-   func h0 = 1 - z0 + 0.3*exp(-((x+1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.05);
-   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+  int Npx=getARGV("-n",10);
+  meshS Th = Sphere20(1., Npx, 1, 0);
+  real gr=1., Tf=3., dtplot=Tf/12;
+  func z0 = 0.2*exp(-((x-1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.1);// a topography bump
+  func h0 = 1 - z0 + 0.3*exp(-((x+1/sqrt(2.))^2+y^2+(z-1/sqrt(2.))^2)/0.05);
+  func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
 ENDIFMACRO
 IFMACRO(case,3DSWave)
-   int Npx=getARGV("-n",10);
-   meshS Th = Sphere20(1., Npx, 1, 0);
-   real gr=1., Tf=pi, dtplot=Tf/12;
-   func z0 = 0.;
-   func h0 = 1 + 0.1*exp(-(x^2+y^2+(z-1)^2)/0.02);// a small hump of water at the north pole
-   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+  int Npx=getARGV("-n",10);
+  meshS Th = Sphere20(1., Npx, 1, 0);
+  real gr=1., Tf=pi, dtplot=Tf/12;
+  func z0 = 0.;
+  func h0 = 1 + 0.1*exp(-(x^2+y^2+(z-1)^2)/0.02);// a small hump of water at the north pole
+  func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
 ENDIFMACRO
 
 // ------------------------------ the periodic surface z = h(x,y) over [0,1]^2 ------------------------------
 IFMACRO(case,3DSPeriodicLakeAtRest)
-   int Npx=getARGV("-n",32);
-   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
-   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
-   func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
-   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
-   real gr=1., Tf=.2, dtplot=Tf/10;
-   func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
-   func h0 = 1 - z0;
-   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
-   int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
+  int Npx=getARGV("-n",32);
+  real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+  func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+  func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
+  meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+  real gr=1., Tf=.2, dtplot=Tf/10;
+  func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
+  func h0 = 1 - z0;
+  func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+  int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
 ENDIFMACRO
 IFMACRO(case,3DSPeriodicHump)
-   int Npx=getARGV("-n",32);
-   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
-   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
-   func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
-   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
-   real gr=1., Tf=.2, dtplot=Tf/10;
-   func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
-   func h0 = 1 - z0 + 0.2*exp(-((x-0.3)^2+(y-0.5)^2)/0.01);
-   func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
-   int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
+  int Npx=getARGV("-n",32);
+  real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+  func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+  func real hxy(real X, real Y) { return a*(sin(2*pi*X) + cos(2*pi*Y)) + 0.5*a*sin(2*pi*X)*sin(2*pi*Y); }// h at a point
+  meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+  real gr=1., Tf=.2, dtplot=Tf/10;
+  func z0 = 0.1*cos(2*pi*x)*sin(2*pi*y);// periodic topography
+  func h0 = 1 - z0 + 0.2*exp(-((x-0.3)^2+(y-0.5)^2)/0.01);
+  func hu0 = 0.; func hv0 = 0.; func hw0 = 0.;
+  int[int] labBC = [1,2, 2,2, 3,2, 4,2];// walls: no effect on the periodic borders
 ENDIFMACRO

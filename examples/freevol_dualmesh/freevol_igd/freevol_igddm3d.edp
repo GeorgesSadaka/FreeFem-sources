@@ -17,7 +17,9 @@
 load "msh3"
 include "getARGV.idp"
 // cases: 3DBall, 3DShockTube
-macro case() 3DBall//
+IFMACRO(!case)
+  macro case() 3DBall// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_igddm_cases_3D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, rhow0, Tf, labBC, ...)
 meshdual3 Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)
 fespace VhK(Th,[P1,P1,P1,P1]);

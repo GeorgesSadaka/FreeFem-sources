@@ -16,38 +16,38 @@
 //     surface: the mass is conserved (options -n, -a)
 // ------------------------------ the unit sphere (Sphere20 of MeshSurface.idp, no boundary) ------------------------------
 IFMACRO(case,3DSRest)
-   real gamma=1.4, kappa=1.;
-   int Npx=getARGV("-n",10);
-   meshS Th = Sphere20(1., Npx, 1, 0);// the sphere of radius 1, 20 Npx^2 triangles
-   real Tf=pi/sqrt(gamma), dtplot=Tf/12;
-   func rho0 = 1.;
+  real gamma=1.4, kappa=1.;
+  int Npx=getARGV("-n",10);
+  meshS Th = Sphere20(1., Npx, 1, 0);// the sphere of radius 1, 20 Npx^2 triangles
+  real Tf=pi/sqrt(gamma), dtplot=Tf/12;
+  func rho0 = 1.;
 ENDIFMACRO
 IFMACRO(case,3DSWave)
-   real gamma=1.4, kappa=1.;
-   int Npx=getARGV("-n",10);
-   meshS Th = Sphere20(1., Npx, 1, 0);
-   real Tf=pi/sqrt(gamma), dtplot=Tf/12;// the wave refocuses at the south pole (the speed of sound sqrt(gamma))
-   func rho0 = 1 + 0.1*exp(-(x^2+y^2+(z-1)^2)/0.02);// a small density bump at the north pole
+  real gamma=1.4, kappa=1.;
+  int Npx=getARGV("-n",10);
+  meshS Th = Sphere20(1., Npx, 1, 0);
+  real Tf=pi/sqrt(gamma), dtplot=Tf/12;// the wave refocuses at the south pole (the speed of sound sqrt(gamma))
+  func rho0 = 1 + 0.1*exp(-(x^2+y^2+(z-1)^2)/0.02);// a small density bump at the north pole
 ENDIFMACRO
 
 // ------------------------------ the periodic surface z = h(x,y) over [0,1]^2 ------------------------------
 IFMACRO(case,3DSPeriodicConstant)
-   real gamma=1.4, kappa=1.;
-   int Npx=getARGV("-n",24);
-   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
-   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
-   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
-   real Tf=.2, dtplot=Tf/10;
-   func rho0 = 1.;
-   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+  real gamma=1.4, kappa=1.;
+  int Npx=getARGV("-n",24);
+  real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+  func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+  meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+  real Tf=.2, dtplot=Tf/10;
+  func rho0 = 1.;
+  int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
 ENDIFMACRO
 IFMACRO(case,3DSPeriodicBump)
-   real gamma=1.4, kappa=1.;
-   int Npx=getARGV("-n",24);
-   real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
-   func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
-   meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
-   real Tf=.2, dtplot=Tf/10;
-   func rho0 = 1 + 0.2*exp(-((x-0.5)^2+(y-0.5)^2)/0.02);
-   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
+  real gamma=1.4, kappa=1.;
+  int Npx=getARGV("-n",24);
+  real a=getARGV("-a",0.1);// the amplitude of h (-a 0: the plane z = 0)
+  func h = a*(sin(2*pi*x) + cos(2*pi*y)) + 0.5*a*sin(2*pi*x)*sin(2*pi*y);// periodic
+  meshS Th = square3(Npx, Npx, [x, y, h]);// labels 1 bottom, 2 right, 3 top, 4 left
+  real Tf=.2, dtplot=Tf/10;
+  func rho0 = 1 + 0.2*exp(-((x-0.5)^2+(y-0.5)^2)/0.02);
+  int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
 ENDIFMACRO

@@ -37,7 +37,9 @@ macro meshtype()S// EOM
 include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 // cases: 3DSPeriodicConstant, 3DSPeriodicBump
-macro case() 3DSPeriodicBump//
+IFMACRO(!case)
+  macro case() 3DSPeriodicBump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_euler_cases_3DS.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, w0, p0, Tf, labBC, ...)
 Tf=getARGV("-Tf",Tf);
 bool adapt=getARGV("-adapt",1);

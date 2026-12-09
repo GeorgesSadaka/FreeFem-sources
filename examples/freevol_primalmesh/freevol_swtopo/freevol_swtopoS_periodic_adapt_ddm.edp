@@ -38,7 +38,9 @@ macro meshtype()S// EOM
 include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 // cases: 3DSPeriodicLakeAtRest, 3DSPeriodicHump
-macro case() 3DSPeriodicHump//
+IFMACRO(!case)
+  macro case() 3DSPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopo_cases_3DS.idp"// the data of the case (the mesh Th, z0, h0, hu0, hv0, hw0, gr, Tf, labBC, ...)
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "S adapted" : "S fixed";

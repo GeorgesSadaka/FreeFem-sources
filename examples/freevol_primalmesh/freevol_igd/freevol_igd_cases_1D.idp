@@ -20,42 +20,42 @@
 //   - 1DPeriodicWave: a periodic wave rho = 1+0.3 sin(2 pi x/L), u = 1 on [0,L], L = 2: it steepens into shocks
 //     which cross the periodic boundary, the mass and the momentum are conserved
 IFMACRO(case,1DDambreak)
-   macro riemanncase() 1//
-   // gamma=2, kappa=g/2: the shallow water system (rho = H)
-   real gamma=2., kappa=9.81/2.;
-   real xp=0., xp1=200., x0=100., rhoL=2., uL=0., rhoR=1., uR=0., Tf=10., dtplot=Tf/10;
+  macro riemanncase() 1//
+  // gamma=2, kappa=g/2: the shallow water system (rho = H)
+  real gamma=2., kappa=9.81/2.;
+  real xp=0., xp1=200., x0=100., rhoL=2., uL=0., rhoR=1., uR=0., Tf=10., dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DShockTube)
-   macro riemanncase() 1//
-   // a rarefaction to the left, a shock to the right
-   real gamma=1.4, kappa=1.;
-   real xp=0., xp1=1., x0=0.5, rhoL=1., uL=0., rhoR=0.125, uR=0., Tf=0.15, dtplot=Tf/10;
+  macro riemanncase() 1//
+  // a rarefaction to the left, a shock to the right
+  real gamma=1.4, kappa=1.;
+  real xp=0., xp1=1., x0=0.5, rhoL=1., uL=0., rhoR=0.125, uR=0., Tf=0.15, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DVacuum)
-   macro riemanncase() 1//
-   // two rarefactions which separate fast: vacuum in the middle (positivity of rho)
-   real gamma=1.4, kappa=1.;
-   real xp=0., xp1=2., x0=1., rhoL=1., uL=-7., rhoR=1., uR=7., Tf=0.08, dtplot=Tf/10;
+  macro riemanncase() 1//
+  // two rarefactions which separate fast: vacuum in the middle (positivity of rho)
+  real gamma=1.4, kappa=1.;
+  real xp=0., xp1=2., x0=1., rhoL=1., uL=-7., rhoR=1., uR=7., Tf=0.08, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DCollision)
-   macro riemanncase() 1//
-   // two flows which collide: two shocks
-   real gamma=1.4, kappa=1.;
-   real xp=0., xp1=1., x0=0.5, rhoL=1., uL=1., rhoR=1., uR=-1., Tf=0.15, dtplot=Tf/10;
+  macro riemanncase() 1//
+  // two flows which collide: two shocks
+  real gamma=1.4, kappa=1.;
+  real xp=0., xp1=1., x0=0.5, rhoL=1., uL=1., rhoR=1., uR=-1., Tf=0.15, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DPeriodicConstant)
-   real gamma=1.4, kappa=1.;
-   real xp=0., xp1=2., Tf=2., dtplot=.1;
-   int Npx=50;
-   func rho0 = 1.;
-   func rhou0 = 1.;
+  real gamma=1.4, kappa=1.;
+  real xp=0., xp1=2., Tf=2., dtplot=.1;
+  int Npx=50;
+  func rho0 = 1.;
+  func rhou0 = 1.;
 ENDIFMACRO
 IFMACRO(case,1DPeriodicWave)
-   real gamma=1.4, kappa=1.;
-   real xp=0., xp1=2., Tf=2., dtplot=.1;
-   int Npx=50;
-   func rho0 = 1. + 0.3*sin(2.*pi*x/xp1);
-   func rhou0 = 1. + 0.3*sin(2.*pi*x/xp1);// u = 1
+  real gamma=1.4, kappa=1.;
+  real xp=0., xp1=2., Tf=2., dtplot=.1;
+  int Npx=50;
+  func rho0 = 1. + 0.3*sin(2.*pi*x/xp1);
+  func rhou0 = 1. + 0.3*sin(2.*pi*x/xp1);// u = 1
 ENDIFMACRO
 IFMACRO(riemanncase)
   // ---- the exact solution of the Riemann problem

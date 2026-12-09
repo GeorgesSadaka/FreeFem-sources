@@ -24,7 +24,9 @@
 // PARAM -Tf 0.01
 include "getARGV.idp"
 // cases: 2DViscousShockTube, 2DViscousForwardStep
-macro case() 2DViscousShockTube//
+IFMACRO(!case)
+  macro case() 2DViscousShockTube// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_euler_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, p0, Tf, labBC, nfl, ...)
 Tf=getARGV("-Tf",Tf);
 bool adapt=getARGV("-adapt",1);

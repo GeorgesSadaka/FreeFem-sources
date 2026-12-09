@@ -32,7 +32,9 @@ macro dimension()2// EOM
 include "macro_ddm.idp"// additional DDM functions
 include "getARGV.idp"
 // cases: 2DPeriodicLakeAtRest, 2DPeriodicHump
-macro case() 2DPeriodicHump//
+IFMACRO(!case)
+  macro case() 2DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopo_cases_2D.idp"// the data of the case (the mesh Th, z0, h0, hu0, gr, Tf, labBC, ...)
 // plotFreeVol2dMPI(Th, H, zb, D, {options of plot}) (D: the P0 partition of unity): the ground (grey) and the water
 // (blue) of all the processes in one window, see plotFreeVol.idp

@@ -18,7 +18,9 @@
 //          -bc (2); -order (2 or 1), -lim (limiter, 1), -nw: no plot
 include "getARGV.idp"
 // cases: 2DCircleHump, 2DSquareHump, 2DVortex
-macro case() 2DCircleHump//
+IFMACRO(!case)
+  macro case() 2DCircleHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh, rho0, rhou0, rhov0, Tf, labBC, ...)
 
 fespace PhK(Th,[P0,P0,P0]);

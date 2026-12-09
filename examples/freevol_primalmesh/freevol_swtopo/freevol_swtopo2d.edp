@@ -33,7 +33,9 @@ load "msh3"
 include "getARGV.idp"
 // cases: 2DHillyFlooding, 2DCircularDambreak, 2DTiltedLake, 2DVortex, 2DCircleHump, 2DDambreakdrybedObstacle,
 //        2DDambreakdrybed, 2DRunupSynolakis
-macro case() 2DHillyFlooding//
+IFMACRO(!case)
+  macro case() 2DHillyFlooding// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopo_cases_2D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
 
 fespace PhK(Th,[P0,P0,P0,P0]);

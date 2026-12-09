@@ -13,7 +13,9 @@
 // PARAM -Tf 0.05
 include "getARGV.idp"
 // cases: 1DSod, 1DLax, 1DToro123, 1DCollision
-macro case() 1DSod//
+IFMACRO(!case)
+  macro case() 1DSod// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_euler_cases_1D.idp"// the data of the case (gamma, Npx, rho0, u0, p0, Tf, ...), the exact solution riemann, exact
 Tf=getARGV("-Tf",Tf);
 string name = "euler 1D";

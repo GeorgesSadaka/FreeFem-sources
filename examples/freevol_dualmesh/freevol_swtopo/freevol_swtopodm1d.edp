@@ -26,7 +26,9 @@
 real s0=clock();
 load "msh3"
 // cases: 1DTiltedLake, 1DLakeAtRest, 1DDambreakdrybedObstacle, 1DDambreakdrybed, 1DRunupSynolakis
-macro case() 1DTiltedLake//
+IFMACRO(!case)
+  macro case() 1DTiltedLake// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopodm_cases_1D.idp"// the data of the case (the domain, z0, h0, hu0, gr, Tf, ...)
 // plotFreeVol1dDual(Th, H, zb, {options of plot}): the ground (grey) and the water (blue), one step by control
 // volume of the dual mesh, see plotFreeVol.idp

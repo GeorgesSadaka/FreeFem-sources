@@ -21,7 +21,9 @@
 //          -hmin (0.01), -hmax (0.1), -Tf (0.5), -order (2 or 1), -lim (limiter, 1), -nw: no plot
 include "getARGV.idp"
 // cases: 2DPeriodicConstant, 2DPeriodicWave
-macro case() 2DPeriodicWave//
+IFMACRO(!case)
+  macro case() 2DPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_igddm_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
 // plotFreeVol2dDual(Th, Thstar, rho, 0, {options of plot}): rho as a volume above a flat ground on the control
 // volumes, see plotFreeVol.idp

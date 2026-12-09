@@ -33,148 +33,148 @@
 //     of the 2D case on its line y = 0 (a smooth hollow, rho from 1 down to 0.5), u = 1, p = 1, on [-5,5] periodic,
 //     up to t = 10 (one turn); in 1D it is a contact (the pressure is constant), the exact solution: rho translated
 IFMACRO(case,1DSod)
-   macro twostates() 1//
-   macro riemanncase() 1//
-   real gamma=1.4, x0=0.5;
-   int Npx=400;// the number of segments at the start
-   real rhoL=1., uL=0., pL=1., rhoR=0.125, uR=0., pR=0.1, Tf=0.2, dtplot=Tf/10;
+  macro twostates() 1//
+  macro riemanncase() 1//
+  real gamma=1.4, x0=0.5;
+  int Npx=400;// the number of segments at the start
+  real rhoL=1., uL=0., pL=1., rhoR=0.125, uR=0., pR=0.1, Tf=0.2, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DLax)
-   macro twostates() 1//
-   macro riemanncase() 1//
-   real gamma=1.4, x0=0.5;
-   int Npx=400;// the number of segments at the start
-   real rhoL=0.445, uL=0.698, pL=3.528, rhoR=0.5, uR=0., pR=0.571, Tf=0.14, dtplot=Tf/10;
+  macro twostates() 1//
+  macro riemanncase() 1//
+  real gamma=1.4, x0=0.5;
+  int Npx=400;// the number of segments at the start
+  real rhoL=0.445, uL=0.698, pL=3.528, rhoR=0.5, uR=0., pR=0.571, Tf=0.14, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DToro123)
-   macro twostates() 1//
-   macro riemanncase() 1//
-   real gamma=1.4, x0=0.5;
-   int Npx=400;// the number of segments at the start
-   real rhoL=1., uL=-2., pL=0.4, rhoR=1., uR=2., pR=0.4, Tf=0.15, dtplot=Tf/10;
+  macro twostates() 1//
+  macro riemanncase() 1//
+  real gamma=1.4, x0=0.5;
+  int Npx=400;// the number of segments at the start
+  real rhoL=1., uL=-2., pL=0.4, rhoR=1., uR=2., pR=0.4, Tf=0.15, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DCollision)
-   macro twostates() 1//
-   macro riemanncase() 1//
-   real gamma=1.4, x0=0.5;
-   int Npx=400;// the number of segments at the start
-   real rhoL=1., uL=1., pL=1., rhoR=1., uR=-1., pR=1., Tf=0.15, dtplot=Tf/10;
+  macro twostates() 1//
+  macro riemanncase() 1//
+  real gamma=1.4, x0=0.5;
+  int Npx=400;// the number of segments at the start
+  real rhoL=1., uL=1., pL=1., rhoR=1., uR=-1., pR=1., Tf=0.15, dtplot=Tf/10;
 ENDIFMACRO
 IFMACRO(case,1DViscousShockTube)
-   macro twostates() 1//
-   real gamma=1.4, x0=0.5;
-   int Npx=400;// the number of segments at the start
-   real xa=0., xb=1.;// the domain [xa,xb]
-   real rhoL=120., uL=0., pL=120./gamma, rhoR=1.2, uR=0., pR=1.2/gamma, Tf=1., dtplot=Tf/50;
-   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73), no slip on labwall
-   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
-   int[int] labwall=[1,2];
+  macro twostates() 1//
+  real gamma=1.4, x0=0.5;
+  int Npx=400;// the number of segments at the start
+  real xa=0., xb=1.;// the domain [xa,xb]
+  real rhoL=120., uL=0., pL=120./gamma, rhoR=1.2, uR=0., pR=1.2/gamma, Tf=1., dtplot=Tf/50;
+  // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73), no slip on labwall
+  real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+  int[int] labwall=[1,2];
 ENDIFMACRO
 IFMACRO(case,1DViscousShock)
-   real gamma=1.4, xa=-1., xb=1.5, Tf=3., dtplot=Tf/30;// the domain [xa,xb]
-   int Npx=400;// the number of segments at the start
-   // the viscous terms: the viscosity cmu, clambda = -2/3 cmu, the heat conductivity kcondT (Prandtl 3/4)
-   real Prandtl=0.75, cmu=0.01, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/Prandtl;
-   int[int] labdir=[1,2];
-   // the steady shock: the velocities v0 (left) and v1 (right), v01 = sqrt(v0 v1) at x = 0, the momentum m0 = rho v
-   real vinf=0.2, v0=1., rhoinf=1., Mach0=3.;
-   real m0=rhoinf*v0, v1=v0*(gamma-1.+2./Mach0^2)/(gamma+1.), v01=sqrt(v0*v1);
-   real Lshock=2./(gamma+1.)*gamma*cmu/(Prandtl*m0);// the length scale of the profile (kappa/(m0 cv) = gamma cmu/(Pr m0))
-   // the profile, implicit: x as a function of the velocity v (v1 < v < v0), decreasing
-   func real xbecker(real v) { return Lshock*(v0/(v0-v1)*log((v0-v)/(v0-v01))-v1/(v0-v1)*log((v-v1)/(v01-v1))); }
-   // the velocity at xi: far from the shock v0 or v1 (v0 - v and v - v1 decrease as exponentials, below 1e-17:
-   // no computation, the case of the 2 ends); otherwise Newton (dx/dv = -Lshock v/((v0-v)(v-v1))) in an interval
-   // [a,b] which contains the solution and shrinks at each step (a bisection when Newton leaves it)
-   func real vbecker(real xi) {
-      if (xi*(v0-v1)/(Lshock*v0) < -40.) return v0;
-      if (-xi*(v0-v1)/(Lshock*v1) < -40.) return v1;
-      real a=v1, b=v0, v=v01;
-      for (int i=0; i<100; i++) {
-         real f=xbecker(v)-xi;
-         if (f > 0.) a=v; else b=v;// x decreases with v
-         real vn=v+f*(v0-v)*(v-v1)/(Lshock*v);
-         if (vn <= a || vn >= b) vn=(a+b)/2;
-         if (abs(vn-v) < 1.e-15) { v=vn; break; }
-         v=vn;
-      }
-      return v;
-   }
-   // the exact solution at the point x at the time tt (the steady shock moved at the velocity vinf)
-   real rexa, uexa, eexa;// set by setexact(tt): the 3 values with one computation of the velocity
-   func real setexact(real tt) { real v=vbecker(x-vinf*tt); rexa=m0/v; uexa=vinf+v; eexa=((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); return rexa; }
-   func real rhoexact(real tt) { return m0/vbecker(x-vinf*tt); }
-   func real uexact(real tt) { return vinf+vbecker(x-vinf*tt); }
-   func real eexact(real tt) { real v=vbecker(x-vinf*tt); return ((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); }
-   // the initial data: the exact solution at t = 0
-   func rho0=rhoexact(0.);
-   func u0=uexact(0.);
-   func p0=(gamma-1.)*rhoexact(0.)*eexact(0.);
+  real gamma=1.4, xa=-1., xb=1.5, Tf=3., dtplot=Tf/30;// the domain [xa,xb]
+  int Npx=400;// the number of segments at the start
+  // the viscous terms: the viscosity cmu, clambda = -2/3 cmu, the heat conductivity kcondT (Prandtl 3/4)
+  real Prandtl=0.75, cmu=0.01, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/Prandtl;
+  int[int] labdir=[1,2];
+  // the steady shock: the velocities v0 (left) and v1 (right), v01 = sqrt(v0 v1) at x = 0, the momentum m0 = rho v
+  real vinf=0.2, v0=1., rhoinf=1., Mach0=3.;
+  real m0=rhoinf*v0, v1=v0*(gamma-1.+2./Mach0^2)/(gamma+1.), v01=sqrt(v0*v1);
+  real Lshock=2./(gamma+1.)*gamma*cmu/(Prandtl*m0);// the length scale of the profile (kappa/(m0 cv) = gamma cmu/(Pr m0))
+  // the profile, implicit: x as a function of the velocity v (v1 < v < v0), decreasing
+  func real xbecker(real v) { return Lshock*(v0/(v0-v1)*log((v0-v)/(v0-v01))-v1/(v0-v1)*log((v-v1)/(v01-v1))); }
+  // the velocity at xi: far from the shock v0 or v1 (v0 - v and v - v1 decrease as exponentials, below 1e-17:
+  // no computation, the case of the 2 ends); otherwise Newton (dx/dv = -Lshock v/((v0-v)(v-v1))) in an interval
+  // [a,b] which contains the solution and shrinks at each step (a bisection when Newton leaves it)
+  func real vbecker(real xi) {
+     if (xi*(v0-v1)/(Lshock*v0) < -40.) return v0;
+     if (-xi*(v0-v1)/(Lshock*v1) < -40.) return v1;
+     real a=v1, b=v0, v=v01;
+     for (int i=0; i<100; i++) {
+        real f=xbecker(v)-xi;
+        if (f > 0.) a=v; else b=v;// x decreases with v
+        real vn=v+f*(v0-v)*(v-v1)/(Lshock*v);
+        if (vn <= a || vn >= b) vn=(a+b)/2;
+        if (abs(vn-v) < 1.e-15) { v=vn; break; }
+        v=vn;
+     }
+     return v;
+  }
+  // the exact solution at the point x at the time tt (the steady shock moved at the velocity vinf)
+  real rexa, uexa, eexa;// set by setexact(tt): the 3 values with one computation of the velocity
+  func real setexact(real tt) { real v=vbecker(x-vinf*tt); rexa=m0/v; uexa=vinf+v; eexa=((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); return rexa; }
+  func real rhoexact(real tt) { return m0/vbecker(x-vinf*tt); }
+  func real uexact(real tt) { return vinf+vbecker(x-vinf*tt); }
+  func real eexact(real tt) { real v=vbecker(x-vinf*tt); return ((gamma+1.)/(gamma-1.)*v01^2-v^2)/(2.*gamma); }
+  // the initial data: the exact solution at t = 0
+  func rho0=rhoexact(0.);
+  func u0=uexact(0.);
+  func p0=(gamma-1.)*rhoexact(0.)*eexact(0.);
 ENDIFMACRO
 IFMACRO(case,1DPeriodicConstant)
-   real gamma=1.4;
-   real xp=0., xp1=4., Tf=4., dtplot=.1;
-   int Npx=200;
-   func rho0 = 1.;
-   func u0 = 1.;
-   func p0 = 1.;
-   func real rhoexact(real tt) { return 1.; }
+  real gamma=1.4;
+  real xp=0., xp1=4., Tf=4., dtplot=.1;
+  int Npx=200;
+  func rho0 = 1.;
+  func u0 = 1.;
+  func p0 = 1.;
+  func real rhoexact(real tt) { return 1.; }
 ENDIFMACRO
 IFMACRO(case,1DPeriodicContact)
-   real gamma=1.4;
-   real xp=0., xp1=4., Tf=4., dtplot=.1;
-   int Npx=200;
-   // the periodic initial data: the Gaussian and its neighboring images
-   func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*xp1)/.3)^2); return s; }
-   func rho0 = 1. + 0.5*gp(x);
-   func u0 = 1.;
-   func p0 = 1.;
-   func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor((x - tt)/xp1)*xp1); }// rho0 translated by tt
+  real gamma=1.4;
+  real xp=0., xp1=4., Tf=4., dtplot=.1;
+  int Npx=200;
+  // the periodic initial data: the Gaussian and its neighboring images
+  func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*xp1)/.3)^2); return s; }
+  func rho0 = 1. + 0.5*gp(x);
+  func u0 = 1.;
+  func p0 = 1.;
+  func real rhoexact(real tt) { return 1. + 0.5*gp(x - tt - floor((x - tt)/xp1)*xp1); }// rho0 translated by tt
 ENDIFMACRO
 IFMACRO(case,1DViscousPeriodicConstant)
-   real gamma=1.4;
-   real xp=0., xp1=4., Tf=4., dtplot=.1;
-   int Npx=200;
-   func rho0 = 1.;
-   func u0 = 1.;
-   func p0 = 1.;
-   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
-   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+  real gamma=1.4;
+  real xp=0., xp1=4., Tf=4., dtplot=.1;
+  int Npx=200;
+  func rho0 = 1.;
+  func u0 = 1.;
+  func p0 = 1.;
+  // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+  real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
 ENDIFMACRO
 IFMACRO(case,1DViscousPeriodicContact)
-   real gamma=1.4;
-   real xp=0., xp1=4., Tf=4., dtplot=.1;
-   int Npx=200;
-   // the periodic initial data: the Gaussian and its neighboring images
-   func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*xp1)/.3)^2); return s; }
-   func rho0 = 1. + 0.5*gp(x);
-   func u0 = 1.;
-   func p0 = 1.;
-   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
-   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+  real gamma=1.4;
+  real xp=0., xp1=4., Tf=4., dtplot=.1;
+  int Npx=200;
+  // the periodic initial data: the Gaussian and its neighboring images
+  func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*xp1)/.3)^2); return s; }
+  func rho0 = 1. + 0.5*gp(x);
+  func u0 = 1.;
+  func p0 = 1.;
+  // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+  real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
 ENDIFMACRO
 IFMACRO(case,1DPeriodicVortex)
-   real gamma=1.4;
-   real L=5., xp=-L, xp1=L, Tf=2.*L, dtplot=.5;
-   int Npx=200;
-   // the density of the isentropic vortex of 2DPeriodicVortex on its line y = 0, centered at x = -3 (periodic)
-   func real pxv(real tt) { real px = x + 3. - tt + L; px = px - floor(px/(2.*L))*2.*L; return px - L; }
-   func real rhoexact(real tt) { real px = pxv(tt); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2))^(1./(gamma-1.)); }// rho0 translated by tt
-   func rho0 = rhoexact(0.);
-   func u0 = 1.;
-   func p0 = 1.;
+  real gamma=1.4;
+  real L=5., xp=-L, xp1=L, Tf=2.*L, dtplot=.5;
+  int Npx=200;
+  // the density of the isentropic vortex of 2DPeriodicVortex on its line y = 0, centered at x = -3 (periodic)
+  func real pxv(real tt) { real px = x + 3. - tt + L; px = px - floor(px/(2.*L))*2.*L; return px - L; }
+  func real rhoexact(real tt) { real px = pxv(tt); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2))^(1./(gamma-1.)); }// rho0 translated by tt
+  func rho0 = rhoexact(0.);
+  func u0 = 1.;
+  func p0 = 1.;
 ENDIFMACRO
 IFMACRO(case,1DViscousPeriodicVortex)
-   real gamma=1.4;
-   real L=5., xp=-L, xp1=L, Tf=2.*L, dtplot=.5;
-   int Npx=200;
-   // the density of the isentropic vortex of 2DPeriodicVortex on its line y = 0, centered at x = -3 (periodic)
-   func real pxv(real tt) { real px = x + 3. - tt + L; px = px - floor(px/(2.*L))*2.*L; return px - L; }
-   func real rhoexact(real tt) { real px = pxv(tt); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2))^(1./(gamma-1.)); }// rho0 translated by tt
-   func rho0 = rhoexact(0.);
-   func u0 = 1.;
-   func p0 = 1.;
-   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
-   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
+  real gamma=1.4;
+  real L=5., xp=-L, xp1=L, Tf=2.*L, dtplot=.5;
+  int Npx=200;
+  // the density of the isentropic vortex of 2DPeriodicVortex on its line y = 0, centered at x = -3 (periodic)
+  func real pxv(real tt) { real px = x + 3. - tt + L; px = px - floor(px/(2.*L))*2.*L; return px - L; }
+  func real rhoexact(real tt) { real px = pxv(tt); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2))^(1./(gamma-1.)); }// rho0 translated by tt
+  func rho0 = rhoexact(0.);
+  func u0 = 1.;
+  func p0 = 1.;
+  // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
+  real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;
 ENDIFMACRO
 IFMACRO(twostates)
   // the initial data: the left state for x < x0, the right state for x > x0, their mean at the vertex x0

@@ -30,7 +30,9 @@
 // PARAM -Tf 0.2
 include "getARGV.idp"
 // cases: 1DViscousPeriodicConstant, 1DViscousPeriodicContact, 1DViscousPeriodicVortex
-macro case() 1DViscousPeriodicConstant//
+IFMACRO(!case)
+  macro case() 1DViscousPeriodicConstant// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_eulerdm_cases_1D.idp"// the data of the case (gamma, the domain, Npx, rho0, u0, p0, cmu, clambda, kcondT, Tf, dtplot)
 Tf=getARGV("-Tf",Tf);
 bool adapt=getARGV("-adapt",1);

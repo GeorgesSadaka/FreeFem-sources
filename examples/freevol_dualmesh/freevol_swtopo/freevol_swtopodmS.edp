@@ -23,7 +23,9 @@ load "msh3"
 include "MeshSurface.idp"
 include "getARGV.idp"
 // cases: 3DSLakeAtRest, 3DSHump, 3DSWave
-macro case() 3DSWave//
+IFMACRO(!case)
+  macro case() 3DSWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 int order = getARGV("-order", 2);
 include "freevol_swtopodm_cases_3DS.idp"// the data of the case (the mesh Th, z0, h0, hu0, hv0, hw0, gr, Tf, ...)
 Tf = getARGV("-Tf", Tf);

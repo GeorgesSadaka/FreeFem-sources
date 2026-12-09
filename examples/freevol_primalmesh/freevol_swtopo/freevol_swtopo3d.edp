@@ -23,7 +23,9 @@ real s0=clock();
 load "msh3"
 include "getARGV.idp"
 // cases: 3DLakeAtRest, 3DBallDambreak, 3DDambreakdrybed
-macro case() 3DBallDambreak//
+IFMACRO(!case)
+  macro case() 3DBallDambreak// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopo_cases_3D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
 
 fespace PhK(Th,[P0,P0,P0,P0,P0]);

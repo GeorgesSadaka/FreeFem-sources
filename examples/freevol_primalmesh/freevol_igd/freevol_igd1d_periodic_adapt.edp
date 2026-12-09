@@ -17,7 +17,9 @@
 //          -hmax (0.1), -Tf (2), -order (2 or 1), -lim (limiter, 1), -nw: no plot
 include "getARGV.idp"
 // cases: 1DPeriodicConstant, 1DPeriodicWave
-macro case() 1DPeriodicWave//
+IFMACRO(!case)
+  macro case() 1DPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_igd_cases_1D.idp"// the data of the case (gamma, kappa, the domain, Npx, rho0, rhou0, Tf, dtplot)
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "igd 1D adapted" : "igd 1D fixed";

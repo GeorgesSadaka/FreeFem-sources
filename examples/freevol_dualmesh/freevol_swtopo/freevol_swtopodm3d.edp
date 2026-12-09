@@ -27,7 +27,9 @@ real s0=clock();
 load "msh3"
 include "getARGV.idp"
 // cases: 3DLakeAtRest, 3DBallDambreak, 3DDambreakdrybed
-macro case() 3DBallDambreak//
+IFMACRO(!case)
+  macro case() 3DBallDambreak// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopodm_cases_3D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
 
 meshdual3 Thstar = builddualmesh(Th);// the dual mesh: the control volumes of the scheme (fvscheme finds it from the mesh Th of the unknowns)

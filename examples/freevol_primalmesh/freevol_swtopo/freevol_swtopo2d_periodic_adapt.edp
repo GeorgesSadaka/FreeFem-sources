@@ -20,7 +20,9 @@
 //          -hmax (0.5), -Tf (5), -order (2 or 1), -lim (limiter, 1), -nw: no plot
 include "getARGV.idp"
 // cases: 2DPeriodicLakeAtRest, 2DPeriodicHump
-macro case() 2DPeriodicHump//
+IFMACRO(!case)
+  macro case() 2DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_swtopo_cases_2D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
 // plotFreeVol2d(Th, H, zb, {options of plot}): the ground (grey) and the water (blue), see plotFreeVol.idp
 include "plotFreeVol.idp"

@@ -23,7 +23,9 @@
 include "MeshSurface.idp"
 include "getARGV.idp"
 // cases: 3DSViscousRest, 3DSViscousWave
-macro case() 3DSViscousWave//
+IFMACRO(!case)
+  macro case() 3DSViscousWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
 include "freevol_eulerdm_cases_3DS.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, the viscous data, ...)
 Tf=getARGV("-Tf",Tf);
 string name = "euler S dual viscous sphere";
