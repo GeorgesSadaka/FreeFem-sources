@@ -1716,11 +1716,11 @@ class Remplissage_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[9]) {
+    if (nargs[1] && nargs[9]) {
       CompileError("uncompatible movemesh3 (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[10]) {
+    if (nargs[2] && nargs[10]) {
       CompileError("uncompatible movemesh3 (Th, label= , refface=  ");
     }
 
@@ -1769,7 +1769,7 @@ basicAC_F0::name_and_type Remplissage_Op::name_param[] = {
   {"region", &typeid(long)},                 // 9
   {"label", &typeid(KN_< long >)},           // 10
   {"addpointlist", &typeid(KN_< double  >)},    // 11
-  {"metric", &typeid(KN_< long >)}};
+  {"metric", &typeid(KN_< double >)}};
 
 class Remplissage : public OneOperator {
  public:
@@ -2033,11 +2033,11 @@ class ReconstructionRefine_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[10]) {
+    if (nargs[1] && nargs[10]) {
       CompileError("uncompatible ... (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[11]) {
+    if (nargs[2] && nargs[11]) {
       CompileError("uncompatible ... (Th, label= , refface=  ");
     }
   }
@@ -2432,7 +2432,27 @@ AnyType ConvexHull3D_tetg_file_Op::operator( )(Stack stack) const {
   return Th3;
 }
 
+// the Delaunay triangulation of np points for the kernel (barycentermesh(Th3), src/fflib/FreeVol.cpp): the 4 vertices
+// (from 0) of each tetrahedron in tets, the number of points of the triangulation returned
+void ffSetDelaunay3d(int (*f)(int, const double *, std::vector< int > &));
+static int Delaunay3dPoints(int np, const double *xyz, std::vector< int > &tets) {
+  tetgenio in, out;
+  in.firstnumber = 0;
+  in.numberofpoints = np;
+  in.pointlist = new REAL[3 * np];
+  for (int i = 0; i < 3 * np; ++i) in.pointlist[i] = xyz[i];
+  // T0: no tolerance in the tests of TetGen (default 1e-8, relative to the bounding box: the result would depend on
+  // the order of the points for the nearly flat tetrahedra), the exact predicates only
+  char sw[] = "QT0";
+  tetrahedralize(sw, &in, &out);
+  tets.clear( );
+  if (out.numberofcorners != 4) return -1;
+  tets.assign(out.tetrahedronlist, out.tetrahedronlist + 4 * out.numberoftetrahedra);
+  return out.numberofpoints;
+}
+
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
+  ffSetDelaunay3d(Delaunay3dPoints);    // the Delaunay triangulation for the kernel (barycentermesh)
   if (verbosity && (mpirank == 0)) {
     cout << " load: tetgen  " << endl;
   }

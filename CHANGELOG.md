@@ -2,7 +2,6 @@
 <!--
 ## [Version number]
 ### Added
-
 -
 
 ### Changed
@@ -21,6 +20,54 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+### Added
+- FreeVol, finite volumes in the kernel (no load): `fvscheme`, `fluxupdate`, `resetfvscheme` on the primal mesh
+  (cell centered, P0) and on the dual mesh (vertex centered, `eq="...dm"`), order 1 and 2 with limiters, periodic
+  boundary conditions, on `meshL`, `mesh`, `mesh3` and `meshS`, sequential and parallel (PETSc).
+  Models (plugins `FreeVol_*`): advection, Euler (with or without viscosity), isentropic gas dynamics (igd),
+  shallow water with topography (swtopo), BBM.
+  Examples in `examples/freevol_primalmesh` and `examples/freevol_dualmesh` (advection, euler, igd, swtopo)
+- dual meshes: types `meshdual`, `meshdualL`, `meshdual3`, `meshdualS`, `builddualmesh`, `dualmeshcvarea` and the
+  member `Thstar.cvarea` (the measures of the control volumes), `dualtoP0`, `dualfromP0`, plot of a dual mesh
+- `barycentermesh(Th)` (the mesh of the barycenters of the elements, to couple P0 finite volumes with P1 finite
+  elements) and `splitpbface(Th)` (no tetrahedron with 2 faces on the border)
+- conservative transfer of P0 and P1 functions between two meshes after an adaptation: `remapP0`, `remapP1`,
+  `remapP1FE` (and `...Build`, `...Apply`, `...Free`), and in parallel `remapP0ddm`, `remapP1ddm`
+- mesh adaptation to a solution:
+  - `adaptmesh` on a `meshL` (1d)
+  - plugin `adaptmesh_ddm`: `adaptmeshddm`, the parallel adaptation of a distributed 2d mesh, with `interpP1ddm`,
+    `interpP2ddm`
+  - `mshmet`, `mmg3d`, `mmgs` with solutions, and the remeshing of periodic meshes (`periodic=`), also surfaces
+  - plugin `parmmg`: `parmmg3d` with `owned=`, and `parmmgs`, the parallel adaptation of a distributed surface mesh
+- `help(function)`, `help("keyword")` and the shell command `ffhelp`: the help of a function or a keyword, its
+  signatures and named parameters, the members of a type (texts in `idp/help`)
+- debug console: `pause()` or Ctrl-C during a run opens a console (`vars`, `keys`, a variable or an expression,
+  `resume`, `kill`), also in parallel, where Ctrl-C is relayed by `ff-mpirun`; see `help(pause)`
+- `ffglut` and `ffmedit`: the same keys in both, a help of the keys, 2d cut of a 3d or surface mesh with the graph
+  of the functions along the cut line, iso lines of P0 functions, plots of dual meshes, parallel plots (`comm=`)
+- `savemesh` and `readmesh` of a 2d mesh in the binary format `.meshb`
+- CI: packages of the develop branch (`.deb`, Windows installer) in the pre-release `develop-latest`; the external
+  packages of PETSc are downloaded (and cached) before its build
+
+### Changed
+- `adaptmesh`: the maximal number of vertices is computed from the metric, the parameter `nbvx=` is no longer used
+- `ff-mpirun` on Linux: the libraries of the MPI of `mpirun` are first in `LD_LIBRARY_PATH`
+- the tests of the examples which need UMFPACK, mmg, tetgen, PETSc or ParMmg run only when these are built
+
+### Deprecated
+-
+
+### Removed
+- plugin `MatD-VFP0`
+
+### Fixed
+- Ctrl-C during a call to mmg, ParMmg, mshmet or yams ended FreeFEM (these libraries install their own handler)
+- `ff-mpirun`: PETSc could not be loaded when another MPI with the same library name was in `LD_LIBRARY_PATH`
+  (Intel oneAPI: undefined symbol `MPIX_...`)
+- `ffglut`: holes in the 2d cut of a dual mesh
+- Windows installer: a missing folder of examples no longer stops its build
 
 ## [4.17]
 

@@ -1,0 +1,134 @@
+// Navier-Stokes equations of gas dynamics in 1D (meshL): the Euler system by finite volumes
+//   (P0 on Th), the viscous term and the heat conduction by P1 finite elements on Th1 = barycentermesh(Th)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+//   plus the viscous stress (2 cmu + clambda) u_x in the momentum and the energy equations and the heat conduction
+//   kcondT
+// case (macro case, the data in freevol_euler_cases_1D.idp): 1DViscousShockTube, the data of Daru and Tenaud (2000) in
+//   1D: rho = 120 (x < 0.5), 1.2 (x > 0.5), u = 0, p = rho/gamma, walls at x = 0 and x = 1, Tf = 1
+// each time step:
+//   1) the Euler step: fvscheme(..., eq="euler"), MUSCL and Heun
+//   2) the viscous terms, implicit: the velocity, then the internal energy. P0 on Th <-> P1 on Th1 by interpolation
+//      (the vertex i of Th1 is the middle of the cell i of Th; the 2 last vertices of Th1 are the 2 ends of Th:
+//      the conditions are at the true ends); lumped mass rho |K| / dt (no mass at the 2 ends; |K|: the length of the
+//      cell of Th); Dirichlet with tgv=-1 (no slip on labwall); UMFPACK.
+//      The matrices which do not depend on the solution (KU, KE, DX, MD) are built once
+// at the end: rho, u and p plotted; the changes of the mass, the momentum and the energy (walls: the mass and the
+//   energy are conserved), the bounds of rho
+// see also: freevol_euler1d_viscous_adapt.edp (with mesh adaptation), freevol_euler1d.edp
+// options: -n (segments, 400), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 0), -lim
+//          (limiter, 1), -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+// cases: 1DViscousShockTube
+macro case() 1DViscousShockTube//
+include "freevol_euler_cases_1D.idp"// the data of the case (gamma, the domain, Npx, rho0, u0, p0, cmu, ..., labwall, Tf)
+Tf=getARGV("-Tf",Tf);
+string name = "euler 1D viscous";
+Npx=getARGV("-n",Npx); int order=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshL Th = segment(Npx, [xa+(xb-xa)*x, 0, 0]);// labels: 1 at x=xa, 2 at x=xb
+fespace PhK(Th,[P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [rho,rhou,E]=[rho0,rho0*u0,.5*rho0*u0^2+p0/(gamma-1.)],[rhoBC,rhouBC,EBC]=[0,0,0],[rhor,rhour,Er]=[0,0,0];
+PhK [rhop,rhoup,Ep];// for the Heun scheme
+int[int] labBC=[1,2,2,2];// walls
+real mass0=int1d(Th)(rho), momentum0=int1d(Th)(rhou), energy0=int1d(Th)(E);
+
+// Th1: the mesh of the middles of the cells of Th (the vertex i of Th1 = the middle of the cell i of Th) and of the
+// 2 ends of Th (the 2 last vertices of Th1)
+meshL Th1=barycentermesh(Th);
+fespace Vh(Th1,P1);
+fespace PhV(Th1,P0);// the derivative of P1 on Th1
+// the matrices of the viscous terms which do not depend on the solution: built once
+matrix KU, KE, DX, MD;
+real[int] wK(1);// the weight of the lumped mass
+bool newops = true;
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = 0 ("+Th.nt+" segments) | xlabel=x | ylabel=rho",wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,E], [rhor,rhour,Er], [rhoBC,rhouBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes): the velocity, then the internal energy
+    Vh uxn,ux,einew,ei;
+    uxn=rhou/max(rho,1.e-13);
+    ei = (E-.5*rho*uxn^2)/max(rho,1.e-13);
+    // rho at the vertices of Th1 (the value of each cell)
+    Vh rho1=rho;
+    if (newops) {
+      varf stiffU(ux,vx)=int1d(Th1)((2.*cmu+clambda)*dx(ux)*dx(vx));
+      varf stiffE(einew,Et)=int1d(Th1)(kcondT*(gamma-1.)*dx(einew)*dx(Et));
+      varf massD(p,Et)=int1d(Th1)(p*Et);    // the dissipation (P0) in the right-hand side
+      varf dirU(ux,vx)=on(labwall,ux=1.);
+      varf dirE(einew,Et)=int1d(Th1)(0.*Et);// no Dirichlet condition on the internal energy
+      KU=stiffU(Vh,Vh); KE=stiffE(Vh,Vh); MD=massD(PhV,Vh);
+      DX=interpolate(PhV,Vh,op=1);
+      // zero rows on the Dirichlet dofs (the rows of on(...) with tgv=-1 are kept)
+      real[int] fu=dirU(0,Vh,tgv=1.), fe=dirE(0,Vh,tgv=1.);
+      fu=-fu; fu+=1.; fe=-fe; fe+=1.;
+      matrix PU=[fu], PE=[fe];
+      KU=PU*KU; KE=PE*KE; MD=PE*MD;
+      // the weight of the lumped mass: |K| (the cell of Th) / the lumped weight of the vertex of Th1
+      varf lump1(u,v)=int1d(Th1,qfe=qf1pElump)(v);
+      real[int] d1=lump1(0,Vh);
+      wK.resize(Vh.ndof); wK=0.;                 // the 2 ends of Th: in no cell, no mass
+      for (int i=0;i<Th.nt;i++) wK[i]=Th[i].measure/d1[i];
+      newops=false;
+    }
+    rho1[]=rho1[].*wK;                           // rho |K| / (the lumped weight)
+    varf viscosity(ux,vx)=
+        int1d(Th1,qfe=qf1pElump)(rho1*ux*vx/dt)
+        +int1d(Th1,qfe=qf1pElump)(-rho1*uxn*vx/dt)
+        +on(labwall,ux=0.)
+        ;
+    matrix Adiffusion=viscosity(Vh,Vh,tgv=-1);
+    Adiffusion=Adiffusion+KU;                // the viscous term: built once
+    real[int] rhs=viscosity(0,Vh,tgv=-1);
+    set(Adiffusion,solver=UMFPACK);
+    rhs=-rhs;
+    ux[]=Adiffusion^-1*rhs;
+    varf viscE(einew,Et)=
+        int1d(Th1,qfe=qf1pElump)(rho1*einew*Et/dt)
+        +int1d(Th1,qfe=qf1pElump)(-rho1*ei*Et/dt)
+    ;
+    matrix Aconduct=viscE(Vh,Vh,tgv=-1);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    real[int] rhsT=viscE(0,Vh,tgv=-1);
+    rhsT=-rhsT;
+    // the dissipation (2 cmu + clambda) (du/dx)^2: constant on each segment of Th1
+    PhV uxx, diss;
+    uxx[]=DX*ux[];
+    diss=(2.*cmu+clambda)*uxx^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(Aconduct,solver=UMFPACK);
+    einew[]=Aconduct^-1*rhsT;
+    einew = max(einew,1.e-12);
+    [rho,rhou,E]=[rho,rho*ux,.5*rho*ux^2+rho*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho",wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho",wait=1); }
+{ Ph u=rhou/rho; plot(u,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u",wait=1); }
+{ Ph p=(gamma-1.)*(E-.5*rhou^2/rho); plot(p,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p",wait=1); }
+Ph rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it << " steps , "
+     << Th.nt << " segments" << endl;
+cout << "  conservation (mass, momentum, energy): " << int1d(Th)(rho)-mass0 << " " << int1d(Th)(rhou)-momentum0 << " "
+     << int1d(Th)(E)-energy0 << " (walls: the momentum changes)" << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;

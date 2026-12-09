@@ -110,7 +110,8 @@ TESTS_OTHER = APk-AdaptEpsDeltaPk.edp \
 	RT0dc.edp testFE-P1nc3d.edp \
 	test_GrundmannMoller.edp \
 	test_PKLagrange.edp \
-	convergence_PkLagrange3d.edp
+	convergence_PkLagrange3d.edp \
+	convergence_PkLagrangeS.edp
 
 TESTS_FFTW3 = dfft.edp dfft-3d.edp
 
@@ -271,6 +272,7 @@ EXTRA_DIST = *.edp all.edp regtests.edp regtests.m4 cube.msh  ch.pts fig.pgm lg.
 
 freefem++.pref: Makefile
 	echo loadpath = "../../plugin/seq/" > freefem++.pref
+	echo loadpath += "../../plugin/mpi/" >> freefem++.pref
 	echo includepath = "../../idp/" >> freefem++.pref
 
 clean-local:

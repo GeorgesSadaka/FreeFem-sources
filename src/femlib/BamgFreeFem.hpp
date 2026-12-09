@@ -36,6 +36,9 @@ namespace bamg {
 
 
 const Fem2D::Mesh *ReadMeshbamg(string *const & s);
+bool IsMeshb(const string &s);// the name ends with .meshb (the binary format of libMeshb)
+void SaveMeshb(const Fem2D::Mesh &Th, const string &filename);
+const Fem2D::Mesh *ReadMeshb(const string &filename);
 const Fem2D::Mesh *ReadTriangulate( string *const &s);
 const Fem2D::Mesh *Triangulate(const KN_<double> &xx, const KN_<double> &yy);
 const Fem2D::Mesh *bamg2msh(bamg::Triangles* tTh, bool renumbering=false);

@@ -35,6 +35,7 @@
 
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 //  put here some def dur to c++11
 // problem with mixed with using namespace std;
 // to correct bug in g++ v 4.8.1 add std
@@ -78,6 +79,20 @@ double myjn(long n, double x){ return jn((int) n,x);}
 #ifdef HAVE_TIMES
 #include <ctime>
 #endif
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <poll.h>
+#include <fcntl.h>
+#include <climits>
+#include <termios.h>
+#endif
+#include <cerrno>
+#include <set>
+#include <map>
+#include <sstream>
 long storageused()
 {
 #if HAVE_MSTATS
@@ -158,7 +173,8 @@ struct SubArray2 {
     return SubArray(b-a+1,a);} };
 struct SubArray3: public ternary_function<long,long,long,SubArray> {
   static SubArray f(Stack s,const long & a,const long & b,const long & c)  {
-   return SubArray((b-a+1)/c,a,c);} };
+      if( c==0 ) return SubArray(1L,1L,0L); // const array correction FH 7:12/26
+      else return SubArray((b-a+1)/c,a,c);} };
 
 #ifdef OLDCPP
 template<class T> inline
@@ -179,6 +195,656 @@ template<class A,class B>  A Build(B b) {  return A(b);}
 
 long Exit(long i) {throw(ErrorExit("Exit",i));return 0;}
 bool Assert(bool b) {if (!b) throw(ErrorExec("exec assert",1));return true;}
+
+// pause(): interactive debugging console. See lg.ypp's `start` rule (the
+// "lean path") and Compile() for the other half of this. Threads a nested,
+// recursive Compile() call through the SAME grammar/lexer (zzzfff), one
+// typed line at a time, evaluating each against the CURRENT, already-live
+// Stack -- not a fresh one -- and resolving variable names against the
+// scope that was active at the pause() call site (captured at PARSE time,
+// in code() below, since by EVAL time the compile-time Block chain has
+// normally already been destroyed -- see Block::keepAliveForPause).
+//
+// Definitions for the two globals declared `extern` in lg.ypp:
+Block *ff_pauseNestedFather = nullptr;
+Stack  ff_pauseNestedStack  = nullptr;
+extern int Compile();
+extern Block *currentblock;
+
+// Run after every nested Compile() (pause console, debugger eval). When the
+// snippet failed to parse, the lexer still holds its unread tokens and the
+// parser never closed the scopes it had opened: left alone, the NEXT snippet
+// would first re-read that leftover text (a spurious syntax error) and could
+// still resolve names declared by the failed one. So drop every open source,
+// and close scopes back down to `father` (the vectorOfInst that snewclose
+// returns is only a list of destructor calls for the half-built scope; it is
+// deliberately leaked here, being tiny and rare).
+static void ff_nestedCleanup(Block *father)
+{
+  zzzfff->closeAll();
+  for (int guard=0; currentblock && currentblock!=father && guard<1000; ++guard)
+    Block::snewclose(currentblock);
+  currentblock = nullptr;
+}
+
+// Readable type name, and (for scalars only) the current value, of a script
+// variable: used by the console's `vars` and by the debugger's variables
+// panel. Values only for int/real/bool/complex: reading a mesh or fespace
+// that has not been constructed yet would dereference garbage.
+// FreeFEM prints a type as its C++ typeid name in angle brackets (libc++
+// mangling), e.g. <PPKN5Fem2D4MeshE>. Translate the ones a script can declare.
+static string ffFriendlyType(const string &printed)
+{
+  string t=printed;
+  if (t.size()>=2 && t[0]=='<' && t[t.size()-1]=='>') t=t.substr(1,t.size()-2);
+  static const char *tab[][2] = {
+    {"PPKN5Fem2D4MeshE","mesh"}, {"PPKN5Fem2D5Mesh3E","mesh3"},
+    {"2KNIPKN5Fem2D4MeshEE","mesh[int]"}, {"2KNIPKN5Fem2D5Mesh3EE","mesh3[int]"},
+    {"PP5v_fes","fespace"},
+    {"NSt3__14pairIP6FEbaseId5v_fesEiEE","fe function"},
+    {"NSt3__14pairIP11FEbaseArrayId5v_fesEiEE","fe function array"},
+    {"P2KNIdE","real[int]"}, {"P2KNIlE","int[int]"}, {"P2KNINSt3__17complexIdEEE","complex[int]"},
+    {"P3KNMIdE","real[int,int]"}, {"P3KNMIlE","int[int,int]"}, {"P3KNMINSt3__17complexIdEEE","complex[int,int]"},
+    {"14Matrice_CreuseIdE","matrix"}, {"14Matrice_CreuseINSt3__17complexIdEEE","complex matrix"},
+    {"7Problem","problem"}, {"8E_Border","border"}, {"6C_args","varf"},
+    {"11Polymorphic","func"}, {"d","func"},
+    {"PPNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEE","string"},
+  };
+  for (size_t i=0;i<sizeof(tab)/sizeof(tab[0]);++i) if (t==tab[i][0]) return tab[i][1];
+  return printed;
+}
+static string ffVarType(aType ty)
+{
+  if (ty==atype<long*>()) return "int";
+  if (ty==atype<double*>()) return "real";
+  if (ty==atype<bool*>()) return "bool";
+  if (ty==atype<Complex*>()) return "complex";
+  ostringstream t; t << *ty; return ffFriendlyType(t.str());
+}
+static string ffVarValue(aType ty, E_F0 *e, Stack s)
+{
+  if (!e || !s) return "";
+  try {
+    ostringstream o; o.precision(15);
+    if (ty==atype<long*>()) o << *GetAny<long*>((*e)(s));
+    else if (ty==atype<bool*>()) o << ((*GetAny<bool*>((*e)(s))) ? "true" : "false");
+    else if (ty==atype<double*>()) o << *GetAny<double*>((*e)(s));
+    else if (ty==atype<Complex*>()) o << *GetAny<Complex*>((*e)(s));
+    return o.str();
+  } catch (...) { return "<error>"; }
+}
+
+// Lists the script's variables on cout, one per line: name : type [= value].
+// ::Find() (AFunction2.cpp) resolves identifiers by walking tables_of_identifier,
+// not Block::fatherblock, so that list is also the right thing to walk here.
+// Global is FreeFEM's built-in operator/function namespace (thousands of
+// entries), not anything the script declared, so it is skipped; so are the
+// internal "[u]" array entries FreeFEM creates next to each finite-element
+// function.
+static void ffPrintVars(Stack stack)
+{
+  if (mpirank!=0) return;
+  bool any=false;
+  for (list<TableOfIdentifier*>::const_iterator bi=tables_of_identifier.begin();
+       bi!=tables_of_identifier.end(); ++bi)
+  {
+    if (*bi == &Global) continue;
+    for (TableOfIdentifier::const_iterator vi=(*bi)->m.begin(); vi!=(*bi)->m.end(); ++vi)
+    {
+      if (vi->first[0]=='[') continue;
+      string v=ffVarValue(vi->second.first,vi->second.second,stack);
+      cout << "  " << vi->first << " : " << ffVarType(vi->second.first)
+           << (v.empty() ? "" : " = "+v) << endl;
+      any=true;
+    }
+  }
+  if (!any) cout << "  (no script variables currently visible)" << endl;
+}
+
+// The line of the debug console read from a terminal with a small line editor (not Windows): the arrows left and
+// right move in the line (instead of writing ^[[D ^[[C), up and down go through the lines already typed, Home/End
+// (and Ctrl-A, Ctrl-E), Backspace, Delete, Ctrl-K (to the end), Ctrl-U (the whole line); Ctrl-D on an empty line:
+// the end of the input. The terminal in non canonical mode without echo during the reading only (restored after,
+// the signals kept: Ctrl-C still interrupts). Not a terminal (a file, a pipe, the fifo of ff-mpirun): std::getline.
+#ifndef _WIN32
+static vector<string> ffConsoleHistory;
+static bool ffIsUtf8Cont(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+static size_t ffNbChars(const string &s, size_t a, size_t b)// the characters of s[a, b) (UTF-8)
+{ size_t n = 0; for (size_t i = a; i < b; ++i) if (!ffIsUtf8Cont(s[i])) ++n; return n; }
+static bool ffConsoleReadLine(const string &prompt, string &line)
+{
+  if (!isatty(0) || !isatty(1)) return (bool) std::getline(cin, line);
+  struct termios old, raw;
+  if (tcgetattr(0, &old) != 0) return (bool) std::getline(cin, line);
+  raw = old;
+  raw.c_lflag &= ~(ICANON | ECHO | IEXTEN);
+  raw.c_iflag &= ~(IXON | ICRNL);
+  raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0;
+  tcsetattr(0, TCSANOW, &raw);
+  struct Restore { struct termios t; ~Restore() { tcsetattr(0, TCSANOW, &t); } } restore = {old};
+  line.clear();
+  size_t pos = 0, hist = ffConsoleHistory.size();
+  string saved;// the line being typed, while going through the history
+  auto redraw = [&]() {
+    cout << "\r" << prompt << line << "\x1b[K";
+    size_t back = ffNbChars(line, pos, line.size());
+    if (back) cout << "\x1b[" << back << "D";
+    cout << flush;
+  };
+  auto getc = [](char &c) -> bool {
+    while (true) {
+      ssize_t r = read(0, &c, 1);
+      if (r == 1) return true;
+      if (r < 0 && errno == EINTR) continue;
+      return false;
+    }
+  };
+  char c;
+  while (getc(c)) {
+    if (c == '\r' || c == '\n') { cout << "\n" << flush; if (!line.empty()) ffConsoleHistory.push_back(line); return true; }
+    else if (c == 4) {// Ctrl-D: the end of the input on an empty line, otherwise delete
+      if (line.empty()) { cout << "\n" << flush; return false; }
+      if (pos < line.size()) { size_t e = pos + 1; while (e < line.size() && ffIsUtf8Cont(line[e])) ++e; line.erase(pos, e - pos); redraw(); }
+    }
+    else if (c == 127 || c == 8) {// Backspace
+      if (pos > 0) { size_t b = pos - 1; while (b > 0 && ffIsUtf8Cont(line[b])) --b; line.erase(b, pos - b); pos = b; redraw(); }
+    }
+    else if (c == 1) { pos = 0; redraw(); }// Ctrl-A
+    else if (c == 5) { pos = line.size(); redraw(); }// Ctrl-E
+    else if (c == 11) { line.erase(pos); redraw(); }// Ctrl-K
+    else if (c == 21) { line.clear(); pos = 0; redraw(); }// Ctrl-U
+    else if (c == 27) {// the escape sequences: ESC [ x, ESC [ n ~, ESC O x
+      char c1, c2;
+      if (!getc(c1)) break;
+      if (c1 != '[' && c1 != 'O') continue;
+      if (!getc(c2)) break;
+      if (c2 >= '0' && c2 <= '9') {// ESC [ n ~ (1, 7: Home, 4, 8: End, 3: Delete)
+        char c3; if (!getc(c3)) break;
+        if (c3 != '~') continue;
+        if (c2 == '1' || c2 == '7') c2 = 'H'; else if (c2 == '4' || c2 == '8') c2 = 'F';
+        else if (c2 == '3') {
+          if (pos < line.size()) { size_t e = pos + 1; while (e < line.size() && ffIsUtf8Cont(line[e])) ++e; line.erase(pos, e - pos); redraw(); }
+          continue;
+        }
+        else continue;
+      }
+      if (c2 == 'D') { if (pos > 0) { do --pos; while (pos > 0 && ffIsUtf8Cont(line[pos])); redraw(); } }// left
+      else if (c2 == 'C') { if (pos < line.size()) { do ++pos; while (pos < line.size() && ffIsUtf8Cont(line[pos])); redraw(); } }// right
+      else if (c2 == 'H') { pos = 0; redraw(); }
+      else if (c2 == 'F') { pos = line.size(); redraw(); }
+      else if (c2 == 'A' || c2 == 'B') {// up, down: the history
+        if (c2 == 'A' && hist > 0) { if (hist == ffConsoleHistory.size()) saved = line; line = ffConsoleHistory[--hist]; }
+        else if (c2 == 'B' && hist < ffConsoleHistory.size()) { ++hist; line = hist == ffConsoleHistory.size() ? saved : ffConsoleHistory[hist]; }
+        else continue;
+        pos = line.size(); redraw();
+      }
+    }
+    else if (static_cast<unsigned char>(c) >= 32 || c == '\t') { line.insert(pos, 1, c); ++pos; if (static_cast<unsigned char>(c) < 0xC0) redraw(); }// a lead byte of UTF-8: after the next ones
+  }
+  cout << "\n" << flush;
+  return false;
+}
+#else
+static bool ffConsoleReadLine(const string &, string &line) { return (bool) std::getline(cin, line); }
+#endif
+
+// Shared entry point for the debug console: used both by pause() (E_pause
+// below, capturedBlock = the live Block at the pause() call site) and by
+// the Ctrl-C (SIGINT) interrupt check in AFunction2.cpp's
+// ListOfInst::operator(), which calls this with capturedBlock = nullptr
+// since there is no compile-time Block for an arbitrary, asynchronously
+// requested break point -- so an interrupt-triggered console resolves
+// names the same way a non-nested, top-level pause() call would.
+void RunPauseConsole(Stack stack, Block *capturedBlock)
+{
+  extern void ff_finalize(); // see lg.ypp: runs the AtEnd hooks (e.g. fingraphique)
+  // the commands of the console: written at each opening (pause() or Ctrl-C), just above the first prompt, and by
+  // the command keys; the variables only on demand (vars)
+  auto keys = [](){ if (mpirank==0)
+    cout << "\n-- pause() : FreeFEM debug console -- type one FreeFEM "
+         << "statement per line (ending in ';'), 'resume' alone to "
+         << "continue the script, 'vars' alone to list the script's "
+         << "variables, or 'kill' alone to end FreeFEM --" << endl; };
+  keys();
+  string line;
+  while (true)
+  {
+    if (mpirank==0) cout << "pause> " << flush;
+    // the keyboard is read on the process 0 only (mpiexec gives the input to the process 0): its line is sent to all
+    // the processes, so they all execute it, resume or end together (otherwise the other processes, reading an empty
+    // input, left the console at once and the script stayed blocked after resume)
+    bool ok = true;
+    if (mpirank==0) ok = ffConsoleReadLine("pause> ", line);
+    if (ffapi::mpi_bcast_line) ffapi::mpi_bcast_line(line, ok);
+    if (!ok) break; // EOF (Ctrl-D)
+    size_t b = line.find_first_not_of(" \t\r");
+    if (b==string::npos) continue; // blank line: keep prompting
+    size_t e = line.find_last_not_of(" \t\r");
+    string trimmed = line.substr(b,e-b+1);
+    // a command typed with a ';' or a ':' after it (as written in the list of the commands): the same command
+    string cmd = trimmed;
+    while (!cmd.empty() && (cmd.back()==';' || cmd.back()==':' || cmd.back()==' ' || cmd.back()=='\t')) cmd.pop_back();
+    if (cmd=="resume") break;
+    if (cmd=="kill") {
+      if (mpirank==0) cout << "-- kill: ending FreeFEM --" << endl;
+      ff_finalize();
+      exit(0); // a stop asked by the user, not an error (a nonzero code made mpiexec report a failure)
+    }
+    if (cmd=="vars") { if (mpirank==0) cout << "variables:" << endl; ffPrintVars(stack); continue; }
+    if (cmd=="keys") { keys(); continue; }
+
+    ff_pauseNestedFather = capturedBlock;
+    ff_pauseNestedStack  = stack;
+    string src = line; src += "\n";
+    // mylex::xxxx::close() unconditionally `delete`s the filename
+    // pointer passed to input() -- must be heap-allocated.
+    zzzfff->input(src,new string("pause console"));
+    Compile(); // parse+eval errors are reported by Compile() itself
+    ff_nestedCleanup(capturedBlock);
+    ff_pauseNestedFather = nullptr;
+    ff_pauseNestedStack  = nullptr;
+    // Compile()'s own final check ("Error:a block is not close") runs
+    // only once the OUTER script's yyparse() fully returns -- i.e.
+    // after this whole pause() console session ends -- and it inspects
+    // this same global currentblock. Our nested Compile() leaves it
+    // pointing at capturedBlock (its own child's father) rather than
+    // null; restore it so that later, outer check doesn't false-fire.
+    currentblock = nullptr;
+  }
+}
+
+// =========================================================================
+// VSCode debugger support (see vscode/README.md for the protocol).
+//
+// Active only when the environment variable FF_DEBUG_SOCKET names a Unix
+// socket a debug adapter is listening on. The interpreter connects to it
+// at the first statement it executes and stops there ("entry"), then talks
+// a line-based protocol, one message per line, fields separated by TAB,
+// free text escaped (\\ \n \t \r):
+//
+//   interpreter -> adapter                    adapter -> interpreter
+//   hello 1 <pid>                             setbreaks <path> <l1,l2,..>
+//   stopped <reason> <path> <lo> <hi>         go | next | stepin | stepout
+//   frame <i> <name> <path> <lo> <hi> ...end  stack
+//   var <name> <type> <value> ...end          vars
+//   result <rc> <text> end                    eval <statement text>
+//   exited                                    pause | quit
+//
+// reason is entry|breakpoint|step|pause. While running, only setbreaks,
+// pause and quit are honoured (polled every 64 statements); the rest are
+// answered only while stopped. A stop covers source lines [lo,hi]: hi is
+// the line recorded when the statement was parsed (its LAST line) and lo
+// just follows the previous statement, so a breakpoint on any line of a
+// multi-line statement -- or on a blank/comment line before it -- hits it.
+// The adapter shows the first real code line of [lo,hi].
+//
+// eval/vars run through the same nested-Compile machinery as pause(), so
+// they see the script's top-level variables (Block::open keeps that scope
+// alive in debug mode). Variables panel values are produced only for
+// scalar types (int, real, bool, complex): reading a mesh/fespace that has
+// not been constructed yet would dereference garbage.
+// =========================================================================
+bool ff_dbg_lookahead=false;
+long ff_dbg_addCount=0;
+#ifdef _WIN32
+bool ff_dbg_active=false;
+Block *ff_dbg_rootBlock=nullptr;
+int  ff_dbg_registerFile(const std::string &) { return -1; }
+void ff_dbg_statement(Stack,int,int,int,int,bool) {}
+void ff_dbg_pushCall() {}
+void ff_dbg_popCall() {}
+bool ff_dbg_enter(const void *) { return false; }
+void ff_dbg_leave(bool) {}
+#else
+bool ff_dbg_active = (getenv("FF_DEBUG_SOCKET") != nullptr);
+Block *ff_dbg_rootBlock = nullptr;
+extern void ff_finalize(); // lg.ypp (global scope: must not be declared inside the namespace below)
+
+namespace {
+struct DbgFile { string name, canon; bool real; const set<int> *bps; };
+vector<DbgFile> dbgFiles;
+map<string,int> dbgFileByName;
+map<string,set<int> > dbgBreaks; // canonical path -> breakpoint lines
+int dbgFd=-1;
+string dbgBuf;
+bool dbgConnected=false, dbgStarted=false, dbgInside=false, dbgDead=false;
+enum DbgMode { DBG_RUN, DBG_STEPIN, DBG_NEXT, DBG_STEPOUT };
+DbgMode dbgMode=DBG_RUN;
+size_t dbgStepDepth=0;
+Stack dbgStack=nullptr; // stack of the statement we are stopped at
+int dbgCurFile=-1, dbgCurLo=0, dbgCurHi=0;
+struct DbgCall { int file,lo,hi; };
+vector<DbgCall> dbgCalls; // mirrors debugstack: where each routine was called from
+const void *dbgTopList=nullptr;
+unsigned dbgPollCount=0;
+int dbgListDepth=0; // nesting of ListOfInst::operator() calls
+// Location of the previous statement hook, to drop the duplicate stop that
+// FreeFEM's own scope wrapper causes: a for(...) loop is a one-statement
+// list (Block::close) nested inside the enclosing list, so the loop shows up
+// twice with identical lines, one list level deeper the second time.
+int dbgPrevFile=-1, dbgPrevLo=0, dbgPrevHi=0, dbgPrevListDepth=-100;
+
+string dbgEsc(const string &s) {
+  string r;
+  for (size_t i=0;i<s.size();++i) {
+    char c=s[i];
+    if (c=='\\') r+="\\\\"; else if (c=='\n') r+="\\n";
+    else if (c=='\t') r+="\\t"; else if (c=='\r') r+="\\r"; else r+=c;
+  }
+  return r;
+}
+string dbgUnesc(const string &s) {
+  string r;
+  for (size_t i=0;i<s.size();++i) {
+    if (s[i]=='\\' && i+1<s.size()) {
+      char c=s[++i];
+      r += (c=='n') ? '\n' : (c=='t') ? '\t' : (c=='r') ? '\r' : c;
+    } else r+=s[i];
+  }
+  return r;
+}
+vector<string> dbgSplit(const string &s) {
+  vector<string> f; size_t p=0;
+  for (;;) {
+    size_t q=s.find('\t',p);
+    if (q==string::npos) { f.push_back(s.substr(p)); break; }
+    f.push_back(s.substr(p,q-p)); p=q+1;
+  }
+  return f;
+}
+void dbgSend(const string &msg) {
+  if (dbgFd<0 || dbgDead) return;
+  string m=msg+"\n"; size_t off=0;
+  while (off<m.size()) {
+    ssize_t n=write(dbgFd,m.data()+off,m.size()-off);
+    if (n<0) { if (errno==EINTR) continue; dbgDead=true; return; }
+    off+=(size_t)n;
+  }
+}
+void dbgQuit() { ff_finalize(); exit(1); }
+bool dbgReadLine(string &out,bool block) {
+  for (;;) {
+    size_t p=dbgBuf.find('\n');
+    if (p!=string::npos) { out=dbgBuf.substr(0,p); dbgBuf.erase(0,p+1); return true; }
+    if (dbgDead || dbgFd<0) return false;
+    if (!block) {
+      struct pollfd pf; pf.fd=dbgFd; pf.events=POLLIN; pf.revents=0;
+      if (poll(&pf,1,0)<=0) return false;
+    }
+    char tmp[4096];
+    ssize_t n=read(dbgFd,tmp,sizeof tmp);
+    if (n>0) dbgBuf.append(tmp,(size_t)n);
+    else if (n==0 || (errno!=EINTR && errno!=EAGAIN)) { dbgDead=true; return false; }
+  }
+}
+string dbgCanon(const string &name,bool *real) {
+  struct stat st; char buf[PATH_MAX];
+  bool r=(stat(name.c_str(),&st)==0 && S_ISREG(st.st_mode));
+  if (real) *real=r;
+  if (r && realpath(name.c_str(),buf)) return string(buf);
+  return name;
+}
+void dbgRefreshBreaks() {
+  for (size_t i=0;i<dbgFiles.size();++i) {
+    map<string,set<int> >::const_iterator it=dbgBreaks.find(dbgFiles[i].canon);
+    dbgFiles[i].bps = (it==dbgBreaks.end()) ? nullptr : &it->second;
+  }
+}
+void dbgSetBreaks(const string &path,const string &csv) {
+  string canon=dbgCanon(path,nullptr);
+  set<int> s;
+  size_t p=0;
+  while (p<csv.size()) {
+    size_t q=csv.find(',',p); if (q==string::npos) q=csv.size();
+    if (q>p) s.insert(atoi(csv.substr(p,q-p).c_str()));
+    p=q+1;
+  }
+  if (s.empty()) dbgBreaks.erase(canon); else dbgBreaks[canon]=s;
+  dbgRefreshBreaks();
+}
+bool dbgConnect() {
+  const char *path=getenv("FF_DEBUG_SOCKET");
+  if (!path) return false;
+  string spath=path;
+  // Don't let child processes (system(), ffglut, a nested FreeFem++) try to
+  // attach to the same debugger.
+  unsetenv("FF_DEBUG_SOCKET");
+  int fd=socket(AF_UNIX,SOCK_STREAM,0);
+  if (fd<0) return false;
+  struct sockaddr_un a; memset(&a,0,sizeof a);
+  a.sun_family=AF_UNIX;
+  strncpy(a.sun_path,spath.c_str(),sizeof(a.sun_path)-1);
+  if (connect(fd,(struct sockaddr*)&a,sizeof a)!=0) {
+    cerr << " -- debugger: cannot connect to " << spath << " (" << strerror(errno)
+         << "); running without it --" << endl;
+    close(fd); return false;
+  }
+  fcntl(fd,F_SETFD,FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+  { int one=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof one); }
+#endif
+  dbgFd=fd; dbgConnected=true;
+  dbgSend("hello\t1\t"+to_string((long)getpid()));
+  return true;
+}
+
+void dbgSendStack() {
+  size_t m = debugstack ? debugstack->size() : 0;
+  for (size_t k=0;k<=m;k++) {
+    int file,lo,hi;
+    if (k==0) { file=dbgCurFile; lo=dbgCurLo; hi=dbgCurHi; }
+    else {
+      if (m-k>=dbgCalls.size()) break;
+      const DbgCall &c=dbgCalls[m-k]; file=c.file; lo=c.lo; hi=c.hi;
+    }
+    string name="(script)";
+    if (k<m) {
+      const E_Routine *r=(*debugstack)[m-1-k].first;
+      if (r && r->name) name=r->name;
+    }
+    string path = (file>=0 && file<(int)dbgFiles.size()) ? dbgFiles[file].canon : "";
+    dbgSend("frame\t"+to_string((long)k)+"\t"+dbgEsc(name)+"\t"+dbgEsc(path)
+            +"\t"+to_string((long)lo)+"\t"+to_string((long)hi));
+  }
+  dbgSend("end");
+}
+
+void dbgSendVars() {
+  for (list<TableOfIdentifier*>::const_iterator bi=tables_of_identifier.begin();
+       bi!=tables_of_identifier.end(); ++bi)
+  {
+    if (*bi == &Global) continue;
+    for (TableOfIdentifier::const_iterator vi=(*bi)->m.begin(); vi!=(*bi)->m.end(); ++vi)
+      dbgSend("var\t"+dbgEsc(string(vi->first))+"\t"+dbgEsc(ffVarType(vi->second.first))
+              +"\t"+dbgEsc(ffVarValue(vi->second.first,vi->second.second,dbgStack)));
+  }
+  dbgSend("end");
+}
+
+void dbgEval(const string &expr) {
+  stringstream cap;
+  // In FreeFEM's headers cerr IS cout (&cout==&cerr), so swapping both would
+  // save the already-swapped buffer as "cerr's original" and restore the
+  // dangling one: swap (and restore) the shared stream once.
+  const bool sameStream=(&cout==&cerr);
+  streambuf *oc=cout.rdbuf(cap.rdbuf());
+  streambuf *oe=sameStream ? nullptr : cerr.rdbuf(cap.rdbuf());
+  long vsave=verbosity; verbosity=0;
+  bool esave=zzzfff->setecho(false);
+  dbgInside=true;
+  // Father = the script's root scope, so variables declared at the prompt
+  // are allocated beyond the script's own (see RunPauseConsole's note).
+  ff_pauseNestedFather=ff_dbg_rootBlock;
+  ff_pauseNestedStack=dbgStack;
+  int rc=0;
+  try {
+    string src=expr; src+="\n";
+    zzzfff->input(src,new string("debug console")); // name is delete'd by the lexer
+    rc=Compile();
+  } catch (...) { rc=-1; }
+  ff_nestedCleanup(ff_dbg_rootBlock);
+  ff_pauseNestedFather=nullptr;
+  ff_pauseNestedStack=nullptr;
+  dbgInside=false;
+  zzzfff->setecho(esave);
+  verbosity=vsave;
+  cout.rdbuf(oc);
+  if (!sameStream) cerr.rdbuf(oe);
+  dbgSend("result\t"+to_string((long)rc)+"\t"+dbgEsc(cap.str()));
+  dbgSend("end");
+}
+
+void dbgCommandLoop() {
+  string line;
+  for (;;) {
+    if (!dbgReadLine(line,true)) dbgQuit(); // adapter went away
+    vector<string> f=dbgSplit(line);
+    if (f.empty()) continue;
+    const string &c=f[0];
+    size_t depth = debugstack ? debugstack->size() : 0;
+    if (c=="go") { dbgMode=DBG_RUN; return; }
+    else if (c=="stepin") { dbgMode=DBG_STEPIN; return; }
+    else if (c=="next") { dbgMode=DBG_NEXT; dbgStepDepth=depth; return; }
+    else if (c=="stepout") { dbgMode=DBG_STEPOUT; dbgStepDepth=depth; return; }
+    else if (c=="setbreaks" && f.size()>=2) dbgSetBreaks(dbgUnesc(f[1]), f.size()>2?f[2]:"");
+    else if (c=="stack") dbgSendStack();
+    else if (c=="vars") dbgSendVars();
+    else if (c=="eval" && f.size()>=2) dbgEval(dbgUnesc(f[1]));
+    else if (c=="quit") dbgQuit();
+  }
+}
+
+void dbgStopAt(const char *reason) {
+  ff_ctrlCRequested=0; // a Ctrl-C that arrived meanwhile must not stop us a second time
+  dbgSend(string("stopped\t")+reason+"\t"+dbgFiles[dbgCurFile].canon
+          +"\t"+to_string((long)dbgCurLo)+"\t"+to_string((long)dbgCurHi));
+  // The terminal is NOT where input goes while stopped (this process is
+  // waiting on the debugger, not on stdin): say so, or it just looks hung.
+  if (string(reason)=="breakpoint" || string(reason)=="pause") {
+    const string &f=dbgFiles[dbgCurFile].canon;
+    size_t sl=f.rfind('/');
+    cout << "\n-- stopped at " << (sl==string::npos ? f : f.substr(sl+1)) << ":" << dbgCurLo
+         << " -- type statements in VSCode's Debug Console (not here); F5 continues, F10 steps --" << endl;
+  }
+  dbgCommandLoop();
+}
+
+bool dbgPoll() { // while running: true if the adapter asked us to pause
+  string line; bool pause=false;
+  while (dbgReadLine(line,false)) {
+    vector<string> f=dbgSplit(line);
+    if (f.empty()) continue;
+    if (f[0]=="setbreaks" && f.size()>=2) dbgSetBreaks(dbgUnesc(f[1]), f.size()>2?f[2]:"");
+    else if (f[0]=="pause") pause=true;
+    else if (f[0]=="quit") dbgQuit();
+  }
+  if (dbgDead) dbgQuit();
+  return pause;
+}
+} // namespace
+
+int ff_dbg_registerFile(const std::string &name) {
+  if (name.empty()) return -1;
+  map<string,int>::const_iterator it=dbgFileByName.find(name);
+  if (it!=dbgFileByName.end()) return it->second;
+  DbgFile f; f.name=name; f.canon=dbgCanon(name,&f.real); f.bps=nullptr;
+  dbgFiles.push_back(f);
+  int id=(int)dbgFiles.size()-1;
+  dbgFileByName[name]=id;
+  dbgRefreshBreaks();
+  return id;
+}
+
+void ff_dbg_statement(Stack s,int fid,int lo,int hi,int gaplo,bool nested) {
+  if (dbgInside || !ff_dbg_active) return;
+  // Only statements from real files on disk are user-visible source;
+  // macro expansions and pause()/debugger snippets are skipped.
+  if (fid<0 || fid>=(int)dbgFiles.size() || !dbgFiles[fid].real) return;
+  dbgStack=s; dbgCurFile=fid; dbgCurLo=lo; dbgCurHi=hi;
+  const bool dup = (fid==dbgPrevFile && lo==dbgPrevLo && hi==dbgPrevHi
+                    && dbgListDepth==dbgPrevListDepth+1);
+  dbgPrevFile=fid; dbgPrevLo=lo; dbgPrevHi=hi; dbgPrevListDepth=dbgListDepth;
+  if (dup) return;
+  if (!dbgStarted) {
+    dbgStarted=true;
+    if (!dbgConnect()) { ff_dbg_active=false; return; }
+    dbgStopAt("entry");
+    // The breakpoints arrive during the entry stop: after a "go", still test
+    // them on this first statement (a step already stops at the next one).
+    if (dbgMode!=DBG_RUN) return;
+  }
+  const char *reason=nullptr;
+  const set<int> *b=dbgFiles[fid].bps;
+  if (b && !b->empty()) {
+    // hit-test the statement's lines AND the gap after the previous
+    // statement (blank/comment lines, func/border definitions, which
+    // produce no statement of their own), so a breakpoint there moves
+    // to the next statement like in any other debugger.
+    set<int>::const_iterator it=b->lower_bound(gaplo<lo?gaplo:lo);
+    // a statement that contains others only owns its header (gap..lo): the
+    // lines inside belong to the nested statements, which stop on their own
+    if (it!=b->end() && *it<=(nested ? lo : hi)) reason="breakpoint";
+  }
+  if (!reason) {
+    size_t depth = debugstack ? debugstack->size() : 0;
+    if (dbgMode==DBG_STEPIN
+        || (dbgMode==DBG_NEXT && depth<=dbgStepDepth)
+        || (dbgMode==DBG_STEPOUT && depth<dbgStepDepth)) reason="step";
+  }
+  if (!reason && ff_ctrlCRequested) { ff_ctrlCRequested=0; reason="pause"; }
+  if (!reason && ((++dbgPollCount)&63)==0 && dbgPoll()) reason="pause";
+  if (reason) dbgStopAt(reason);
+}
+
+void ff_dbg_pushCall() {
+  DbgCall c; c.file=dbgCurFile; c.lo=dbgCurLo; c.hi=dbgCurHi;
+  dbgCalls.push_back(c);
+}
+void ff_dbg_popCall() {
+  if (dbgCalls.empty()) return;
+  DbgCall c=dbgCalls.back(); dbgCalls.pop_back();
+  dbgCurFile=c.file; dbgCurLo=c.lo; dbgCurHi=c.hi;
+}
+bool ff_dbg_enter(const void *list) {
+  ++dbgListDepth;
+  if (dbgInside) return false;
+  if (!dbgTopList) dbgTopList=list;
+  return list==dbgTopList;
+}
+void ff_dbg_leave(bool top) {
+  --dbgListDepth;
+  if (!top) return;
+  if (dbgConnected) dbgSend("exited");
+  ff_dbg_active=false;
+  if (dbgFd>=0) { close(dbgFd); dbgFd=-1; }
+}
+#endif // !_WIN32
+
+class OneOperatorPause : public OneOperator {
+public:
+  class E_pause : public E_F0 {
+  public:
+    Block *capturedBlock;
+    E_pause(Block *b) : capturedBlock(b) {}
+    AnyType operator()(Stack stack) const
+    {
+      RunPauseConsole(stack,capturedBlock);
+      return SetAny<long>(0L);
+    }
+    operator aType () const { return atype<long>(); }
+  };
+  E_F0 * code(const basicAC_F0 & args) const
+  {
+    if (args.named_parameter && !args.named_parameter->empty())
+      CompileError(" pause() takes no arguments ");
+    // Captured HERE, at parse time, while currentblock is still the real,
+    // live scope active at this call site -- not at eval time, by which
+    // point it would normally already be destroyed.
+    currentblock->keepAliveChainForPause();
+    return new E_pause(currentblock);
+  }
+  OneOperatorPause() : OneOperator(map_type[typeid(long).name()]) {}
+};
 
 inline void MyAssert(int i,char * ex,char * file,long line)
 {if (i) {
@@ -279,7 +945,7 @@ AnyType FWhile(Stack s ,Expression test,Expression ins)
   StackOfPtr2Free * sptr = WhereStackOfPtr2Free(s);
   while ( GetAny<bool>((*test)(s)))
      try  {
-        a=(*ins)(s);
+        if(ins) a=(*ins)(s); // ins == 0 : empty instruction, for(...) ; or while(...) ;
         if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
        }
      catch ( E_exception & e) {
@@ -299,7 +965,7 @@ AnyType FFor(Stack s ,Expression i0,Expression i1,Expression i2,Expression ins)
   for ( (*i0)(s);GetAny<bool>((*i1)(s));(*i2)(s))
    {
      try  {
-        a=(*ins)(s);
+        if(ins) a=(*ins)(s); // ins == 0 : empty instruction, for(...) ; or while(...) ;
         if(sptrclean) sptrclean=sptr->clean(); // modif FH mars 2006  clean Ptr
        }
      catch ( E_exception & e) {
@@ -594,6 +1260,24 @@ struct  MIMul {
 
 };
 
+
+// a && b , a || b : as in C, b is evaluated only if a does not give the result
+template<bool isand>
+class OneOperator_AndOr : public OneOperator {
+    class Op : public E_F0 { public:
+        Expression a,b;
+        Op(Expression aa,Expression bb) : a(aa),b(bb) {}
+        AnyType operator()(Stack s)  const {
+            bool r = GetAny<bool>((*a)(s));
+            if( r == isand ) r = GetAny<bool>((*b)(s));
+            return SetAny<bool>(r);}
+        bool MeshIndependent() const { return a->MeshIndependent() && b->MeshIndependent();}
+    };
+public:
+    E_F0 * code(const basicAC_F0 & args) const
+    { return new Op(t[0]->CastTo(args[0]),t[1]->CastTo(args[1]));}
+    OneOperator_AndOr(): OneOperator(atype<bool>(),atype<bool>(),atype<bool>()) { pref = SameType<bool,bool>::OK;}
+};
 
 // add frev 2007
 class opTrans : public OneOperator{
@@ -1002,9 +1686,12 @@ class E_ForAllLoopMapSS
 
 
         ffassert(i && v);
+        bool ok = false;
         if(t->m)
+        {
             ii=t->m->begin();
-        bool ok = true;
+            ok = ii != t->m->end(); // empty map => no loop
+        }
         while(ok)
         {
             if(verbosity>99999) cout << " new n";
@@ -1012,27 +1699,35 @@ class E_ForAllLoopMapSS
             ok = ii != t->m->end();
             String  kk = iip->first;
             String  vv = iip->second;
-            const string * pvo=iip->second;
+            const string & svv = vv; // value before the body
 
-            *i =  kk;
-            *v =  vv;
-            const string * pv =*v;
+            *i =  newstring(kk); // copies owned by the loop variables (not pointers on the locals kk, vv)
+            *v =  newstring(vv);
             // for  Windows otherwise trap ???? FH. march 2016
             if(verbosity>99999) cout << "  b:" << i << " "<< v  << " "  << kk << " " <<  vv << endl;
 
-            data->code(s);
+            try { data->code(s); }
+            catch ( E_exception & e) {
+                if (e.code == E_exception::e_break) ok=false;
+                else if (e.code != E_exception::e_continue)
+                { freestring(*i); freestring(*v); *i=0; *v=0; throw e; }
+            }
+            catch (...) { freestring(*i); freestring(*v); *i=0; *v=0; throw; }
             if(verbosity>99999) cout << "  a:" << i << " "<< v  << " "  << kk << " " <<  **v << endl;
-            if( pvo  == (const string *) iip->second) // no  change m[i]=
-            {if( *v != pv ) //  v change
+            const string & smi = iip->second; // value in the map after the body
+            if( smi == svv ) // no  change m[i]=
+            {if( **v != svv ) //  v change
                 iip->second  = **v;
             }
-            else if( *v != pv )
+            else if( **v != svv )
             {//  v change
                 cerr << " Erreur forall change m[i] and mi (stupide please choosse) \n";
                 ffassert(0);
             }
             if(verbosity>99999) cout << " A;" << i << " "<< v  << " "  << kk << " " <<  vv << " ok =" << ok << endl;
 
+            freestring(*i);
+            freestring(*v);
             *i=0;
             *v=0;
             if(verbosity>99999)
@@ -1344,9 +2039,9 @@ void Init_map_type()
        new OneUnaryOperator<Op1_not<bool > >
      );
 
-     TheOperators->Add("&&", new OneBinaryOperator<Op2_and > );
+     TheOperators->Add("&&", new OneOperator_AndOr<true> );
      TheOperators->Add("&", new OneBinaryOperator<Op2_and > );
-     TheOperators->Add("||", new OneBinaryOperator<Op2_or> );
+     TheOperators->Add("||", new OneOperator_AndOr<false> );
      TheOperators->Add("|", new OneBinaryOperator<Op2_or> );
 
       // Unary_Op_Comparaision
@@ -1613,10 +2308,10 @@ void Init_map_type()
       Global.Add("y1","(",new OneOperator1<double>(y1));
       Global.Add("yn","(",new OneOperator2<double,long,double>(myyn));
 #endif
-     Global.Add("exp","(",new OneOperator1<double>(exp));
+     Global.Add("exp","(",new OneOperator1<double>(exp,2)); // 2: as sin, cos, sqrt, no ambiguity with complex for exp(1)
      Global.Add("exp2","(",new OneOperator1<double>(exp2));
      Global.Add("expm1","(",new OneOperator1<double>(expm1));
-     Global.Add("log","(",new OneOperator1<double>(log));
+     Global.Add("log","(",new OneOperator1<double>(log,2));
      Global.Add("log10","(",new OneOperator1<double>(log10));
      Global.Add("log1p","(",new OneOperator1<double>(log1p));
      Global.Add("log2","(",new OneOperator1<double>(log2));
@@ -1687,6 +2382,7 @@ void Init_map_type()
      Global.Add("norm","(",new OneOperator1_<double,Complex>(norm));
      Global.Add("exit","(",new OneOperator1<long>(Exit));
      Global.Add("assert","(",new OneOperator1<bool>(Assert));
+     Global.Add("pause","(",new OneOperatorPause());
 
      Global.Add("clock","(",new OneOperator0<double>(CPUtime));
     Global.Add("time","(",new OneOperator0<double>(walltime));// add mars 2010 for Pichon.
@@ -1695,6 +2391,7 @@ void Init_map_type()
     Global.Add("storagetotal","(",new OneOperator0<long>(storagetotal));
 
      Global.Add("dumptable","(",new OneOperator1<ostream*,ostream*>(dumptable));
+     { extern void Load_Init_help(); Load_Init_help(); }// help(f), help("name"), help() (ffhelp.cpp)
      Global.Add("exec","(",new OneOperator1<long,string* >(exec));  //FH string * mars 2006
      Global.Add("system","(",new OneOperator1<long,string* >(exec));  //FH string fevr 2011
 
@@ -1862,7 +2559,7 @@ C_F0  opDot::code2(const basicAC_F0 &args) const
 
     }
     if(mab) {
-	mb= b[1].LeftValue()->nbitem();
+	mb= b[0].LeftValue()->nbitem();
 	for (int i=1;i<nb;i++)
 	    if( mb != (int) b[i].LeftValue()->nbitem())
 		CompileError(" second matrix with variable number of columm");
@@ -1988,7 +2685,7 @@ C_F0  opColumn::code2(const basicAC_F0 &args) const
 
         }
         if(mab) {
-            mb= b[1].LeftValue()->nbitem();
+            mb= b[0].LeftValue()->nbitem();
             for (int i=1;i<nb;i++)
                 if( mb != (int) b[i].LeftValue()->nbitem())
                     CompileError(" second matrix with variable number of columm");
@@ -2172,7 +2869,7 @@ C_F0  opSum::code2(const basicAC_F0 &args) const
 
     }
     if(mab) {
-        mb= b[1].LeftValue()->nbitem();
+        mb= b[0].LeftValue()->nbitem();
         for (int i=1;i<nb;i++)
             if( mb != (int) b[i].LeftValue()->nbitem())
                 CompileError(" second matrix with variable number of columm");

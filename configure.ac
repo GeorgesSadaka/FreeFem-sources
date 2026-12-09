@@ -567,7 +567,6 @@ fi
 # -------------------------------------------------------------------
 
 AC_ARG_ENABLE(cygwindll,[  --enable-cygwindll	Forces the use of the Cygwin DLL (not recommended)])
-AC_ARG_ENABLE(mingw64,[  --enable-mingw64	Uses mingw64 compilers on Cygwin])
 AC_MSG_CHECKING(wether we are on Microsoft Windows)
 ff_uname=`uname`
 #  flag to build window 32   version   ff_mingw = yes
@@ -575,9 +574,7 @@ ff_mingw=no
 ff_fpic=yes
 case $ff_uname in
     CYGWIN*)
-	ff_fpic=no
-	#    ff_nocygwin=-mno-cygwin
-	AC_SUBST(GCCNOCYGWIN,$ff_nocygwin);;
+	ff_fpic=no;;
     MINGW*|MSYS_NT*)
         enable_cygwindll=no;;
 
@@ -590,10 +587,6 @@ CYGWIN*|MINGW*|MSYS_NT*)
 	ff_suffix_dylib="dll";
 	ff_suffix_dylib_a="dll.a";
         ff_win32=yes;
-    # echo "ff win 32 --------------------------------------------"
-	# FFCS - 8/3/12 - remove -D_MSC_VER under MinGW64 because it forces system calls to be compiled into any object
-	# (which creates thousands of duplicate definitions for sytem calls like time()).
-
 
 	# We need Mingw to avoid Cygwin's extra DLLs
 	if test "$enable_cygwindll" != yes
@@ -616,20 +609,25 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		# FFCS does not use the Cygwin MinGW compilers any more
 		if test $enable_ffcs = no
 		then
-		    CXXFLAGS="$CXXFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    FFLAGS="$FFLAGS $ff_nocygwin"
-		    CFLAGS="$CFLAGS $ff_nocygwin -I/usr/include/mingw"
-                    AC_COMPILE_IFELSE([AC_LANG_SOURCE([int a;])],[],
-			[ff_nocygwin="";
-			    AC_MSG_NOTICE([Sorry $ff_nocygwin optio is wrong try whitout , but try with gcc-3.3])
-			    ])
-		    CXXFLAGS="$CXXFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    FFLAGS="$FFLAGS $ff_nocygwin"
-		    CFLAGS="$CFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    CNOFLAGS="$CNOFLAGS $ff_nocygwin -I/usr/include/mingw"
+		    CXXFLAGS="$CXXFLAGS -I/usr/include/mingw"
+		    CFLAGS="$CFLAGS -I/usr/include/mingw"
+		    CNOFLAGS="$CNOFLAGS -I/usr/include/mingw"
+		    if test "$enable_debug" = yes;
+		    then
+		        # Increase the COFF relocation section size. Address
+			# space isn't large enough otherwise.
+			# See: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#coff-relocations-object-only
+		        CXXFLAGS="$CXXFLAGS -Wa,-mbig-obj"
+		    	CFLAGS="$CFLAGS -Wa,-mbig-obj"
+			# libff.dll exports all its global symbols (no .def file) and a DLL exports at most 65535 of them
+			# (16-bit ordinals): without optimization the inline functions and the template instances are
+			# emitted and exported ("export ordinal too large"); -Og expands them where they are used and
+			# keeps the code debuggable
+		        CXXFLAGS="$CXXFLAGS -Og"
+		    fi
 		fi
 
-		LIBS="$LIBS $ff_nocygwin -mthreads -lws2_32 -lcomdlg32"
+		LIBS="$LIBS -mthreads -lws2_32 -lcomdlg32"
 		LIBSNOCONSOLE="-mwindows"
 
 		# FFCS uses a specific compiler, so we specify its libraries explicitely
@@ -639,8 +637,8 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		    test -z "$MPIRUN" &&  MPIRUN=`which mpiexec.exe`
 		    if test "$enable_fortran" != no -a "$with_flib" != no ;   then
 			case "$F77" in
-	 		    *gfortran) FLIBS="$ff_nocygwin -lgfortran -lquadmath";;
-	 		    *g77) FLIBS="$ff_nocygwin -lg2c";;
+	 		    *gfortran) FLIBS="-lgfortran -lquadmath";;
+	 		    *g77) FLIBS="-lg2c";;
 			    *)   AC_MSG_ERROR([ Sorry no known FLIBS with this $F77  !]) ;;
 			esac
 		    fi
@@ -1007,7 +1005,7 @@ fi
 # Looking for useful configuration utilities
 # ------------------------------------------
 
-AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]))
+AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]),,[enable_summary=yes])
 
 AC_ARG_ENABLE(download,AS_HELP_STRING([--enable-download],[Download missing libraries (BLAS,ARPACK,UMFPACK,...)]))
 ## PETSc
@@ -1015,9 +1013,9 @@ AC_ARG_WITH(petsc,[ --with-petsc=/usr/local/petsc/conf/petscvariables --without-
 AC_ARG_WITH(prefix_petsc,[ --prefix_petsc=directory where all PETSc/SLEPc will be installed if you download ])
 if test -z "${prefix_petsc}"; then prefix_petsc="${prefix}/ff-petsc"; fi
 AC_SUBST([FF_prefix_petsc],"$prefix_petsc")
-if test "ff_win32" = yes ; then
+if test "$ff_win32" = yes ; then
 	prefix_petsc_win32=`cygpath -w "$prefix_petsc"`
-	AC_SUBST([FF_prefix_petsc_win32],"$prefix_petsc")
+	AC_SUBST([FF_prefix_petsc_win32],"$prefix_petsc_win32")
 	
 fi
 AC_SUBST([FF_prefix_petsc_real],"$prefix_petsc_real")
@@ -2610,6 +2608,8 @@ AC_CONFIG_FILES([Makefile
     examples/3d/Makefile
     examples/3dSurf/Makefile
     examples/3dCurve/Makefile
+    examples/freevol_primalmesh/Makefile
+    examples/freevol_dualmesh/Makefile
 ])
 AC_OUTPUT
 

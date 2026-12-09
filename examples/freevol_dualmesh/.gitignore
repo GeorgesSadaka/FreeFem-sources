@@ -1,0 +1,15 @@
+# in git: Makefile.am and the examples of advection, euler, igd and swtopo (*.edp, *.idp of freevol_<model>/, not
+# extra/); the other files of this folder (bbm, extra/, tests, results, data) stay local
+/*
+!/.gitignore
+!/Makefile.am
+!/freevol_advection/
+!/freevol_euler/
+!/freevol_igd/
+!/freevol_swtopo/
+/freevol_*/*
+!/freevol_*/*.edp
+!/freevol_*/*.idp
+# not in git (kept local): the rotation and the tide on the sphere
+/freevol_swtopo/freevol_swtopodmS_3DSRotation.edp
+/freevol_swtopo/freevol_swtopodmS_3DSTide.edp

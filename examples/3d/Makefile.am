@@ -108,7 +108,7 @@ TESTS = $(TESTS_OTHER) \
 	$(TESTS_METIS) \
 	$(TESTS_TETGEN) \
 	$(TESTS_TETGEN_MMG) \
-	$(TESTS_TETGEN_MMG_MMG3D_MSHMET) \
+	$(TESTS_TETGEN_MMG_MSHMET) \
 	$(TESTS_TETGEN_GSL)  \
 	$(TESTS_TETGEN_MMG3D_MMG) \
 	$(TESTS_TETGEN_MSHMET)
@@ -149,6 +149,7 @@ makeref.edp: regtests.m4 ../../etc/config/m4/regtests.m4
 freefem++.pref:Makefile
 	echo includepath = \"../../idp/\" > freefem++.pref
 	echo loadpath = \"../../plugin/seq/\" >> freefem++.pref
+	echo loadpath += \"../../plugin/mpi/\" >> freefem++.pref
 
 3d-leman.md: freefem++.pref
 

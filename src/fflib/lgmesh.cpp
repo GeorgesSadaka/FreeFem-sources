@@ -307,7 +307,7 @@ class Adaptation :   public E_F0mps { public:
   Expression nargs[n_name_param];
   Expression getmesh;
   Expression em11,em22,em12;
-  int  typesol[100];
+  int typesol[1000];
   vector<Expression> sol;
   int nbcperiodic;
   Expression *periodic;
@@ -328,7 +328,7 @@ class Adaptation :   public E_F0mps { public:
       args.SetNameParam(n_name_param,name_param,nargs);
       getmesh=to<pmesh>(args[0]);
       int ksol=0;
-      ffassert(nbsol<100);
+      ffassert(nbsol<sizeof(typesol));
       for (int i=1;i<nbsol+1;i++)
          if (args[i].left()==atype<E_Array>())
           {
@@ -644,7 +644,9 @@ AnyType SaveMesh::operator()(Stack stack) const
   using  Fem2D::MeshPointStack;
   const  Fem2D::Mesh * Thh = GetAny<pmesh>((*getmesh)(stack));
    string * fn =  GetAny<string*>((*filename)(stack));
-   if (!xx && !yy ) {
+   if (!xx && !yy && IsMeshb(*fn))
+     SaveMeshb(*Thh, *fn);// the binary format of libMeshb (.meshb)
+   else if (!xx && !yy ) {
      const ::bamg::Triangles * bTh= msh2bamg(*Thh);
      (*bTh).Write(fn->c_str(),::bamg::Triangles::AutoMesh);
      delete bTh;
@@ -754,7 +756,14 @@ AnyType Adaptation::operator()(Stack stack) const
 
   Real8 err         = arg(2,stack,0.01);    // coef in the metric
   Real8  errg       = arg(3,stack,Min(0.01,err));// Modif FH 201217
-  long nbsx         = Max(100L,arg(4,stack,9000L));
+  // nbvx (arg 4) is no longer used: the maximal number of vertices is computed from the metric (below)
+  static bool nbvxmessage = false;// the message once
+  if (nargs[4] && verbosity && mpirank == 0 && !nbvxmessage) {
+    nbvxmessage = true;
+    cout << " -- adaptmesh: the parameter nbvx is not used any more, the number of vertices is computed "
+            "automatically from the metric" << endl;
+  }
+  long nbsx         = 9000L;
   long nbsmooth     =  arg(5,stack,3L);
   long nbjacobi     =  arg(6,stack,0L) ;              // if increased will be more smooth
   const Real8 raison = arg(7,stack,1.8);
@@ -938,7 +947,42 @@ AnyType Adaptation::operator()(Stack stack) const
 
   if ( ! nomeshgeneration)
   {
-  nTh= new Triangles(nbsx,Th,KeepBackVertices); // Adaption is here
+  {
+    // the maximal number of vertices from the metric (no nbvx): a unit equilateral triangle of the metric has the
+    // area sqrt(3)/4, so nt ~ (4/sqrt(3)) sum_K |K| sqrt(det M) (the mean on the 3 vertices), nv ~ nt/2 + the
+    // vertices of the boundary (its length in the metric); the old vertices (KeepBackVertices) are inserted first
+    double areaM = 0., lenM = 0.;
+    for (Int4 it = 0; it < Th.nbt; it++)
+      if (Th.triangles[it].link) {
+        bamg::Triangle &K = Th.triangles[it];
+        double s = 0.;
+        for (int i = 0; i < 3; i++) s += sqrt(Max(K[i].m.det(), 0.));
+        areaM += Abs(Area2((bamg::R2)K[0], (bamg::R2)K[1], (bamg::R2)K[2])) * 0.5 * s / 3.;
+      }
+    for (Int4 ie = 0; ie < Th.nbe; ie++) {
+      bamg::Edge &e = Th.edges[ie];
+      bamg::R2 AB = e[1].r - e[0].r;
+      lenM += 0.5 * (e[0].m(AB) + e[1].m(AB));
+    }
+    double nvM = 0.5 * areaM * 4. / sqrt(3.) + lenM;
+    nbsx = Max(1000L, (long)(1.5 * nvM) + (long)Th.nbv + 1000L);
+    if (verbosity > 2) cout << "  -- adaptmesh: the metric asks about " << (long)nvM << " vertices, nbvx = " << nbsx << endl;
+  }
+  // the new mesh; if it is full (the insertion of the vertices stops at nbsx: a coarser mesh) or the vertices of
+  // the boundary do not fit: again with twice the size
+  for (int iter = 0; ; iter++) {
+    try {
+      nTh = new Triangles(nbsx, Th, KeepBackVertices); // Adaption is here
+    } catch (ErrorMesh &e) {
+      if (iter >= 4) throw;
+      nTh = 0;
+    }
+    if (nTh && nTh->nbv < 0.95 * nbsx) break;
+    if (iter >= 4) break;
+    if (verbosity > 1) cout << "  -- adaptmesh: more than " << nbsx << " vertices, again with " << 2 * nbsx << endl;
+    delete nTh; nTh = 0;
+    nbsx *= 2;
+  }
   if (split)
 	    nTh->SplitElement(1); // modif FH mai 2009 (thank J-M Mirebeau) : Th ->nTh
 

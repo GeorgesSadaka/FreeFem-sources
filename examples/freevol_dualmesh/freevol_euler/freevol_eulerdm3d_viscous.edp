@@ -1,0 +1,151 @@
+// Navier-Stokes equations of gas dynamics in 3D: the Euler system by finite volumes on the median dual mesh (P1
+//   unknowns on Th, one control volume of Thstar = builddualmesh(Th) per vertex), the viscous terms and the heat
+//   conduction by P1 finite elements on Th
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2), plus the viscous stress 2 cmu D(u) + clambda div(u) I in the momentum and the
+//   energy equations and the heat conduction kcondT
+// case (macro case, the data in freevol_eulerdm_cases_3D.idp): 3DViscousShockTube, the viscous shock tube of Daru and Tenaud
+//   in a bar with walls (no slip)
+// each time step:
+//   1) the Euler step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
+//   2) the viscous terms, implicit: the velocity, then the internal energy; lumped mass, Dirichlet with tgv=-1 (no
+//      slip on the walls). The matrices which do not depend on the solution are built once
+// at the end: the conservation of the mass and of the energy, the bounds of rho
+// see also: freevol_eulerdm3d_viscous_adapt.edp (with mesh adaptation), freevol_eulerdm3d.edp
+// options: -n (segments, see the case), -Tf, -order (2 or 1), -lim (limiter, 1), -nf (numflux: 0 HLL, 1 Rusanov,
+//          2 Suliciu/HLLC; 0), -nw: no plot
+// PARAM -Tf 0.01 -n 20
+include "getARGV.idp"
+// cases: 3DViscousShockTube
+macro case() 3DViscousShockTube//
+include "freevol_eulerdm_cases_3D.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, labBC, viscous data, ...)
+Tf=getARGV("-Tf",Tf);
+string name = "euler 3D dual viscous";
+int order=getARGV("-order",2), nfl=getARGV("-nf",0), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshdual3 Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1,P1,P1]);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+fespace Vh3(Th, [P1,P1,P1]);               // the velocity of the viscous terms
+fespace Ph(Th, P0);                        // the gradients of the P1 functions
+VhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+VhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+real[int] U0(5), U1(5);// the sums |C_i| U_i: the mass, the momentum (x, y, z), the energy
+{ real[int] cv = Thstar.cvarea; Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = rhow, w4 = E;
+  U0 = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], cv'*w4[]]; }
+
+// the operators of the viscous terms that do not depend on the solution: built once
+matrix KU, KE, DX, DY, DZ, MD;
+// |C_i|, and the weight of the lumped mass: |C_i| / (the quarter of the tetrahedra of the vertex i)
+real[int] cva(1), wK(1);
+bool newops = true;
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes): the velocity, then the internal energy
+    Vh uxn,uyn,uzn,ux,uy,uz,einew,ei,rho1;
+    rho1=rho;
+    uxn=rhou/max(rho,1.e-13);
+    uyn=rhov/max(rho,1.e-13);
+    uzn=rhow/max(rho,1.e-13);
+    ei = (E-.5*rho*(uxn^2+uyn^2+uzn^2))/max(rho,1.e-13);
+    if (newops) {
+      varf stiffU([ux,uy,uz],[vx,vy,vz])=
+          int3d(Th)(2.*cmu*(dx(ux)*dx(vx)+dy(uy)*dy(vy)+dz(uz)*dz(vz)+.5*(dy(ux)+dx(uy))*(dy(vx)+dx(vy))
+                            +.5*(dz(ux)+dx(uz))*(dz(vx)+dx(vz))+.5*(dz(uy)+dy(uz))*(dz(vy)+dy(vz))))
+          +int3d(Th)(clambda*(dx(ux)+dy(uy)+dz(uz))*(dx(vx)+dy(vy)+dz(vz)));
+      varf stiffE(einew,Et)=int3d(Th)(kcondT*(gamma-1.)*(dx(einew)*dx(Et)+dy(einew)*dy(Et)+dz(einew)*dz(Et)));
+      varf massD(p,Et)=int3d(Th)(p*Et);     // the dissipation (P0 on Th) against the test functions
+      varf dirU([ux,uy,uz],[vx,vy,vz])=on(labslip,uy=1.)+on(labslipz,uz=1.)+on(labwall,ux=1.,uy=1.,uz=1.)
+                                       +on(labin,ux=1.,uy=1.,uz=1.);
+      varf dirE(einew,Et)=on(labin,einew=1.);
+      KU=stiffU(Vh3,Vh3); KE=stiffE(Vh,Vh); MD=massD(Ph,Vh);
+      DX=interpolate(Ph,Vh,op=1); DY=interpolate(Ph,Vh,op=2); DZ=interpolate(Ph,Vh,op=3);
+      // no contribution on the Dirichlet rows (the rows of "on" with tgv=-1 are kept)
+      real[int] fu=dirU(0,Vh3,tgv=1.), fe=dirE(0,Vh,tgv=1.);
+      fu=-fu; fu+=1.; fe=-fe; fe+=1.;
+      matrix PU=[fu], PE=[fe];
+      KU=PU*KU; KE=PE*KE; MD=PE*MD;
+      // the lumped mass of the vertex i: rho |C_i| (its control volume, as the finite volumes); the varf gives rho
+      // times the quarter of the tetrahedra around the vertex (the median dual: the same volume, wK = 1)
+      cva.resize(Thstar.ncv); cva = Thstar.cvarea;
+      varf lump1(u,v)=int3d(Th,qfV=qfV1lump)(v);
+      real[int] d1=lump1(0,Vh);
+      wK.resize(Vh.ndof);
+      wK=cva./d1;
+      newops=false;
+    }
+    rho1[]=rho1[].*wK;                           // rho times the weight of the lumped mass
+    varf viscosity([ux,uy,uz],[vx,vy,vz])=
+        int3d(Th,qfV=qfV1lump)(rho1*(ux*vx+uy*vy+uz*vz)/dt)
+        +int3d(Th,qfV=qfV1lump)(-rho1*(uxn*vx+uyn*vy+uzn*vz)/dt)
+        +on(labslip,uy=0.)
+        +on(labslipz,uz=0.)
+        +on(labwall,ux=0.,uy=0.,uz=0.)
+        +on(labin,ux=-uxin,uy=0.,uz=0.)// sign flip because "on" in "varf"
+        ;
+    matrix Adiffusion=viscosity(Vh3,Vh3,tgv=-1);
+    Adiffusion=Adiffusion+KU;                // the viscous terms: built once
+    real[int] rhs=viscosity(0,Vh3,tgv=-1);
+    set(Adiffusion,solver=sparsesolver);
+    rhs=-rhs;
+    Vh3 [solx,soly,solz];
+    solx[]=Adiffusion^-1*rhs;
+    ux=solx;
+    uy=soly;
+    uz=solz;
+    varf viscE(einew,Et)=
+        int3d(Th,qfV=qfV1lump)(rho1*einew*Et/dt)
+        +int3d(Th,qfV=qfV1lump)(-rho1*ei*Et/dt)
+        // the kinetic energy lost by the implicit step (also by the conditions on the velocity) is given back as heat
+        -int3d(Th,qfV=qfV1lump)(rho1*.5*((ux-uxn)^2+(uy-uyn)^2+(uz-uzn)^2)*Et/dt)
+        +on(labin,einew=-eiin)// sign flip because "on" in "varf"
+    ;
+    matrix Aconduct=viscE(Vh,Vh,tgv=-1);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    real[int] rhsT=viscE(0,Vh,tgv=-1);
+    rhsT=-rhsT;
+    // the dissipation 2 cmu D(u):D(u) + clambda (div u)^2: constant on each tetrahedron
+    Ph uxx, uxy, uxz, uyx, uyy, uyz, uzx, uzy, uzz, diss;
+    uxx[]=DX*ux[]; uxy[]=DY*ux[]; uxz[]=DZ*ux[];
+    uyx[]=DX*uy[]; uyy[]=DY*uy[]; uyz[]=DZ*uy[];
+    uzx[]=DX*uz[]; uzy[]=DY*uz[]; uzz[]=DZ*uz[];
+    diss=2.*cmu*(uxx^2+uyy^2+uzz^2+.5*(uxy+uyx)^2+.5*(uxz+uzx)^2+.5*(uyz+uzy)^2)+clambda*(uxx+uyy+uzz)^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(Aconduct,solver=sparsesolver);
+    einew[]=Aconduct^-1*rhsT;
+    einew = max(einew,1.e-12);
+    [rho,rhou,rhov,rhow,E]=[rho,rho*ux,rho*uy,rho*uz,.5*rho*(ux^2+uy^2+uz^2)+rho*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation (walls: the mass and the energy; not the momentum), the bounds of rho
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=1); }
+Vh rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Thstar.ncv << " control volumes" << endl;
+{ real[int] cv = Thstar.cvarea; Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = rhow, w4 = E;
+  U1 = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], cv'*w4[]]; }
+cout << "  conservation (mass, momentum x, y, z, energy): " << U1[0]-U0[0] << " " << U1[1]-U0[1] << " "
+     << U1[2]-U0[2] << " " << U1[3]-U0[3] << " " << U1[4]-U0[4] << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;

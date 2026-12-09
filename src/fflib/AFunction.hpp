@@ -327,6 +327,7 @@ public:
  	void AddCast(CastFunc f1,CastFunc f2=nullptr,CastFunc f3=nullptr,CastFunc f4=nullptr,
  	             CastFunc f5=nullptr,CastFunc f6=nullptr,CastFunc f7=nullptr,CastFunc f8=nullptr);
     ostream & ShowTable(ostream & f) const { f << ti; return f;}
+    const TableOfIdentifier & Members() const { return ti;}   // the members of the type (help("type"), ffhelp.cpp)
     
   //  basicForEachType * funct_type;
   virtual ~basicForEachType();
@@ -518,6 +519,8 @@ class  ArrayOfaType : public CodeAlloc{
      return true;}
    
    friend ostream & operator<<(ostream & f,const ArrayOfaType & a);
+   int NbTypes() const {return n;}            // the number of argument types (help(f), ffhelp.cpp)
+   aType TypeAt(int i) const {return t[i];}   // the type of the argument i
 };
 
 
@@ -531,6 +534,7 @@ class  OneOperator : public ArrayOfaType {
     const basicForEachType * r; //  return type 
     OneOperator *next; // to make a list of OneOperator
     public: 
+    const OneOperator *Next() const {return next;}   // the next operator of the list (help(f), ffhelp.cpp)
     int pref; //  to try to solve ambiguity for binary operator
     //  10 for bool, 20 for int , 30 for long , 40, for float, 50 double, 60 for complex, 70 string
     //  string+ 1 => string 
@@ -617,6 +621,8 @@ public:
  virtual bool Empty() const {return true;} //  by default Empty 
  void clear() { m.clear();}
  const  OneOperator * Find(const char *op, const ArrayOfaType &at) const;
+ // the list of the operators op (ex. "(" for a function), 0 if none (help(f), ffhelp.cpp)
+ const  OneOperator * FindOp(const char *op) const { const_iterator i=m.find(op); return i==m.end() ? nullptr : i->second;}
  const  OneOperator * FindWithOutCast(const char *op,const  ArrayOfaType &at) const;
  void Show(const char *op,const ArrayOfaType & at,ostream &f=cerr)const ; 
  void  Add(const char * op,OneOperator * p0  ,OneOperator * p1=nullptr,OneOperator * p2=nullptr,
@@ -805,7 +811,7 @@ template<class A,class B>
 template<class A> 
   AnyType UnRefCopyPtr(Stack s,const AnyType &a) { 
     A ** ppa=PGetAny<A*>(a);
-    A * pc = *ppa ? new A(**ppa) : nullptr;
+    A * pc = *ppa ? new A(**ppa) : new A(); // a declared but never set variable (null) is an empty value
     return   SetPtrAny(Add2StackOfPtr2Free(s,pc)) ;}
        
     
@@ -1430,14 +1436,16 @@ class ListOfInst :
   Expression   *   list;
   int   *   linenumber;
   int * lsldel;
+  int * linelo;  // debugger only (ff_dbg_active): first source line of each statement
+  int * fileid;  // debugger only (ff_dbg_active): source file id of each statement, see ff_dbg_registerFile
   const int nx;
   vectorOfInst * atclose;  // Sep 2017 FH
     // add sep. 2016 FH
 
 public:
-   
-  ListOfInst():n(0),list(nullptr),linenumber(nullptr),lsldel(nullptr),nx(10),atclose(nullptr){}
-  ListOfInst(int nn):n(0),list(nullptr),linenumber(nullptr),lsldel(nullptr),nx(nn?nn:10),atclose(nullptr) {}
+
+  ListOfInst():n(0),list(nullptr),linenumber(nullptr),lsldel(nullptr),linelo(nullptr),fileid(nullptr),nx(10),atclose(nullptr){}
+  ListOfInst(int nn):n(0),list(nullptr),linenumber(nullptr),lsldel(nullptr),linelo(nullptr),fileid(nullptr),nx(nn?nn:10),atclose(nullptr) {}
   void Add(const C_F0 & ins); 
 
   /// <<ListOfInst::operator()>> implemented at [[file:AFunction2.cpp::ListOfInst::operator()]]
@@ -1459,8 +1467,12 @@ public:
     list=nullptr;
     if(linenumber)  delete[] linenumber;
     if(lsldel)      delete[] lsldel;
+    if(fileid)      delete[] fileid;
+    if(linelo)      delete[] linelo;
     linenumber=nullptr;
     lsldel=nullptr;
+    fileid=nullptr;
+    linelo=nullptr;
   }
 };
 
@@ -1569,6 +1581,11 @@ class basicAC_F0 {
  
   void SetNameParam(int n=0,name_and_type *l=nullptr , Expression * e=nullptr) const ;
 };
+
+// help(f) (ffhelp.cpp): when ffhelp_probe is true, SetNameParam throws the list of the named parameters of the
+// operator (the code of each operator of f is called with dummy arguments, nothing is executed)
+extern bool ffhelp_probe;
+struct ffHelpNamedParams { int n; const basicAC_F0::name_and_type *l; };
 
 /// <<AC_F0>> array of parameters for FF language operators. uses [[basicAC_F0]]
 
@@ -2243,7 +2260,71 @@ template<class T>
    C_F0 Find(const char * k) const  {return table.Find(k);}
    ~Block(); //{}
     int nIdWithDelete() const { return table.nIdWithDelete;}
-}; 
+
+   // pause()/debug console support (see AFunction.cpp OneOperatorPause):
+   // a block chain marked keepAliveForPause survives Block::snewclose()
+   // (intentionally leaked, not deleted) so pause()'s captured `currentblock`
+   // -- taken at PARSE time, when its enclosing scope is still open -- stays
+   // a valid pointer at EVAL time, once parsing of the whole file (and thus
+   // the normal close of every block, including this one) has long since
+   // finished. keepAliveChainForPause() marks this block and every ancestor
+   // so name resolution (Find) still works all the way up to the global
+   // scope for whatever was already declared at the pause() call site.
+   bool keepAliveForPause;
+   void keepAliveChainForPause() {
+     keepAliveForPause=true;
+     if (fatherblock) fatherblock->keepAliveChainForPause();
+   }
+};
+
+// see AFunction.cpp: shared entry point for pause()'s debug console, also
+// invoked by the Ctrl-C (SIGINT) interrupt check in AFunction2.cpp's
+// ListOfInst::operator() to open the same console when the user halts a
+// running script. capturedBlock is nullptr for that interrupt case (no
+// compile-time Block exists for an asynchronously requested break point).
+void RunPauseConsole(Stack stack, Block *capturedBlock);
+
+// ---- VSCode debugger support (implemented in AFunction.cpp) --------------
+// Off unless the environment variable FF_DEBUG_SOCKET names a Unix socket
+// that a debug adapter is listening on (see vscode/README.md for the
+// wire protocol). When off, the only cost anywhere is one test of this bool
+// per statement in ListOfInst::operator().
+extern bool ff_dbg_active;
+// The script's top-level scope (kept alive after parsing, see Block::open) and
+// the stack of a pause()/debugger snippet while one is compiling (else null).
+extern Block *ff_dbg_rootBlock;
+extern Stack ff_pauseNestedStack;
+// Set by the grammar's `instructions` actions right before a statement is
+// added to its list: was a lookahead token already read by the parser?
+extern bool ff_dbg_lookahead;
+// Number of statements added to any ListOfInst so far (debugger only): lets the
+// lexer/Add tell whether a statement contains other statements.
+extern long ff_dbg_addCount;
+// Registers a source file name (as given to the lexer) and returns its id.
+int  ff_dbg_registerFile(const std::string &name);
+// Called once per executed statement when ff_dbg_active: [lo,hi] is the
+// range of source lines the statement itself covers (lo = its first token's
+// line, hi = the line recorded at parse time, i.e. its last), and gaplo is
+// the line just after the previous statement (used only for breakpoint
+// hit-testing). nested: the statement contains other statements (for, if,
+// blocks...), which are stops of their own, so a breakpoint on one of THEIR
+// lines must not also stop here: only the header part counts for it.
+void ff_dbg_statement(Stack s,int fileid,int lo,int hi,int gaplo,bool nested);
+// Call-stack bookkeeping mirrored from E_Routine::operator() (debugstack).
+void ff_dbg_pushCall();
+void ff_dbg_popCall();
+// Sends "exited" to the adapter when the top-level statement list ends:
+// the first ListOfInst executed once debugging is on IS the top-level one.
+// It also counts how deeply ListOfInst::operator() calls are nested.
+bool ff_dbg_enter(const void *list);   // returns true iff this is the top-level list
+void ff_dbg_leave(bool top);
+struct FFDbgTopGuard {
+  bool counted, top;
+  explicit FFDbgTopGuard(const void *list) : counted(false), top(false) {
+    if (ff_dbg_active) { counted=true; top=ff_dbg_enter(list); }
+  }
+  ~FFDbgTopGuard() { if (counted) ff_dbg_leave(top); }
+};
 
 
 
@@ -2682,7 +2763,7 @@ class  Operator_Aritm_If : public OneOperator{
              return  SetAny<R>(r);// static_cast<R>( ? GetAny<B>((*b)(s))  : GetAny<C>((*c)(s))  ));
           }
     Op(Expression aa,Expression bb,Expression cc) : a(aa),b(bb),c(cc){} 
-    bool MeshIndependent() const { return a->MeshIndependent() && b->MeshIndependent() &&b->MeshIndependent() ;}
+    bool MeshIndependent() const { return a->MeshIndependent() && b->MeshIndependent() && c->MeshIndependent() ;}// c: was b twice (a ? cst : f(x) mesh independent)
     int Optimize(deque<pair<Expression,int> > &l,MapOfE_F0 & m, size_t & n) 
     {
       int rr = find(m);
@@ -3531,7 +3612,7 @@ class ForAllLoopOpBase :  public E_F0mps { public:
     AnyType v(Stack s)   const { return epl->fv(s);}
     AnyType i(Stack s)   const { return epl->fi(s);}
     AnyType j(Stack s)   const { return epl->fj(s);}
-    void code(Stack s) const { (*ecode)(s) ;}
+    void code(Stack s) const { if(ecode) (*ecode)(s) ;} // ecode == 0 : empty instruction, for [i,ai : a] ;
   //  void end(Stack s) const { if(efin) (*efin)(s);}
     
     

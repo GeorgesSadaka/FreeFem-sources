@@ -1,0 +1,152 @@
+// Navier-Stokes equations of gas dynamics on a surface (meshS), the unit sphere: the Euler system by finite volumes
+//   (P0 on Th), the momentum tangent to the surface, the viscous terms and the heat conduction by
+//   P1 finite elements on Th1 = barycentermesh(Th)
+//   rho_t + div_S(rho u) = 0, (rho u)_t + div_S(rho u (x) u + p I) = 0, E_t + div_S((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2), plus the viscous stress 2 cmu D(u) + clambda div(u) I (D and div with the
+//   surface gradient) in the momentum and the energy equations and the heat conduction kcondT
+// cases (macro case, the data in freevol_euler_cases_3DS.idp), on the unit sphere (Sphere20, no boundary):
+//   3DSViscousRest: a gas at rest (rho = 1, p = 1), it stays at rest
+//   3DSViscousWave (the default): a small bump of density and pressure at the north pole, at rest: a circular wave
+//     which refocuses at the south pole at t = pi/c (c the speed of sound)
+// each time step:
+//   1) the Euler step: fvscheme(..., eq="euler"), MUSCL and Heun
+//   2) the viscous terms, implicit: the 3 components of the velocity (dx, dy, dz: the surface gradient), then the
+//      internal energy; lumped mass; back on the cells: the momentum in the plane of the cell, the kinetic energy of
+//      the normal component kept as heat
+// at the end: the conservation of the mass and of the energy, the bounds of rho
+// see also: freevol_eulerS.edp, freevol_eulerS_viscous_periodic_adapt.edp (a periodic surface,
+//   with mesh adaptation)
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -Tf (pi/sqrt(gamma)), -order (2 or 1), -lim (limiter, 1), -nf
+//          (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -nw: no plot
+// PARAM -Tf 0.2
+include "MeshSurface.idp"
+include "getARGV.idp"
+// cases: 3DSViscousRest, 3DSViscousWave
+IFMACRO(!case)
+  macro case() 3DSViscousWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_euler_cases_3DS.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, the viscous data, ...)
+Tf=getARGV("-Tf",Tf);
+string name = "euler S viscous sphere";
+int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+fespace Ph(Th, P0);
+fespace PhK(Th, [P0,P0,P0,P0,P0]);
+PhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+PhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+real mass0=int2d(Th)(rho), momx0=int2d(Th)(rhou), momy0=int2d(Th)(rhov), momz0=int2d(Th)(rhow), energy0=int2d(Th)(E);
+
+// Th1: the mesh of the barycenters of Th (a closed surface: no border)
+meshS Th1=barycentermesh(Th);
+fespace Vh(Th1,P1);
+fespace Vh3(Th1,[P1,P1,P1]);// the velocity
+fespace PhV(Th1,P0);// the gradients of P1 on Th1
+// the matrices of the viscous terms which do not depend on the solution: built once
+matrix KU, KE, DX, DY, DZ, MD;
+real[int] wK(1);// the weight of the lumped mass
+Ph nKx, nKy, nKz;// the unit normal of the cells of Th
+bool newops = true;
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="euler",limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)",fill=1,value=1,wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes on the surface): the velocity, then the internal energy
+    Vh uxn,uyn,uzn,ux,uy,uz,einew,ei;
+    uxn=rhou/max(rho,1.e-13);
+    uyn=rhov/max(rho,1.e-13);
+    uzn=rhow/max(rho,1.e-13);
+    ei = (E-.5*rho*(uxn^2+uyn^2+uzn^2))/max(rho,1.e-13);
+    // rho at the vertices of Th1 (the value of each cell)
+    Vh rho1=rho;
+    if (newops) {
+      // dx, dy, dz on a meshS: the components of the surface gradient
+      varf stiffU([ux,uy,uz],[vx,vy,vz])=
+          int2d(Th1)(2.*cmu*(dx(ux)*dx(vx)+dy(uy)*dy(vy)+dz(uz)*dz(vz)+.5*(dy(ux)+dx(uy))*(dy(vx)+dx(vy))
+                             +.5*(dz(ux)+dx(uz))*(dz(vx)+dx(vz))+.5*(dz(uy)+dy(uz))*(dz(vy)+dy(vz))))
+          +int2d(Th1)(clambda*(dx(ux)+dy(uy)+dz(uz))*(dx(vx)+dy(vy)+dz(vz)));
+      varf stiffE(einew,Et)=int2d(Th1)(kcondT*(gamma-1.)*(dx(einew)*dx(Et)+dy(einew)*dy(Et)+dz(einew)*dz(Et)));
+      varf massD(p,Et)=int2d(Th1)(p*Et);    // the dissipation (P0) in the right-hand side
+      KU=stiffU(Vh3,Vh3); KE=stiffE(Vh,Vh); MD=massD(PhV,Vh);
+      DX=interpolate(PhV,Vh,op=1); DY=interpolate(PhV,Vh,op=2); DZ=interpolate(PhV,Vh,op=3);
+      // the weight of the lumped mass: |K| (the cell of Th) / the lumped weight of the vertex of Th1
+      varf lump1(u,v)=int2d(Th1,qft=qf1pTlump)(v);
+      real[int] d1=lump1(0,Vh);
+      Ph aK=area, xg=x, yg=y, zg=z;
+      Vh a1=aK, dg=abs(x-xg)+abs(y-yg)+abs(z-zg);// |K| at the vertices of Th1; dg = 0 at the barycenters
+      wK.resize(Vh.ndof);
+      wK=a1[]./d1;
+      // the unit normal of each cell of Th
+      nKx=0; nKy=0; nKz=0;
+      for (int k = 0; k < Th.nt; k++) {
+        real ax = Th[k][1].x-Th[k][0].x, ay = Th[k][1].y-Th[k][0].y, az = Th[k][1].z-Th[k][0].z;
+        real bx = Th[k][2].x-Th[k][0].x, by = Th[k][2].y-Th[k][0].y, bz = Th[k][2].z-Th[k][0].z;
+        real cx = ay*bz-az*by, cy = az*bx-ax*bz, cz = ax*by-ay*bx, cn = sqrt(cx^2+cy^2+cz^2);
+        nKx[][k] = cx/cn; nKy[][k] = cy/cn; nKz[][k] = cz/cn;
+      }
+      newops=false;
+    }
+    rho1[]=rho1[].*wK;                           // rho |K| / (the lumped weight)
+    varf viscosity([ux,uy,uz],[vx,vy,vz])=
+        int2d(Th1,qft=qf1pTlump)(rho1*(ux*vx+uy*vy+uz*vz)/dt)
+        +int2d(Th1,qft=qf1pTlump)(-rho1*(uxn*vx+uyn*vy+uzn*vz)/dt)
+        ;
+    matrix Adiffusion=viscosity(Vh3,Vh3);
+    Adiffusion=Adiffusion+KU;                // the viscous terms: built once
+    real[int] rhs=viscosity(0,Vh3);
+    set(Adiffusion,solver=UMFPACK);
+    rhs=-rhs;
+    Vh3 [solx,soly,solz];
+    solx[]=Adiffusion^-1*rhs;
+    ux=solx; uy=soly; uz=solz;
+    varf viscE(einew,Et)=
+        int2d(Th1,qft=qf1pTlump)(rho1*einew*Et/dt)
+        +int2d(Th1,qft=qf1pTlump)(-rho1*ei*Et/dt)
+    ;
+    matrix Aconduct=viscE(Vh,Vh);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    real[int] rhsT=viscE(0,Vh);
+    rhsT=-rhsT;
+    // the dissipation 2 cmu D(u):D(u) + clambda (div u)^2: constant on each triangle of Th1
+    PhV uxx, uxy, uxz, uyx, uyy, uyz, uzx, uzy, uzz, diss;
+    uxx[]=DX*ux[]; uxy[]=DY*ux[]; uxz[]=DZ*ux[];
+    uyx[]=DX*uy[]; uyy[]=DY*uy[]; uyz[]=DZ*uy[];
+    uzx[]=DX*uz[]; uzy[]=DY*uz[]; uzz[]=DZ*uz[];
+    diss=2.*cmu*(uxx^2+uyy^2+uzz^2+.5*(uxy+uyx)^2+.5*(uxz+uzx)^2+.5*(uyz+uzy)^2)+clambda*(uxx+uyy+uzz)^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(Aconduct,solver=UMFPACK);
+    einew[]=Aconduct^-1*rhsT;
+    einew = max(einew,1.e-12);
+    // back to the cells: the momentum in the plane of the cell (without the normal component of the velocity, un);
+    // the kinetic energy of this normal component is kept in E, as heat
+    Ph uc=ux, vc=uy, wc=uz, un;
+    un=uc*nKx+vc*nKy+wc*nKz;
+    [rho,rhou,rhov,rhow,E]=[rho,rho*(uc-un*nKx),rho*(vc-un*nKy),rho*(wc-un*nKz),.5*rho*(uc^2+vc^2+wc^2)+rho*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)",fill=1,value=1,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation (the mass and the energy; not the momentum on the curved surface), the bounds of rho
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" triangles)",fill=1,value=1,wait=1); }
+Ph rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Th.nt << " triangles" << endl;
+cout << "  conservation (mass, momentum x, y, z, energy): " << int2d(Th)(rho)-mass0 << " " << int2d(Th)(rhou)-momx0
+     << " " << int2d(Th)(rhov)-momy0 << " " << int2d(Th)(rhow)-momz0 << " " << int2d(Th)(E)-energy0 << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;

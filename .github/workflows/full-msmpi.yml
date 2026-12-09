@@ -1,4 +1,4 @@
-# Full version of FreeFem, using Microsoft MS-MPI
+# Full version of FreeFEM, using Microsoft MS-MPI
 name: Full version MS-MPI
 
 on:
@@ -47,11 +47,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version:  ${{ fromJson(inputs.windows_versions || '[2025]') }}
-        build-type: ${{ fromJson(inputs.build-types || '["release"]') }}
+        windows_version: ${{ fromJSON(inputs.windows_versions || '[2025]') }}
+        build_type: ${{ fromJSON(inputs.build_types || '["debug", "release"]') }}
 
-    name: Windows Server ${{ matrix.version }} ${{ matrix.build-type }} - ${{github.workflow}}
-    runs-on: windows-${{ matrix.version }}
+    name: Windows Server ${{ matrix.windows_version }} ${{ matrix.build_type }} - ${{github.workflow}}
+    runs-on: windows-${{ matrix.windows_version }}
+    permissions:
+      contents: write # develop pre-release
 
     defaults:
       run:
@@ -65,10 +67,17 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-freeglut
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-freeglut
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-openblas
+            mingw-w64-ucrt-x86_64-msmpi
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ntldd
             make
             m4
             patch
@@ -76,32 +85,31 @@ jobs:
             flex
             bison
             unzip
-            mingw-w64-x86_64-gcc-fortran
-            mingw-w64-x86_64-openblas
-            autoconf
-            automake-wrapper
             pkg-config
             pkgfile
             tar
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-msmpi
+            curl
             python
 
       # Otherwise PETSc doesn't know which python to use and returns error at
       # configure
       - name: Remove packages
         run: |
-          pacman -R --noconfirm mingw-w64-x86_64-python mingw-w64-x86_64-gdb \
-          mingw-w64-x86_64-gdb-multiarch
+          # Only remove the packages that are actually installed (the runner
+          # image may or may not ship gdb-multiarch), otherwise pacman fails
+          # with "target not found".
+          { pacman -Qq mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-gdb \
+              mingw-w64-ucrt-x86_64-gdb-multiarch 2>/dev/null || true; } \
+            | xargs -r pacman -R --noconfirm
 
       - uses: actions/checkout@v6
 
       - name: Set configure flags and variables
         id: flags
         run: |
-          if [ "${{ matrix.build-type }}" = "debug" ]; then
-            echo "configure-flags=--enable-debug" >> $GITHUB_OUTPUT
-          elif [ "${{ matrix.build-type }}" = "release" ]; then
+          if [ "${{ matrix.build_type }}" = "debug" ]; then
+            echo "configure-flags=--enable-debug --enable-generic" >> $GITHUB_OUTPUT
+          elif [ "${{ matrix.build_type }}" = "release" ]; then
             echo "configure-flags=--enable-optim --enable-generic" >> $GITHUB_OUTPUT
           fi
 
@@ -124,19 +132,43 @@ jobs:
         with:
           path: |
             ${{ steps.petsc-info.outputs.win_home }}/freefem/ff-petsc
-          key: "petsc-Full version MS-MPI-${{ steps.petsc-info.outputs.image }}-${{ matrix.cfg.opts }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
+          key: "petsc-Full version MS-MPI-${{ steps.petsc-info.outputs.image }}-${{ matrix.build_type }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
 
       - name: Configure
         run: |
           autoreconf -i
           ./configure ${{ steps.flags.outputs.configure-flags }} --enable-download \
           --enable-maintainer-mode --prefix="${HOME}/freefem"
+
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.petsc-info.outputs.win_home }}/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+        # all the archives of the external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc,
+        # which then does not use the network (this step fails if an archive cannot be downloaded)
+      - name: Download PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
           ./3rdparty/getall -a -o PETSc
+          cd 3rdparty/ff-petsc
+          make petsc-pkgs
+
+      - name: Save PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.petsc-info.outputs.win_home }}/.petsc_pkg
+          key: ${{ steps.cache-petsc-pkg.outputs.cache-primary-key }}
 
       - name: PETSc
         if: steps.cache-petsc.outputs.cache-hit != 'true'
         run: |
-          ./3rdparty/getall -a -o PETSc
           cd 3rdparty/ff-petsc
           make petsc-slepc
           cd -
@@ -172,3 +204,29 @@ jobs:
           name: v${{ inputs.release_version }}-Windows-${{ matrix.windows_version }}
           path: Output/*.exe
           retention-days: 1
+
+        # develop pre-release (fork only): the .exe, as soon as this job has finished
+      - name: Package .exe for the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        run: |
+          make win32
+          VERSION=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          for f in Output/FreeFEM-"$VERSION"-*.exe; do mv "$f" "${f/FreeFEM-$VERSION-/FreeFEM-$VERSION-develop-}"; done
+          ls -l Output/*.exe
+
+      - name: Upload .exe to the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # the pre-release develop-latest: created by the first job, its tag moved to the tested commit
+          if ! gh release view develop-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release create develop-latest -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "FreeFEM develop (latest build)" \
+              --notes "Packages built automatically from the develop branch, replaced after each push on develop: not an official release." \
+              || gh release view develop-latest -R "$REPO" > /dev/null
+          fi
+          gh api -X PATCH "repos/$REPO/git/refs/tags/develop-latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload develop-latest Output/FreeFEM-*-develop-*.exe -R "$REPO" --clobber

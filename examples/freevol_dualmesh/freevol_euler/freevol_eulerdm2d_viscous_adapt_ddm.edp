@@ -1,0 +1,226 @@
+// Navier-Stokes equations of gas dynamics in 2D on the dual mesh of F. Bouchut, in parallel (PETSc), with
+//   distributed mesh adaptation: the parallel version of freevol_eulerdm2d_viscous_adapt.edp (the same
+//   equations, scheme and cases 2DViscousShockTube (the default), 2DViscousForwardStep; the numerical flux:
+//   HLLC, nfl of the case)
+// one mesh Th for the finite volumes and the finite elements (P1 unknowns), so one partition: MatCreate with an
+//   overlap of 2*order-1 layers; A (P1, the partition of unity and the internal energy), AK ([P1,P1,P1,P1], the
+//   exchanges), AU ([P1,P1], the velocity); Thstar = builddualmesh(Th) on each local mesh
+// each time step:
+//   1) the Euler step on each local mesh, dt = the min on the processes, exchange of the flux balances (the
+//      interfaces between the processes, label -111111: Neumann)
+//   2) the viscous terms: the 2 systems (velocity, internal energy) solved by MUMPS, then exchange.
+//      The kinetic energy lost by the implicit step (and by the conditions on the velocity:
+//      u = 0 in the control volumes of the walls) is given back as heat: the total energy is conserved
+// adaptation (every nadapt steps), without any global mesh:
+//   - ThNew = adaptmeshddm(Th, rho (as P0), ..., owned=A.D): the new part of the process
+//   - DmeshReconstruct (the overlap), remapP1ddm (conservative transfer), DmeshCopy, MatCreate,
+//     Thstar = builddualmesh(Th)
+// the plots: rho on the control volumes of all the processes in one window
+// options: -adapt (1; 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/50), -hmax (L/10) (L: the size of the
+//          domain), -Tf, -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_eulerdm2d_viscous_adapt_ddm.edp -wg
+// PARAM -Tf 0.003
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm, remapP1ddmBuild/Apply/Free
+macro dimension()2// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 2DViscousShockTube, 2DViscousForwardStep
+IFMACRO(!case)
+  macro case() 2DViscousForwardStep// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_eulerdm_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, p0, Tf, labBC, nfl, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 2D dual viscous adapted" : "euler 2D dual viscous fixed";
+nfl=getARGV("-nf",nfl); int order=getARGV("-order",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real Ldom;
+{ real[int] bb(4); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain
+real erru=getARGV("-err",0.01), hmin=getARGV("-hmin",Ldom/50), hmax=getARGV("-hmax",Ldom/10);
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+
+macro ThOverlap()(2*order-1)// EOM the overlap: 2*order-1 layers on the dual
+macro ThNewOverlap()(2*order-1)// EOM the same for the adapted mesh
+func PK = [P1,P1,P1,P1];
+Mat A, AK, AU;
+MatCreate(Th, A, P1);                      // A: the P1 partition of unity, and the internal energy
+{                                          // the exchanges of the unknowns
+  macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P1,P1,P1,P1]
+  macro init(u)[u, u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+{                                          // the velocity
+  macro def(u)[u, u#B]// EOM for MatCreate on [P1,P1]
+  macro init(u)[u, u]// EOM
+  MatCreate(Th, AU, [P1,P1]);
+}
+meshdual Thstar = builddualmesh(Th);       // the dual mesh of the local mesh
+fespace VhK(Th, PK);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // for the plots
+fespace Vh2(Th, [P1,P1]);                  // the velocity
+fespace Ph(Th, P0);                        // the gradients of P1
+// the matrices of the viscous terms which do not depend on the solution: built once per mesh
+matrix KU, KE, DX, DY, MD;
+real[int] cva(1), wK(1);// |C_i|, and the weight of the lumped mass
+bool newops = true;
+string solverparams = "-pc_type lu -pc_factor_mat_solver_type mumps";// a direct solver
+Vh D;                                      // 1 on the vertices of the process
+D = 0; D[] = A.D;
+VhK [rho,rhou,rhov,E]=[rho0,rho0*u0,rho0*v0,.5*rho0*(u0^2+v0^2)+p0/(gamma-1.)],[rhoBC,rhouBC,rhovBC,EBC]=[0,0,0,0],
+  [rhor,rhour,rhovr,Er]=[0,0,0,0];
+VhK [rhop,rhoup,rhovp,Ep];// for the Heun scheme
+IFMACRO(case,2DViscousForwardStep)
+  [rhoBC,rhouBC,rhovBC,EBC]=[rhoin,rhouin,rhovin,Ein];// the inflow state
+ENDIFMACRO
+real mass0, momentumx0, momentumy0, energy0;// the sums |C_i| U_i on the vertices of the processes (D)
+{ real[int] cv = Thstar.cvarea, U(4); cv = cv .* D[];
+  Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = E; real[int] Ul = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[]];
+  mpiAllReduce(Ul,U,mpiCommWorld,mpiSUM); mass0=U[0]; momentumx0=U[1]; momentumy0=U[2]; energy0=U[3]; }
+real[int] params = [gamma];
+// the interfaces between the processes (-111111): Neumann
+fvscheme FV([rho,rhou,rhov,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=0,cmm=name+": rho at t = "+t+" | ddmborder=0",comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    newops = true;                          // a new mesh: the matrices of the viscous terms again
+    Ph rho0 = rho;                            // rho as P0 (the values at the barycenters): adaptmeshddm refines as
+                                            // with the cells of the primal mesh (a P1 field: a coarser mesh)
+    mesh ThNew = adaptmeshddm(Th, rho0, err=erru, hmin=hmin, hmax=hmax, owned=A.D, comm=mpiCommWorld);
+    DmeshReconstruct(ThNew);
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(Th, D[], ThNew, Rmap);  // the parallel conservative transfer: the geometry once
+    remapP1ddmApply(Rmap, rho[], UNew);     // the 4 components together (the same limiter)
+    remapP1ddmApply(Rmap, rhoBC[], UBCNew); // the boundary values, in the same way
+    remapP1ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);
+    Mat Adapt, AdaptK, AdaptU;
+    MatCreate(Th, Adapt, P1);
+    {
+      macro def(u)[u, u#B, u#C, u#D]// EOM for MatCreate on [P1,P1,P1,P1]
+      macro init(u)[u, u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    {
+      macro def(u)[u, u#B]// EOM for MatCreate on [P1,P1]
+      macro init(u)[u, u]// EOM
+      MatCreate(Th, AdaptU, [P1,P1]);
+    }
+    A = Adapt; AK = AdaptK; AU = AdaptU;
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh
+    D = 0; D[] = A.D;
+    [rho,rhou,rhov,E] = [0,0,0,0]; rho[] = UNew;
+    exchange(AK, rho[], scaled=true);        // the overlap vertices: the values of their process
+    [rhoBC,rhouBC,rhovBC,EBC] = [0,0,0,0]; rhoBC[] = UBCNew;
+    exchange(AK, rhoBC[], scaled=true);
+    [rhor,rhour,rhovr,Er] = [0,0,0,0]; [rhop,rhoup,rhovp,Ep] = [0,0,0,0];// on the new mesh
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [rho,rhou,rhov,E], [rhor,rhour,rhovr,Er], [rhoBC,rhouBC,rhovBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, rhor[], scaled=true);       // the overlap vertices: the flux balances of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  {// the viscous terms (Navier-Stokes): the velocity, then the internal energy
+    Vh uxn,uyn,ux,uy,einew,ei,rho1;
+    rho1=rho;
+    uxn=rhou/max(rho,1.e-13);
+    uyn=rhov/max(rho,1.e-13);
+    ei = (E-.5*rho*(uxn^2+uyn^2))/max(rho,1.e-13);
+    if (newops) {
+      varf stiffU([ux,uy],[vx,vy])=
+          int2d(Th)(2.*cmu*(dx(ux)*dx(vx)+dy(uy)*dy(vy)+.5*(dy(ux)+dx(uy))*(dy(vx)+dx(vy))))
+          +int2d(Th)(clambda*(dx(ux)+dy(uy))*(dx(vx)+dy(vy)));
+      varf stiffE(einew,Et)=int2d(Th)(kcondT*(gamma-1.)*(dx(einew)*dx(Et)+dy(einew)*dy(Et)));
+      varf massD(p,Et)=int2d(Th)(p*Et);     // the dissipation (P0) in the right-hand side
+      varf dirU([ux,uy],[vx,vy])=on(labslip,uy=1.)+on(labwall,ux=1.,uy=1.)+on(labin,ux=1.,uy=1.);
+      varf dirE(einew,Et)=on(labin,einew=1.);
+      KU=stiffU(Vh2,Vh2); KE=stiffE(Vh,Vh); MD=massD(Ph,Vh);
+      DX=interpolate(Ph,Vh,op=1); DY=interpolate(Ph,Vh,op=2);
+      // zero rows on the Dirichlet dofs (the rows of on(...) with tgv=-1 are kept)
+      real[int] fu=dirU(0,Vh2,tgv=1.), fe=dirE(0,Vh,tgv=1.);
+      fu=-fu; fu+=1.; fe=-fe; fe+=1.;
+      matrix PU=[fu], PE=[fe];
+      KU=PU*KU; KE=PE*KE; MD=PE*MD;
+      // the weight of the lumped mass: |C_i| (the control volume) / the lumped weight of the vertex i (the
+      // vertices of the overlap: not complete, but their rows are those of their process)
+      cva.resize(Thstar.ncv); cva = Thstar.cvarea;
+      varf lump1(u,v)=int2d(Th,qft=qf1pTlump)(v);
+      real[int] d1=lump1(0,Vh);
+      wK.resize(Vh.ndof);
+      wK=cva./d1;
+      newops=false;
+    }
+    rho1[]=rho1[].*wK;                           // rho |C_i| / (the lumped weight)
+    varf viscosity(ux,uy,vx,vy)=
+        int2d(Th,qft=qf1pTlump)(rho1*(ux*vx+uy*vy)/dt)
+        +int2d(Th,qft=qf1pTlump)(-rho1*(uxn*vx+uyn*vy)/dt)
+        +on(labslip,uy=0.)
+        +on(labwall,ux=0.,uy=0.)
+        +on(labin,ux=-uxin,uy=0.)// sign flip because "on" in "varf"
+        ;
+    matrix Adiffusion=viscosity(Vh2,Vh2,tgv=-1);
+    Adiffusion=Adiffusion+KU;                // the viscous terms: built once
+    AU=Adiffusion;
+    real[int] rhs=viscosity(0,Vh2,tgv=-1);
+    set(AU, sparams=solverparams);
+    rhs=-rhs;
+    Vh2 [solx,soly];
+    solx[]=AU^-1*rhs;
+    exchange(AU, solx[], scaled=true);
+    ux=solx;
+    uy=soly;
+    varf viscE(einew,Et)=
+        int2d(Th,qft=qf1pTlump)(rho1*einew*Et/dt)
+        +int2d(Th,qft=qf1pTlump)(-rho1*ei*Et/dt)
+        // the kinetic energy lost by the implicit step (also by the conditions on the velocity) is given back as heat
+        -int2d(Th,qft=qf1pTlump)(rho1*.5*((ux-uxn)^2+(uy-uyn)^2)*Et/dt)
+        +on(labin,einew=-eiin)// sign flip because "on" in "varf"
+    ;
+    matrix Aconduct=viscE(Vh,Vh,tgv=-1);
+    Aconduct=Aconduct+KE;                    // the conduction: built once
+    A=Aconduct;
+    real[int] rhsT=viscE(0,Vh,tgv=-1);
+    rhsT=-rhsT;
+    // the dissipation 2 cmu D(u):D(u) + clambda (div u)^2: constant on each triangle
+    Ph uxx, uxy, uyx, uyy, diss;
+    uxx[]=DX*ux[]; uxy[]=DY*ux[]; uyx[]=DX*uy[]; uyy[]=DY*uy[];
+    diss=2.*cmu*(uxx^2+.5*(uxy+uyx)^2+uyy^2)+clambda*(uxx+uyy)^2;
+    real[int] rdiss=MD*diss[];
+    rhsT+=rdiss;
+    set(A, sparams=solverparams);
+    einew[]=A^-1*rhsT;
+    exchange(A, einew[], scaled=true);
+    einew = max(einew,1.e-12);
+    [rho,rhou,rhov,E]=[rho,rho*ux,rho*uy,.5*rho*(ux^2+uy^2)+rho*einew];
+  }//end of viscosity
+  if (t > tplot - 1e-10) {
+    { Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=0,cmm=name+": rho at t = "+t+" | ddmborder=0",
+      comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot of rho
+{ Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=1,cmm=name+": rho at t = "+t+" | ddmborder=0",comm=mpiCommWorld); }
+{ real[int] cv = Thstar.cvarea, U(5); cv = cv .* D[];// the sums |C_i| U_i (D: each vertex once)
+  Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = E; real[int] Ul = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], D[].sum];
+  mpiAllReduce(Ul,U,mpiCommWorld,mpiSUM);
+  Vh rhof=rho; real rminl=rhof[].min, rmaxl=rhof[].max, rmin, rmax;
+  mpiAllReduce(rminl,rmin,mpiCommWorld,mpiMIN); mpiAllReduce(rmaxl,rmax,mpiCommWorld,mpiMAX);
+  if (mpirank == 0) {
+    cout << name << " (" << mpisize << " processes, case " << Stringification(case) << ", order " << order
+         << "): t = " << t << " , " << it << " steps , " << int(U[4]+0.5) << " vertices" << endl;
+    cout << "  changes of the mass, the momentum (x, y) and the energy (the fluxes through the border): "
+         << U[0]-mass0 << " " << U[1]-momentumx0 << " " << U[2]-momentumy0 << " " << U[3]-energy0 << endl;
+    cout << "  min rho " << rmin << " , max rho " << rmax << endl;
+  }
+}

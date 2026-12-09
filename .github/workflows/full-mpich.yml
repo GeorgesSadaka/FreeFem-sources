@@ -1,4 +1,4 @@
-# Full version of FreeFem, using MPICH installed by PETSc
+# Full version of FreeFEM, using MPICH installed by PETSc
 name: Full version MPICH
 
 on:
@@ -47,11 +47,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version:  ${{ fromJson(inputs.ubuntu_versions || '[22.04, 24.04]') }}
-        build-type: ${{ fromJson(inputs.build_types || '["debug", "release"]') }}
+        version:  ${{ fromJSON(inputs.ubuntu_versions || '[22.04, 24.04, 26.04]') }}
+        build_type: ${{ fromJSON(inputs.build_types || '["debug", "release"]') }}
 
-    name: Ubuntu ${{ matrix.version }} with ${{ matrix.build-type }} \
+    name: Ubuntu ${{ matrix.version }} with ${{ matrix.build_type }} \
             - ${{ github.workflow }}
+    permissions:
+      contents: write # develop pre-release
     env:
       INSTALL_DIR: /usr/local
     runs-on: ubuntu-${{ matrix.version }}
@@ -68,9 +70,9 @@ jobs:
       - name: Set configure flags and variables
         id: flags
         run: |
-          if [ "${{ matrix.build-type }}" = "debug" ]; then
-            echo "configure-flags=--enable-debug" >> $GITHUB_OUTPUT
-          elif [ "${{ matrix.build-type }}" = "release" ]; then
+          if [ "${{ matrix.build_type }}" = "debug" ]; then
+            echo "configure-flags=--enable-debug --enable-generic" >> $GITHUB_OUTPUT
+          elif [ "${{ matrix.build_type }}" = "release" ]; then
             echo "configure-flags=--enable-optim --enable-generic" >> $GITHUB_OUTPUT
           fi
           echo "staging-dir=${{ github.workspace }}/install_staging" >> $GITHUB_OUTPUT
@@ -97,7 +99,7 @@ jobs:
         with:
           path: |
             ${{ env.INSTALL_DIR }}/ff-petsc
-          key: "petsc-Full version MPICH-${{ steps.petsc-info.outputs.image }}-${{ matrix.cfg.opts }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
+          key: "petsc-Full version MPICH-${{ steps.petsc-info.outputs.image }}-${{ matrix.build_type }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
 
       - name: Configure
         run: |
@@ -105,12 +107,37 @@ jobs:
           ./configure --enable-download ${{ steps.flags.outputs.configure-flags }} \
           --prefix="$INSTALL_DIR"
 
-      - name: PETSc
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+        # all the archives of the external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc,
+        # which then does not use the network (this step fails if an archive cannot be downloaded)
+      - name: Download PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true'
         run: |
           ./3rdparty/getall -a -o PETSc
           cd 3rdparty/ff-petsc
-          sudo make petsc-slepc
+          make petsc-pkgs
+
+      - name: Save PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.petsc_pkg
+          key: ${{ steps.cache-petsc-pkg.outputs.cache-primary-key }}
+
+      - name: PETSc
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
+          cd 3rdparty/ff-petsc
+          make petsc-slepc
           cd -
           ./reconfigure
 
@@ -155,15 +182,44 @@ jobs:
           path: install_tree.tar.gz
           retention-days: 1
 
+        # develop pre-release (fork only): the .deb of this Ubuntu version, as soon as this job has finished
+      - name: Package .deb for the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        run: |
+          VERSION=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          STAGING=${{ github.workspace }}/develop_staging
+          mkdir -p "$STAGING$INSTALL_DIR"
+          sudo make install DESTDIR="$STAGING"
+          sudo cp -r "$INSTALL_DIR/ff-petsc" "$STAGING$INSTALL_DIR"
+          bash etc/actions/releases/package_deb_ubuntu.sh "$STAGING$INSTALL_DIR" "$VERSION"
+          for f in FreeFEM-"$VERSION"-*.deb; do mv "$f" "${f/FreeFEM-$VERSION-/FreeFEM-$VERSION-develop-}"; done
+          ls -l FreeFEM-*-develop-*.deb
+
+      - name: Upload .deb to the develop pre-release
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository != 'FreeFem/FreeFem-sources' && matrix.build_type == 'release' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # the pre-release develop-latest: created by the first job, its tag moved to the tested commit
+          if ! gh release view develop-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release create develop-latest -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "FreeFEM develop (latest build)" \
+              --notes "Packages built automatically from the develop branch, replaced after each push on develop: not an official release." \
+              || gh release view develop-latest -R "$REPO" > /dev/null
+          fi
+          gh api -X PATCH "repos/$REPO/git/refs/tags/develop-latest" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release upload develop-latest FreeFEM-*-develop-*.deb -R "$REPO" --clobber
+
   macos:
     if: ${{ inputs.skip_macos == false }}
     strategy:
       fail-fast: false
       matrix:
-        version: [14, 15, 26]
+        version: [15, 26]
         cfg:
-        - {opts: --enable-debug}
-        - {opts: --enable-optim --enable-generic}
+          - {opts: --enable-debug}
+          - {opts: --enable-optim --enable-generic}
 
     name: macOS ${{ matrix.version }} with ${{ matrix.cfg.opts }} \
       - ${{ github.workflow }}
@@ -220,10 +276,35 @@ jobs:
           ./configure --enable-download ${{ matrix.cfg.opts }} \
           --prefix="${HOME}/freefem"
 
-      - name: PETSc
+      - name: Restore PETSc external packages
+        id: cache-petsc-pkg
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.petsc_pkg
+          key: "petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile', '3rdparty/ff-petsc/download-petsc-pkgs.sh') }}"
+          restore-keys: |
+            petsc-pkg-${{ runner.os }}-${{ steps.petsc-info.outputs.version }}-
+
+        # all the archives of the external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc,
+        # which then does not use the network (this step fails if an archive cannot be downloaded)
+      - name: Download PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true'
         run: |
           ./3rdparty/getall -a -o PETSc
+          cd 3rdparty/ff-petsc
+          make petsc-pkgs
+
+      - name: Save PETSc external packages
+        if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.petsc_pkg
+          key: ${{ steps.cache-petsc-pkg.outputs.cache-primary-key }}
+
+      - name: PETSc
+        if: steps.cache-petsc.outputs.cache-hit != 'true'
+        run: |
           cd 3rdparty/ff-petsc
           make petsc-slepc
           cd -

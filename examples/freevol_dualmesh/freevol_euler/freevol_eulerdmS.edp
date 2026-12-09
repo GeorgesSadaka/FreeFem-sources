@@ -1,0 +1,67 @@
+// Euler equations of gas dynamics on a surface (meshS), the unit sphere, by finite volumes
+//   on the median dual mesh (P1 unknowns on Th, one control volume of Thstar =
+//   builddualmesh(Th) per vertex), the momentum tangent to the surface, without viscosity
+//   rho_t + div_S(rho u) = 0, (rho u)_t + div_S(rho u (x) u + p I) = 0, E_t + div_S((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+// cases (macro case, the data in freevol_eulerdm_cases_3DS.idp), on the unit sphere (Sphere20, no boundary):
+//   3DSRest: a gas at rest (rho = 1, p = 1), it stays at rest
+//   3DSWave (the default): a small bump of density and pressure at the north pole, at rest: a circular wave which
+//     refocuses at the south pole at t = pi/c (c the speed of sound)
+// each time step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
+// at the end: the conservation of the mass and of the energy, the bounds of rho
+// see also: freevol_eulerdmS_viscous.edp, freevol_eulerdmS_periodic_adapt.edp (a periodic
+//   surface, with mesh adaptation)
+// options: -n (10: Sphere20(1, n), 20 n^2 triangles), -Tf (pi/sqrt(gamma)), -order (2 or 1), -lim (limiter, 1), -nf
+//          (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -nw: no plot
+// PARAM -Tf 0.2
+include "MeshSurface.idp"
+include "getARGV.idp"
+// cases: 3DSRest, 3DSWave
+IFMACRO(!case)
+  macro case() 3DSWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_eulerdm_cases_3DS.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, w0, p0, Tf, ...)
+Tf=getARGV("-Tf",Tf);
+string name = "euler S dual sphere";
+int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1,P1,P1]);
+fespace Vh(Th, P1);
+fespace Phstar(Thstar, P0);                // the functions on the control volumes (w = u: exact)
+VhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+VhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+real mass0=int2d(Th,qft=qf1pTlump)(rho), momx0=int2d(Th,qft=qf1pTlump)(rhou), momy0=int2d(Th,qft=qf1pTlump)(rhov),
+     momz0=int2d(Th,qft=qf1pTlump)(rhow), energy0=int2d(Th,qft=qf1pTlump)(E);// the sums |C_i| U_i
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="eulerdm",limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation (the mass and the energy; not the momentum on the curved surface), the bounds of rho
+{ Phstar w=rho; plot(w,cmm=name+": rho at t = "+t+" ("+Thstar.ncv+" control volumes)",fill=1,value=1,wait=1); }
+Vh rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Thstar.ncv << " control volumes" << endl;
+cout << "  conservation (mass, momentum x, y, z, energy): " << int2d(Th,qft=qf1pTlump)(rho)-mass0 << " "
+     << int2d(Th,qft=qf1pTlump)(rhou)-momx0 << " " << int2d(Th,qft=qf1pTlump)(rhov)-momy0 << " "
+     << int2d(Th,qft=qf1pTlump)(rhow)-momz0 << " " << int2d(Th,qft=qf1pTlump)(E)-energy0 << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;

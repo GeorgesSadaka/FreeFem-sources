@@ -1,0 +1,143 @@
+// the Euler system of gas dynamics on a surface (meshS) by finite volumes, periodic, parallel (PETSc) with parallel
+//   mesh adaptation, no global mesh: the parallel version of freevol_eulerS_periodic_adapt.edp:
+//   rho_t + div_S(rho u) = 0, (rho u)_t + div_S(rho u (x) u + p I) = 0 (the momentum tangent to the surface),
+//   E_t + div_S((E + p) u) = 0, p = (gamma-1)(E - rho |u|^2/2)
+//   gamma = 1.4 (parameters=[gamma]), on the graph z = h(x,y) over [0,1]^2, h periodic in x and y (square3, labels
+//   1 bottom, 2 right, 3 top, 4 left), of amplitude a (-a 0: the plane z = 0), up to t = Tf (0.2)
+//   data (macro case, here 3DSPeriodicBump; the data of the cases: freevol_euler_cases_3DS.idp, included after macro case()):
+//   - 3DSPeriodicConstant: a constant state at rest: it stays constant and at rest (also after the adaptations: its
+//     level changed by the difference of the areas)
+//   - 3DSPeriodicBump: a bump of density at rest (p = rho^gamma): the mass and the energy are conserved exactly,
+//     also by the adaptations
+//   periodic: fvscheme(..., periodic=[[1,x],[3,x],[2,y],[4,y]]) glues the edges of the borders 1-3 and 2-4
+//   distribution: MatCreate with macro ThPeriodicity()labPeriodic// (macro_ddm.idp): the cells near the periodic
+//   borders on process 0, so fvscheme(..., periodic=...) glues the 2 sides in one local mesh
+//   scheme: P0 unknowns, eq="euler" on a meshS (the momentum of each cell in the plane of its triangle, the state
+//   of the neighbour turned about the edge, the momentum flux turned back), MUSCL (order 2) and Heun in time; the
+//   time step the min on all the processes, exchange of the flux balances
+//   adaptation (every nadapt iterations): ThNew = parmmgs(Th, rho, ..., hausd=, periodic=[1, 3, 2, 4],
+//   periodicLayers=order, owned=Dunity[]) (Dunity: the P0 partition of unity; the metric of rho in the tangent
+//   planes),
+//   DmeshReconstruct(ThNew), MatCreate(ThNew, P0): Dn, its partition of unity, remapP0ddmBuild(Th, D[], ThNew, Dn,
+//   R) + remapP0ddmApply (meshS: the mean of the limited reconstruction on the new triangles, then the same
+//   correction of the mass on all of them: the 5 components together, the mass exact), DmeshCopy(ThNew, Th),
+//   MatCreate, exchange of U (fvscheme rebuilds itself)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 24), -nadapt (20), -err (0.03), -hmin (0.04), -hmax
+//          (0.1), -hausd (0.01), -a (0.1), -Tf (0.2), -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC;
+//          2), -lim (limiter, 1), -nw: no plot
+//   coarse meshes: the band of 1 + (1 + overlap) layers along the periodic borders (macro_ddm.idp) must not cover
+//   the whole mesh, also the adapted one
+// run: ff-mpirun -np 4 freevol_eulerS_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "parmmg"// parmmgs: the parallel adaptation of a distributed meshS
+load "adaptmesh_ddm"// remapP0ddmBuild, remapP0ddmApply: the parallel conservative transfer
+macro dimension()3// EOM
+macro meshtype()S// EOM
+include "macro_ddm.idp"// additional DDM functions
+include "getARGV.idp"
+// cases: 3DSPeriodicConstant, 3DSPeriodicBump
+IFMACRO(!case)
+  macro case() 3DSPeriodicBump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_euler_cases_3DS.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, w0, p0, Tf, labBC, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = "euler S periodic " + (adapt ? "adapted" : "fixed");
+int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real erru=getARGV("-err",0.03), hmin=getARGV("-hmin",0.04), hmax=getARGV("-hmax",0.1);
+real hausd=getARGV("-hausd",0.01);
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+int[int] labPeriodic = [1, 3, 2, 4];       // the pairs of periodic borders for parmmgs(..., periodic=)
+macro ThOverlap()order// EOM overlap of 2 cells (order 2)
+macro ThNewOverlap()order// EOM the same for the adapted mesh
+macro ThPeriodicity()labPeriodic// EOM the cells near the periodic boundaries on one process
+func PK = [P0,P0,P0,P0,P0];
+Mat A, AK;
+MatCreate(Th, A, P0);                      // Th: the local mesh (with overlap)
+{                                          // the exchanges of the unknowns
+  macro def(u)[u, u#B, u#C, u#D, u#E]// EOM for MatCreate on [P0,P0,P0,P0,P0]
+  macro init(u)[u, u, u, u, u]// EOM
+  MatCreate(Th, AK, PK);
+}
+fespace Ph(Th, P0);
+fespace PhK(Th, PK);
+Ph Dunity;                                 // the P0 partition of unity: each cell counted once
+Dunity[] = A.D;
+PhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+PhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+real[int] params=[gamma];
+// labBC of the case: no effect on the periodic borders; the interfaces (-111111): Neumann
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params,
+            periodic=[[1,x],[3,x],[2,y],[4,y]]);
+real[int] U0(5), Ul(5);// the mass, the momentum, the energy: the sums over the processes (Dunity)
+Ul=[int2d(Th)(Dunity*rho),int2d(Th)(Dunity*rhou),int2d(Th)(Dunity*rhov),int2d(Th)(Dunity*rhow),int2d(Th)(Dunity*E)];
+mpiAllReduce(Ul,U0,mpiCommWorld,mpiSUM);
+real tplot = min(dtplot, Tf);// the next plot time
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" | ddmborder=0",fill=1,value=1,wait=0,comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    meshS ThNew = parmmgs(Th, rho, err=erru, hmin=hmin, hmax=hmax, hausd=hausd, periodic=labPeriodic,
+                          periodicLayers=order, owned=Dunity[], verbose=-1);
+    DmeshReconstruct(ThNew);                // the overlap and the decomposition data
+    Mat Adapt;
+    MatCreate(ThNew, Adapt, P0);
+    // the partition of unity of the new mesh (the exact mass of the transfer)
+    real[int] Dn = Adapt.D, UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(Th, Dunity[], ThNew, Dn, Rmap);// the conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, rho[], UNew);     // the 5 components together (the same limiter), meshS: the mass corrected
+    remapP0ddmApply(Rmap, rhoBC[], UBCNew); // the boundary values, in the same way
+    remapP0ddmFree(Rmap);
+    DmeshCopy(ThNew, Th);                   // the new local mesh
+    A = Adapt;
+    Mat AdaptK;
+    {
+      macro def(u)[u, u#B, u#C, u#D, u#E]// EOM for MatCreate on [P0,P0,P0,P0,P0]
+      macro init(u)[u, u, u, u, u]// EOM
+      MatCreate(Th, AdaptK, PK);
+    }
+    AK = AdaptK;
+    Dunity = 0;
+    Dunity[] = A.D;
+    [rho,rhou,rhov,rhow,E] = [0,0,0,0,0]; rho[] = UNew;// on the new mesh
+    exchange(AK, rho[], scaled=true);       // the overlap: the values of their process
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC] = [0,0,0,0,0]; rhoBC[] = UBCNew;
+    exchange(AK, rhoBC[], scaled=true);
+    [rhor,rhour,rhovr,rhowr,Er] = [0,0,0,0,0]; [rhop,rhoup,rhovp,rhowp,Ep] = [0,0,0,0,0];
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, rhor[], scaled=true);        // the flux balances of the overlap cells: the ones of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" | ddmborder=0",fill=1,value=1,wait=0,comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation, the bounds of rho: the sums over the processes (each cell counted once)
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" | ddmborder=0",fill=1,value=1,wait=1,comm=mpiCommWorld); }
+{
+  Ph rhof=rho;
+  real[int] Ue=[int2d(Th)(Dunity*rho),int2d(Th)(Dunity*rhou),int2d(Th)(Dunity*rhov),int2d(Th)(Dunity*rhow),
+                int2d(Th)(Dunity*E),Dunity[].sum], U1(6);
+  real mnl=rhof[].min, mxl=rhof[].max, mn, mx;
+  mpiAllReduce(Ue,U1,mpiCommWorld,mpiSUM);
+  mpiAllReduce(mnl,mn,mpiCommWorld,mpiMIN); mpiAllReduce(mxl,mx,mpiCommWorld,mpiMAX);
+  if (mpirank == 0) {
+    cout << name << " (case " << Stringification(case) << ", order " << order << ", " << mpisize << " processes): t = "
+         << t << " , " << it << " steps , " << int(U1[5]+0.5) << " triangles" << endl;
+    cout << "  conservation (mass, momentum x, y, z, energy): " << U1[0]-U0[0] << " " << U1[1]-U0[1] << " "
+         << U1[2]-U0[2] << " " << U1[3]-U0[3] << " " << U1[4]-U0[4] << endl;
+    cout << "  min rho " << mn << " , max rho " << mx << endl;
+  }
+}

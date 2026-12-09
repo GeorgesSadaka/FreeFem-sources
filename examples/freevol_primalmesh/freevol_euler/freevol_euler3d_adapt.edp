@@ -1,0 +1,86 @@
+// the Euler system of gas dynamics in 3D (mesh3) by finite volumes, without viscosity, with mesh adaptation:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+//   gamma = 1.4 (parameters=[gamma]), up to t = Tf (the final time of the case)
+//   data (macro case, here 3DBlast; the data of the cases: freevol_euler_cases_3D.idp, included after macro case()):
+//   - 3DBlast: a ball of gas at high pressure in the box [-1,1]^3 with walls, Tf = 0.2
+//   - 3DShockTube: the Sod shock tube of freevol_euler1d.edp in a bar with walls, Tf = 0.2
+//   (the 3D version of freevol_euler2d_adapt.edp; with the viscous terms:
+//   freevol_euler3d_viscous_adapt.edp; the parallel version: freevol_euler3d_adapt_ddm.edp)
+//   scheme: fvscheme(..., eq="euler"), P0 unknowns [rho,rhou,rhov,rhow,E], MUSCL (order 2, least squares slopes) and
+//   Heun in time
+//   adaptation (every nadapt iterations): Th = mmg3d(Th, rho, ...) (as adaptmesh: the metric of mshmet on rho,
+//   isotropic), [rho,rhou,rhov,rhow,E] and the boundary values transferred by remapP0 (the 5 components together,
+//   one limiter: the mass, the momentum and the energy conserved, no new extremum); fvscheme rebuilds itself
+//   at the end: the number of tetrahedra, the mass and the energy (conservation: walls), the bounds of rho
+// options: -adapt (1, or 0: fixed mesh), -nadapt (20), -err (0.05), -hmin (L/20), -hmax (L/8) (L: the largest side
+//          of the bounding box of the domain), -Tf (the final time of the case), -order (2 or 1), -nf (numflux, 2),
+//          -n (cells along the bar, 3DShockTube only: 100), -lim (limiter, 1), -nw: no plot
+//   (PARAM: the options of make check, bin/test-driver-ff: a short computation)
+// PARAM -Tf 0.05
+load "mmg"
+include "getARGV.idp"
+// cases: 3DBlast, 3DShockTube
+IFMACRO(!case)
+  macro case() 3DBlast// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_euler_cases_3D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, w0, p0, Tf, labBC, ...)
+Tf=getARGV("-Tf",Tf);
+real Ldom;
+{ real[int] bb(6); boundingbox(Th, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2], bb[5]-bb[4]); }// the size of the domain
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 3D adapted" : "euler 3D fixed";
+int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real erru=getARGV("-err",0.05), hmin=getARGV("-hmin",Ldom/20), hmax=getARGV("-hmax",Ldom/8);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+fespace PhK(Th,[P0,P0,P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
+    [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
+PhK [rhop,rhoup,rhovp,rhowp,Ep];// for the Heun scheme
+real mass0=int3d(Th)(rho), momx0=int3d(Th)(rhou), momy0=int3d(Th)(rhov), momz0=int3d(Th)(rhow), energy0=int3d(Th)(E);
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,rhov,rhow,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" tetrahedra)",fill=1,value=1,wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    mesh3 Tho = Th;                         // the old mesh and the old values
+    fespace PhoK(Tho, [P0,P0,P0,P0,P0]);
+    PhoK [rhoo,rhouo,rhovo,rhowo,Eo], [rhoBCo,rhouBCo,rhovBCo,rhowBCo,EBCo];
+    rhoo[] = rho[]; rhoBCo[] = rhoBC[];     // the same mesh: copies of the arrays
+    Th = mmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, verbose=-1);
+    [rho,rhou,rhov,rhow,E] = [0,0,0,0,0]; [rhoBC,rhouBC,rhovBC,rhowBC,EBC] = [0,0,0,0,0];// on the new mesh
+    int Rmap = 0;
+    remapP0Build(Tho, Th, Rmap);            // the conservative transfer: the geometry once
+    remapP0Apply(Rmap, rhoo[], rho[]);      // the 5 components together (the same limiter)
+    remapP0Apply(Rmap, rhoBCo[], rhoBC[]);  // the boundary values, in the same way
+    remapP0Free(Rmap);
+    [rhor,rhour,rhovr,rhowr,Er] = [0,0,0,0,0]; [rhop,rhoup,rhovp,rhowp,Ep] = [0,0,0,0,0];
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,rhov,rhow,E], [rhor,rhour,rhovr,rhowr,Er], [rhoBC,rhouBC,rhovBC,rhowBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" tetrahedra)",fill=1,value=1,wait=0); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot, the conservation (walls: the mass and the energy; not the momentum), the bounds of rho
+{ Ph rhos=rho; plot(rhos,cmm=name+": rho at t = "+t+" ("+Th.nt+" tetrahedra)",fill=1,value=1,wait=1); }
+Ph rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it
+     << " steps , " << Th.nt << " tetrahedra" << endl;
+cout << "  conservation (mass, momentum x, y, z, energy): " << int3d(Th)(rho)-mass0 << " " << int3d(Th)(rhou)-momx0
+     << " " << int3d(Th)(rhov)-momy0 << " " << int3d(Th)(rhow)-momz0 << " " << int3d(Th)(E)-energy0 << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << endl;

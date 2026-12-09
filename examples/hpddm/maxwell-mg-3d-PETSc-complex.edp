@@ -75,8 +75,8 @@ ttime = mpiWtime();
 mesh3 ThFine = Th[0];
 fespace VhFine(ThFine, P1);
 if(!NoGraphicWindow) {
-    VhFine plt = sqrt(real(u)^2 + real(uy)^2 + real(uz)^2);
-    plotD(ThFine, plt, cmm = "Solution");
+    VhFine normU = sqrt(real(u)^2 + real(uy)^2 + real(uz)^2);// not plt: the name of the function inside plotD
+    plotD(ThFine, normU, cmm = "Solution");
 }
 int[int] fforder = [1, 1];
 savevtk("maxwell-mg-3d.vtu", ThFine, [real(u), real(uy), real(uz)], [imag(u), imag(uy), imag(uz)], order = fforder, bin = 1);
