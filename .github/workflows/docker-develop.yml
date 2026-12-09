@@ -3,6 +3,8 @@ name: Docker develop image
 # Docker image of the develop branch (fork only), built from etc/docker/Dockerfile for linux/amd64 and linux/arm64
 # (one native runner each), then joined in one multi-platform image pushed to the GitHub Container Registry:
 #   ghcr.io/<owner>/freefem:develop (the last push) and ghcr.io/<owner>/freefem:develop-<short sha>
+# and each image saved (docker image save) in FreeFEM-<version>-develop-docker-linux-<arch>.tar.gz, an asset of the
+# pre-release develop-latest (as the releases: docker load < FreeFEM-...-docker-linux-amd64.tar.gz)
 # No secret needed (the token of the workflow, permission packages: write). The image of the releases
 # (docker.yml, Docker Hub) is not changed.
 # Use: docker pull ghcr.io/<owner>/freefem:develop
@@ -28,7 +30,7 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     permissions:
-      contents: read
+      contents: write # develop pre-release
       packages: write
 
     steps:
@@ -88,6 +90,27 @@ jobs:
             echo "the container did not return the error of FreeFEM" >&2
             exit 1
           fi
+
+        # the image in a file, for the users without access to the registry (docker load < file.tar.gz)
+      - name: Save the image to the develop pre-release
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euxo pipefail
+          VER=$(grep AC_INIT configure.ac | cut -d"," -f2 | cut -d"[" -f2 | cut -d"]" -f1)
+          FILE="FreeFEM-$VER-develop-docker-linux-${{ matrix.arch }}.tar.gz"
+          docker image tag "${REGISTRY_IMAGE}@${DIGEST}" "${REGISTRY_IMAGE}:develop"
+          docker image save "${REGISTRY_IMAGE}:develop" | gzip --best > "$FILE"
+          ls -l "$FILE"
+          if ! gh release view develop-latest -R "$REPO" > /dev/null 2>&1; then
+            gh release create develop-latest -R "$REPO" --prerelease --target "$GITHUB_SHA" \
+              --title "FreeFEM develop (latest build)" \
+              --notes "Packages built automatically from the develop branch, replaced after each push on develop: not an official release." \
+              || gh release view develop-latest -R "$REPO" > /dev/null
+          fi
+          gh release upload develop-latest "$FILE" -R "$REPO" --clobber
 
       - name: Export the digest
         env:
