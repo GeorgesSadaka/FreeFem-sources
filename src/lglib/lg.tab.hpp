@@ -79,19 +79,22 @@
      FESPACE = 295,
      FESPACE1 = 296,
      FESPACE3 = 297,
-     FESPACES = 298,
-     FESPACEL = 299,
-     VGFESPACE = 300,
-     GFESPACE = 301,
-     PLUSEQ = 302,
-     MOINSEQ = 303,
-     MULEQ = 304,
-     DIVEQ = 305,
-     DOTMULEQ = 306,
-     DOTDIVEQ = 307,
-     ARROW = 308,
-     BORDER = 309,
-     SOLVE = 310
+     FESPACED3 = 298,
+     FESPACES = 299,
+     FESPACEDS = 300,
+     FESPACEL = 301,
+     FESPACEDL = 302,
+     VGFESPACE = 303,
+     GFESPACE = 304,
+     PLUSEQ = 305,
+     MOINSEQ = 306,
+     MULEQ = 307,
+     DIVEQ = 308,
+     DOTMULEQ = 309,
+     DOTDIVEQ = 310,
+     ARROW = 311,
+     BORDER = 312,
+     SOLVE = 313
    };
 #endif
 /* Tokens.  */
@@ -135,19 +138,22 @@
 #define FESPACE 295
 #define FESPACE1 296
 #define FESPACE3 297
-#define FESPACES 298
-#define FESPACEL 299
-#define VGFESPACE 300
-#define GFESPACE 301
-#define PLUSEQ 302
-#define MOINSEQ 303
-#define MULEQ 304
-#define DIVEQ 305
-#define DOTMULEQ 306
-#define DOTDIVEQ 307
-#define ARROW 308
-#define BORDER 309
-#define SOLVE 310
+#define FESPACED3 298
+#define FESPACES 299
+#define FESPACEDS 300
+#define FESPACEL 301
+#define FESPACEDL 302
+#define VGFESPACE 303
+#define GFESPACE 304
+#define PLUSEQ 305
+#define MOINSEQ 306
+#define MULEQ 307
+#define DIVEQ 308
+#define DOTMULEQ 309
+#define DOTDIVEQ 310
+#define ARROW 311
+#define BORDER 312
+#define SOLVE 313
 
 
 
@@ -189,7 +195,7 @@ typedef union YYSTYPE
  vectorOfInst * endb;
 }
 /* Line 1529 of yacc.c.  */
-#line 193 "lg.tab.hpp"
+#line 199 "lg.tab.hpp"
 	YYSTYPE;
 # define yystype YYSTYPE /* obsolescent; will be withdrawn */
 # define YYSTYPE_IS_DECLARED 1
