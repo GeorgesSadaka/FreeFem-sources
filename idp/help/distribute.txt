@@ -1,0 +1,61 @@
+distribute : a distributed mesh (Dmesh3, DmeshS, DmeshL) built from a mesh,
+with partitioning and overlap done in the kernel (FreeFem++-mpi).
+
+  Definition:
+    DmeshS DTh = distribute(Th, overlap=1, partmethod="metis", ...);
+    Dmesh3 DTh = distribute(Th3, ...);   DmeshL DTh = distribute(ThL, ...);
+  There is no distributed type for the 2D mesh: use a meshS (square3).
+
+  Named parameters:
+    overlap=     number of layers of overlap (default 1; 0 is possible)
+    partmethod=  "metis" (default), "scotch" or "parmetis"
+    partition=   the user partition (int[int], one rank per element)
+    comm=        the communicator (default mpiCommWorld)
+    scatter=     true: the mesh is only needed on rank 0 of comm
+    keepGlobal=  true: keep the global mesh (needed by Udh.loc2glob)
+    partworkers= number of processes used by parmetis
+
+  Members of the distributed mesh:
+    DTh.local       the local mesh (with overlap); a DmeshS is also cast to it
+    DTh.cover       the cover mesh
+    DTh.bordermesh  the border mesh
+
+  Distributed finite element space:
+    fespace Udh(DTh, P1);              // also [P2, P2, P1], Udh<complex>
+    Udh u = f;  plot(u);  int2d(DTh)(u)  // global (partition of unity + reduction)
+    Mat A = vPb(Udh, Udh);  rhs[] = vPb(0, Udh);   // PETSc, exchange automatic
+    problem P(u, v, solver=CG, eps=1e-10) = int2d(DTh)(...) + on(...);
+
+  Members of Udh:
+    Udh.ndof        local number of dof
+    Udh.D           the partition of unity (real[int], local dof)
+    Udh.intersection the dof shared with the neighbours
+    Udh.loc2glob    local dof -> dof of the global mesh (keepGlobal=true)
+    Udh.numbering   local dof -> global distributed numbering   (collective)
+    Udh.ndofglobal  global number of dof                         (collective)
+    Udh.checkPoU    max |sum of D over the ranks - 1| (0: exact partition of
+                    unity; -1: not checked)
+
+  Collective calls: Udh.ndofglobal and Udh.numbering build the global numbering
+  at their first call: they must be called by ALL the processes of the
+  communicator of DTh, never inside if (mpirank == 0) (all the processes wait):
+    int ng = Udh.ndofglobal;              // on all the processes
+    if (mpirank == 0) cout << ng << endl;
+  distribute, fespace(DTh, ...), int2d(DTh)(...), the global plot (comm=, global=, byrank),
+  Mat A = vPb(Udh, Udh), problem/solve on DTh are collective too.
+
+  Transfer between two distributed meshes:
+    Dtransfer3 P = transferPlan(Udh1, Udh2); interpolateD(P, u1[], u2[]);
+    or u2 = u1;   (DtransferS, DtransferL for DmeshS, DmeshL)
+
+  Plot (as the plots of local meshes in parallel):
+    plot(u)                    the usual plot: the local mesh of process 0
+                               (overlap included), not collective
+    plot(u, comm=mpiCommWorld) or global=true: the global plot (the owned
+                               elements of all the processes of the Dmesh,
+                               collective); the interfaces between the
+                               processes: label -111111, not drawn with
+                               cmm="... | ddmborder=0"
+    plot(DTh, byrank=1) one plot by rank, plot(u, rank=r) one rank only.
+
+  Examples: examples/mpi/distributedmesh*.edp, examples/mpi/test_*.edp

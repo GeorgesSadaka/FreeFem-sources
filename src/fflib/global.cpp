@@ -129,6 +129,7 @@ long verbosity = 1;
 long searchMethod = 0; //pichon
 long npichon2d=0, npichon3d=0;
 long npichon2d1=0, npichon3d1=0;
+long checkDfespace = 1;
 
  FILE *ThePlotStream=0; //  Add for new plot. FH oct 2008
 // parallel plot (plot(..., comm=)): set by FreeFem++-mpi (parallelempi.cpp), null in FreeFem++ (sequential);

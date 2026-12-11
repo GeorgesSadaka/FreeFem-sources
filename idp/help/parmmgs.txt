@@ -31,6 +31,14 @@ parmmgs(Th, u [, v, ...], ...) : parallel adaptation of a DISTRIBUTED
     discretized in the same way; periodicLayers= (2): the cells near
     the periodic sides kept on process 0 (the overlap of the periodic
     exchanges); owned= (P0 on Th): the owned triangles (see above).
+  On a distributed mesh (DmeshS, overlap >= 1, see help("distribute")):
+    DTh = parmmgs(DTh, u, ...) or DTh = parmmgs(DTh, metric=h[], ...)
+  the owned triangles of the local mesh of DTh adapted (owned= and comm=
+  given by DTh), the pieces gathered on process 0, glued and distributed
+  again with the same overlap (the partition: the rebalancing above);
+  u, h: functions on DTh (fespace Ph(DTh, P1); Ph h = ...); then u = u
+  transfers a function on the new mesh; periodic= not available.
+  angle=1 keeps the corners of a planar domain (angle=0: they can move).
   The mass of a P0 field: remapP0ddm on meshS (see help("remapP0ddm")).
   Example: Ph part = Dunity;
            int[int] labPeriodic = [1, 3, 2, 4];
