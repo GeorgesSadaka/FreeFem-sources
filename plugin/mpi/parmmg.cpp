@@ -27,6 +27,7 @@
 #include "../seq/mshmet3.hpp"// parmmg3d(Th, u, ...): the metric of the solutions by the mshmet library
 #endif
 #include <array>
+#include <unordered_map>
 #include <set>
 #include <functional>
 #include <map>
@@ -1272,6 +1273,67 @@ static void ShareMarks(const SPiece &P, std::vector< char > &vm, MPI_Comm comm, 
   for (size_t q = 0; q + 2 < all.size( ); q += 3) G.Add({all[q], all[q + 1], all[q + 2]});
   for (int i = 0; i < P.nv( ); ++i) if (!vm[i] && G.Find(P.xyz[i]) >= 0) vm[i] = 1;
 }
+// the sizes wanted at the vertices of P interpolated (P1) in the piece P0 (its triangles contain the vertices of P: P
+// is P0 remeshed on the same process): mmgs returns at its required vertices (the interfaces of pass 1) the length of
+// their old edges, spread by the gradation; the next passes would keep these sizes (the band around an old interface of
+// a fine input mesh would stay fine), so the sizes of the metric given are set back
+static void InterpMetS(const SPiece &P0, SPiece &P) {
+  const int nt0 = P0.nt( );
+  if (!nt0 || !P.nv( )) return;
+  double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300}, hsum = 0;
+  for (int k = 0; k < nt0; ++k)
+    for (int j = 0; j < 3; ++j) {
+      const XYZ &A = P0.xyz[P0.tri[3*k + j]], &B = P0.xyz[P0.tri[3*k + (j + 1)%3]];
+      double d = 0;
+      for (int c = 0; c < 3; ++c) { lo[c] = std::min(lo[c], A[c]); hi[c] = std::max(hi[c], A[c]); d += (A[c] - B[c])*(A[c] - B[c]); }
+      hsum += std::sqrt(d);
+    }
+  const double h = std::max(hsum/(3.*nt0), 1e-300);// the cells of the grid: the mean edge length
+  auto cell = [&](double v, int c) { return (long long)std::floor((v - lo[c])/h); };
+  auto key = [](long long i, long long j, long long k) { return (i*1000003LL + j)*1000003LL + k; };
+  std::unordered_map< long long, std::vector< int > > grid;// the triangles by the cells of their bounding boxes
+  for (int k = 0; k < nt0; ++k) {
+    double a[3] = {1e300, 1e300, 1e300}, b[3] = {-1e300, -1e300, -1e300};
+    for (int j = 0; j < 3; ++j) for (int c = 0; c < 3; ++c) { a[c] = std::min(a[c], P0.xyz[P0.tri[3*k + j]][c]); b[c] = std::max(b[c], P0.xyz[P0.tri[3*k + j]][c]); }
+    for (long long i = cell(a[0], 0); i <= cell(b[0], 0); ++i)
+      for (long long j = cell(a[1], 1); j <= cell(b[1], 1); ++j)
+        for (long long l = cell(a[2], 2); l <= cell(b[2], 2); ++l) grid[key(i, j, l)].push_back(k);
+  }
+  for (int v = 0; v < P.nv( ); ++v) {
+    const XYZ &X = P.xyz[v];
+    double best = 1e300, m = P.met[v];
+    for (int r = 1; r <= 4 && best > 1e-12*h; ++r) {// the cells around X, wider if no triangle near
+      const long long ci = cell(X[0], 0), cj = cell(X[1], 1), ck = cell(X[2], 2);
+      for (long long i = ci - r; i <= ci + r; ++i)
+        for (long long j = cj - r; j <= cj + r; ++j)
+          for (long long l = ck - r; l <= ck + r; ++l) {
+            auto it = grid.find(key(i, j, l));
+            if (it == grid.end( )) continue;
+            for (int k : it->second) {
+              const XYZ &A = P0.xyz[P0.tri[3*k]], &B = P0.xyz[P0.tri[3*k + 1]], &C = P0.xyz[P0.tri[3*k + 2]];
+              double e0[3], e1[3], e2[3];
+              for (int c = 0; c < 3; ++c) { e0[c] = B[c] - A[c]; e1[c] = C[c] - A[c]; e2[c] = X[c] - A[c]; }
+              const double d00 = e0[0]*e0[0] + e0[1]*e0[1] + e0[2]*e0[2], d01 = e0[0]*e1[0] + e0[1]*e1[1] + e0[2]*e1[2];
+              const double d11 = e1[0]*e1[0] + e1[1]*e1[1] + e1[2]*e1[2], d20 = e2[0]*e0[0] + e2[1]*e0[1] + e2[2]*e0[2];
+              const double d21 = e2[0]*e1[0] + e2[1]*e1[1] + e2[2]*e1[2], den = d00*d11 - d01*d01;
+              if (den <= 0) continue;
+              double lb = (d11*d20 - d01*d21)/den, lc = (d00*d21 - d01*d20)/den, la = 1 - lb - lc;
+              double out = std::max(0., -std::min(la, std::min(lb, lc)));// 0 inside the triangle
+              double dist = 0;// the distance to the plane of the triangle
+              for (int c = 0; c < 3; ++c) { double q = A[c] + lb*e0[c] + lc*e1[c] - X[c]; dist += q*q; }
+              const double score = out*h + std::sqrt(dist);
+              if (score < best) {
+                best = score;
+                la = std::max(la, 0.), lb = std::max(lb, 0.), lc = std::max(lc, 0.);
+                const double s = la + lb + lc;
+                m = (la*P0.met[P0.tri[3*k]] + lb*P0.met[P0.tri[3*k + 1]] + lc*P0.met[P0.tri[3*k + 2]])/s;
+              }
+            }
+          }
+    }
+    P.met[v] = m;
+  }
+}
 // the band of nlayer layers of triangles (through the vertices) around the marked vertices vm (the same band as on the
 // global mesh: the active vertices shared between the processes after each layer)
 static void BandS(const SPiece &P, std::vector< char > vm, long nlayer, std::vector< char > &act, MPI_Comm comm, double tol) {
@@ -1421,6 +1483,7 @@ static void OwnedPart(SPiece &P, const KN< double > &own, std::vector< int > &vm
 class parmmgs_Op : public E_F0mps {
  public:
   Expression eTh;
+  bool dmesh;// eTh: a DmeshS (the distributed mesh adapted and distributed again), else a meshS
   std::vector< Expression > sol;// the solutions which give the metric (their components)
   std::vector< int > grp;// grp[k]: the solution of the component k (a vector: one solution, as adaptmesh)
   static const int n_name_param = 16;
@@ -1429,7 +1492,7 @@ class parmmgs_Op : public E_F0mps {
   double arg(int i, Stack stack, double a) const { return nargs[i] ? GetAny< double >((*nargs[i])(stack)) : a; }
   long arg(int i, Stack stack, long a) const { return nargs[i] ? GetAny< long >((*nargs[i])(stack)) : a; }
   long arg(int i, Stack stack, bool a) const { return nargs[i] ? GetAny< bool >((*nargs[i])(stack)) : a; }
-  parmmgs_Op(const basicAC_F0 &args, Expression tth) : eTh(tth) {
+  parmmgs_Op(const basicAC_F0 &args, Expression tth, bool dm = false) : eTh(tth), dmesh(dm) {
     args.SetNameParam(n_name_param, name_param, nargs);
     for (int i = 1; i < args.size( ); i++) {
       if (args[i].left( ) == atype< E_Array >( )) {// [ux, uy, uz]: each component a solution (as adaptmesh)
@@ -1443,7 +1506,7 @@ class parmmgs_Op : public E_F0mps {
   AnyType operator( )(Stack stack) const;
 };
 basicAC_F0::name_and_type parmmgs_Op::name_param[] = {
-{"metric"            , &typeid(KN< double > *)},/*!< sizes at the vertices (instead of the solutions) */
+{"metric"            , &typeid(KN< double > *)},/*!< sizes at the vertices (with solutions: the smallest of the 2 sizes) */
 {"comm"              , &typeid(pcommworld)},
 {"err"               , &typeid(double)},/*!< [val], the error of the metric of the solutions (0.01) */
 {"normalization"     , &typeid(bool)},/*!< [1/0], the error relative to the global scale of each solution */
@@ -1465,12 +1528,34 @@ class parmmgs_ff : public OneOperator {
   parmmgs_ff( ) : OneOperator(atype< const MeshS* >( ), ArrayOfaType(atype< const MeshS* >( ), true)) {}
   E_F0 *code(const basicAC_F0 &args) const { return new parmmgs_Op(args, t[0]->CastTo(args[0])); }
 };
+// DTh = parmmgs(DTh, u, ...): DTh a DmeshS (overlap >= 1), the owned triangles of its local mesh adapted, the result
+// distributed again with the same overlap (the partition: the rebalancing of parmmgs)
+typedef const DistributedMesh< MeshS > *pDmeshS;
+class parmmgsD_ff : public OneOperator {
+ public:
+  parmmgsD_ff( ) : OneOperator(atype< pDmeshS >( ), ArrayOfaType(atype< pDmeshS * >( ), true)) {}
+  E_F0 *code(const basicAC_F0 &args) const { return new parmmgs_Op(args, t[0]->CastTo(args[0]), true); }
+};
 AnyType parmmgs_Op::operator( )(Stack stack) const {
   using namespace ParMmgS;
-  MeshS *pTh = GetAny< MeshS * >((*eTh)(stack));
+  const DistributedMesh< MeshS > *DTh = nullptr;
+  const MeshS *pTh = nullptr;
+  KN< double > ownD;// DmeshS: the owned triangles of the local mesh (P0)
+  if (dmesh) {
+    pDmeshS *ppD = GetAny< pDmeshS * >((*eTh)(stack));
+    DTh = ppD ? *ppD : nullptr;
+    if (!DTh || !DTh->LocalMesh) ExecError("parmmgs: the DmeshS is not distributed");
+    if (nargs[1] || nargs[15]) ExecError("parmmgs: comm= and owned= are given by the DmeshS");
+    if (nargs[12]) ExecError("parmmgs: periodic= is not available on a DmeshS");
+    if (DTh->overlap < 1) ExecError("parmmgs: a DmeshS with overlap >= 1 is needed");
+    pTh = DTh->LocalMesh;
+    ownD.resize(pTh->nt);
+    for (int k = 0; k < pTh->nt; ++k) ownD[k] = DTh->coverPartition[DTh->localToCoverElement[k]] == DTh->rank;
+  }
+  else pTh = GetAny< MeshS * >((*eTh)(stack));
   ffassert(pTh);
   const MeshS &Th = *pTh;
-  pcommworld pcomm = nargs[1] ? GetAny< pcommworld >((*nargs[1])(stack)) : nullptr;
+  pcommworld pcomm = dmesh ? DTh->comm : nargs[1] ? GetAny< pcommworld >((*nargs[1])(stack)) : nullptr;
   MPI_Comm comm = pcomm ? *(MPI_Comm *)pcomm : MPI_COMM_WORLD;
   int rank, size;
   MPI_Comm_rank(comm, &rank);
@@ -1501,8 +1586,8 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     FromMeshS(Th, zero, P);
   }
   std::vector< int > vmap;// owned=: the vertex of Th -> the vertex of the owned part (-1: not in it)
-  if (nargs[15]) {
-    const KN< double > &own0 = *GetAny< KN< double > * >((*nargs[15])(stack));
+  if (nargs[15] || dmesh) {
+    const KN< double > &own0 = dmesh ? ownD : *GetAny< KN< double > * >((*nargs[15])(stack));
     if (own0.N( ) != Th.nt && own0.N( ) != Th.nv) ExecError("parmmgs: owned= must be P0 or P1 on Th (the partition of unity A.D)");
     KN< double > ownP0;// owned= P1: the owned triangles
     if (own0.N( ) != Th.nt) OwnedFromP1(Th, own0, ownP0, comm, "parmmgs");
@@ -1524,8 +1609,7 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   const double ext = Extent(P, comm), tol = 1e-9*ext;
   const double hmin = arg(4, stack, 0.), hmax = arg(5, stack, ext*std::sqrt(3.));
   KN< double > metsol;
-  if (sol.size( )) {
-    if (nargs[0]) ExecError("parmmgs: the solutions and metric= can not be given together");
+  if (sol.size( )) {// the solutions (and metric=: the smallest of the 2 sizes at each vertex)
     KN< double > tabsol;
     MshmetSValues(stack, Th, sol, tabsol);
     int nnu = arg(3, stack, true);
@@ -1538,6 +1622,11 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
       nnu = 0;
     }
     MshmetSMetric(Th, tabsol, sol.size( ), nnu, true, hmin > 0 ? hmin : 1e-100, hmax, arg(2, stack, 0.01), metsol);
+    if (nargs[0]) {
+      const KN< double > &mg = *GetAny< KN< double > * >((*nargs[0])(stack));
+      if (mg.N( ) != Th.nv) ExecError("parmmgs: metric= must be a size per vertex (isotropic)");
+      for (int i = 0; i < Th.nv; ++i) metsol[i] = std::min(metsol[i], mg[i]);
+    }
   }
   else if (nargs[0]) {
     metsol = *GetAny< KN< double > * >((*nargs[0])(stack));
@@ -1576,7 +1665,7 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   {
     SPiece Pn;
     int fall = 0;
-    if (P.nt( )) { if (RemeshSafe(P, reqlabs, prm, Pn, fall)) P = Pn; else lerr = 1; }
+    if (P.nt( )) { if (RemeshSafe(P, reqlabs, prm, Pn, fall)) { InterpMetS(P, Pn); P = Pn; } else lerr = 1; }
     if (verbosity > 1 && fall) cout << "  -- parmmgs rank " << rank << ": pass 1, " << (fall == 1 ? "remeshed again with nomove" : "the part kept (mmgs result not valid)") << endl;
     int gerr;
     MPI_Allreduce(&lerr, &gerr, 1, MPI_INT, MPI_MAX, comm);
@@ -1609,7 +1698,7 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     MigrateS(P, tgt, comm, tol, F, B);
     int lerr2 = 0, gerr2;
     int fall = 0;
-    if (B.nt( )) { SPiece Q = PrepareS(B, labi); if (!RemeshSafe(Q, reqlabs, prm, Bn, fall)) lerr2 = 1; }
+    if (B.nt( )) { SPiece Q = PrepareS(B, labi); if (!RemeshSafe(Q, reqlabs, prm, Bn, fall)) lerr2 = 1; else InterpMetS(B, Bn); }
     if (verbosity > 1 && fall) cout << "  -- parmmgs rank " << rank << ": pass " << pass + 1 << ", " << (fall == 1 ? "remeshed again with nomove" : "the piece kept (mmgs result not valid)") << endl;
     MPI_Allreduce(&lerr2, &gerr2, 1, MPI_INT, MPI_MAX, comm);
     if (gerr2) ExecError("parmmgs: mmgs failed on a process (pass 2 or 3)");
@@ -1661,6 +1750,29 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     MPI_Allreduce(&vide, &gvide, 1, MPI_INT, MPI_MAX, comm);
     if (gvide) ExecError("parmmgs: a process has no triangle (mesh too small for the number of processes)");
   }
+  if (dmesh) {// the pieces gathered on process 0 (the process of each triangle in its label), glued, distributed again
+    for (int k = 0; k < P.nt( ); ++k) P.tlab[k] = P.tlab[k]*size + rank;
+    std::vector< int > tgt(P.nt( ), 0);
+    SPiece F, B;
+    MigrateS(P, tgt, comm, tol, F, B);
+    MeshS *G = nullptr;
+    KN< long > part;
+    if (rank == 0) {
+      part.resize(B.nt( ));
+      for (int k = 0; k < B.nt( ); ++k) {
+        const int r = ((B.tlab[k]%size) + size)%size;
+        part[k] = r;
+        B.tlab[k] = (B.tlab[k] - r)/size;
+      }
+      G = ToMeshS(B, labi);
+      G->BuildGTree( );
+    }
+    DistributedMesh< MeshS > *ND = buildDistributedMesh< MeshS >(G, rank == 0 ? &part : nullptr, duplicateComm(DTh->comm), "metis",
+                                                                 DTh->overlap, false, 0, 1e-7, 1, true, false);
+    if (G) G->destroy( );
+    Add2StackOfPtr2FreeRC(stack, ND);
+    return SetAny< pDmeshS >(ND);
+  }
   MeshS *res = ToMeshS(P, labi);
   res->BuildGTree( );
   Add2StackOfPtr2FreeRC(stack, res);
@@ -1674,6 +1786,7 @@ static void Load_Init( ) {
 
   Global.Add("parmmg3d", "(", new parmmg_ff);
   Global.Add("parmmgs", "(", new parmmgs_ff);// distributed meshS adapted by mmgs
+  Global.Add("parmmgs", "(", new parmmgsD_ff);// a DmeshS adapted by mmgs and distributed again
 }
 
 LOADFUNC(Load_Init)

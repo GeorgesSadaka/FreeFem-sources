@@ -55,6 +55,7 @@
 
 #include <set>
 #include <map>
+#include <array>
 #include <vector>
 
 #include "lex.hpp"
@@ -4822,26 +4823,73 @@ static void packOwnedPiece(vector< char > &b, const DistributedMesh< Mesh > &D, 
     for (long j = 0; j < nK; ++j) putPOD(b, V[own[c] * nK + j]);
 }
 
-// Concatene les morceaux en un seul maillage (sommets d'interface dupliques) et un seul vecteur de valeurs
+// the pieces glued in one mesh and one vector of values: the vertices of the interfaces (the same coordinates in the
+// pieces of 2 processes, all of them copies of the same mesh) given once, so that the plotted mesh is conforming; the
+// faces between 2 pieces are boundary elements of label -111111 (the interfaces of a ddm, as the global plot of
+// local meshes): drawn by ffglut, not with cmm="... ddmborder=0"; the values are per element (unchanged)
 template< class Mesh >
 static void fusePieces(const vector< DistPlotPiece > &P, DistPlotPiece &f) {
   const int nve = Mesh::Element::nv, nvbe = Mesh::BorderElement::nv;
   long nv = 0, nt = 0, nbe = 0, nV = 0;
   for (size_t r = 0; r < P.size( ); ++r) { nv += P[r].nv; nt += P[r].nt; nbe += P[r].nbe; nV += P[r].V.N( ); }
-  f.nv = nv; f.nt = nt; f.nbe = nbe;
-  f.xyz.resize(3 * nv); f.vlab.resize(nv); f.tv.resize(nve * nt); f.tlab.resize(nt);
-  f.bv.resize(nvbe * nbe); f.blab.resize(nbe); f.V.resize(nV);
-  long ov = 0, ot = 0, ob = 0, oV = 0;
+  std::map< std::array< double, 3 >, long > gv;// the coordinates -> the vertex of the fused mesh
+  vector< vector< long > > nvr(P.size( ));// per piece: its vertex -> the vertex of the fused mesh
+  vector< double > xyz;
+  vector< int > vlab;
+  xyz.reserve(3 * nv); vlab.reserve(nv);
   for (size_t r = 0; r < P.size( ); ++r) {
     const DistPlotPiece &p = P[r];
-    for (long i = 0; i < 3L * p.nv; ++i) f.xyz[3 * ov + i] = p.xyz[i];
-    for (long i = 0; i < p.nv; ++i) f.vlab[ov + i] = p.vlab[i];
-    for (long i = 0; i < (long)nve * p.nt; ++i) f.tv[nve * ot + i] = p.tv[i] + ov;
+    nvr[r].resize(p.nv);
+    for (long i = 0; i < p.nv; ++i) {
+      std::array< double, 3 > X = {p.xyz[3 * i], p.xyz[3 * i + 1], p.xyz[3 * i + 2]};
+      auto it = gv.find(X);
+      if (it == gv.end( )) {
+        it = gv.insert(std::make_pair(X, (long)vlab.size( ))).first;
+        xyz.push_back(X[0]); xyz.push_back(X[1]); xyz.push_back(X[2]);
+        vlab.push_back(p.vlab[i]);
+      }
+      nvr[r][i] = it->second;
+    }
+  }
+  nv = vlab.size( );
+  // the interfaces: the faces (the vertices of an element but one) of 2 elements of different pieces
+  vector< long > ibv;
+  {
+    std::map< vector< long >, int > face;// the sorted vertices of a face -> its piece
+    for (size_t r = 0; r < P.size( ); ++r) {
+      const DistPlotPiece &p = P[r];
+      for (long k = 0; k < p.nt; ++k)
+        for (int fo = 0; fo < nve; ++fo) {
+          vector< long > fv;
+          for (int j = 0; j < nve; ++j) if (j != fo) fv.push_back(nvr[r][p.tv[nve * k + j]]);
+          vector< long > key = fv;
+          std::sort(key.begin( ), key.end( ));
+          auto it = face.find(key);
+          if (it == face.end( )) face[key] = (int)r;
+          else if (it->second != (int)r && it->second >= 0) {
+            for (long v : fv) ibv.push_back(v);
+            it->second = -1;// counted once
+          }
+        }
+    }
+  }
+  const long nbi = (long)ibv.size( )/nvbe;
+  f.nv = nv; f.nt = nt; f.nbe = nbe + nbi;
+  f.xyz.resize(3 * nv); f.vlab.resize(nv); f.tv.resize(nve * nt); f.tlab.resize(nt);
+  f.bv.resize(nvbe * (nbe + nbi)); f.blab.resize(nbe + nbi); f.V.resize(nV);
+  for (long i = 0; i < nvbe * nbi; ++i) f.bv[nvbe * nbe + i] = ibv[i];
+  for (long i = 0; i < nbi; ++i) f.blab[nbe + i] = -111111;
+  for (long i = 0; i < 3 * nv; ++i) f.xyz[i] = xyz[i];
+  for (long i = 0; i < nv; ++i) f.vlab[i] = vlab[i];
+  long ot = 0, ob = 0, oV = 0;
+  for (size_t r = 0; r < P.size( ); ++r) {
+    const DistPlotPiece &p = P[r];
+    for (long i = 0; i < (long)nve * p.nt; ++i) f.tv[nve * ot + i] = nvr[r][p.tv[i]];
     for (long i = 0; i < p.nt; ++i) f.tlab[ot + i] = p.tlab[i];
-    for (long i = 0; i < (long)nvbe * p.nbe; ++i) f.bv[nvbe * ob + i] = p.bv[i] + ov;
+    for (long i = 0; i < (long)nvbe * p.nbe; ++i) f.bv[nvbe * ob + i] = nvr[r][p.bv[i]];
     for (long i = 0; i < p.nbe; ++i) f.blab[ob + i] = p.blab[i];
     for (long i = 0; i < p.V.N( ); ++i) f.V[oV + i] = p.V[i];
-    ov += p.nv; ot += p.nt; ob += p.nbe; oV += p.V.N( );
+    ot += p.nt; ob += p.nbe; oV += p.V.N( );
   }
 }
 
@@ -4954,9 +5002,93 @@ static bool gatherDistMesh(const DistributedMesh< Mesh > *D, long what, long onl
   return true;
 }
 
+// the usual plot (no comm=, no global=true, no byrank / rank=, as the plot of a local mesh): the local mesh of the
+// process of the stream (process 0, overlap included) and its values, no communication (not collective); the cut
+// of the overlap (the boundary elements of label D.interfaceLabel with a neighbour in the cover mesh; the edges of
+// the user keep their label) of label -111111, as the interfaces of a ddm (drawn, not with cmm="... ddmborder=0")
+template< class Mesh >
+static void packLocalPiece(vector< char > &b, const DistributedMesh< Mesh > &D, const KN_< double > &V) {
+  typedef typename Mesh::Rd Rd;
+  const Mesh &Th = *D.LocalMesh;
+  const Mesh *Cv = D.CoverMesh;
+  const int nve = Mesh::Element::nv;
+  packPiece(b, Th, V);
+  if (!Cv || D.localToCoverElement.N( ) != Th.nt) return;
+  // the labels of the boundary elements, after the vertices (xyz, lab), elements (vertices, lab), boundary vertices
+  size_t pos = 3 * sizeof(int) + (size_t)Th.nv * (3 * sizeof(double) + sizeof(int)) + (size_t)Th.nt * (nve + 1) * sizeof(int)
+               + (size_t)Th.nbe * Mesh::BorderElement::nv * sizeof(int);
+  for (int be = 0; be < Th.nbe; ++be, pos += sizeof(int)) {
+    if (Th.be(be).lab != D.interfaceLabel) continue;
+    int f;
+    const int k = Th.BoundaryElement(be, f);
+    const int kc = D.localToCoverElement[k];
+    const Rd P = Th[k][f];
+    int fc = 0;
+    double dmin = 1e300;
+    for (int j = 0; j < nve; ++j) {
+      const double d = (Rd((*Cv)[kc][j]) - P).norme2( );
+      if (d < dmin) { dmin = d; fc = j; }
+    }
+    if (Cv->ElementAdj(kc, fc) >= 0) { const int lab = -111111; memcpy(&b[pos], &lab, sizeof(int)); }
+  }
+}
+template< class Mesh, class K >
+static bool localDistItem(FEbase< K, v_dfes< Mesh > > *const *fe, const int *cmp, int nc, long what,
+                          DistPlotItem< Mesh > &out) {
+  if (!ThePlotStream) return false;
+  GFESpace< Mesh > *f0 = **fe[0]->pVh;
+  ffassert(f0);
+  const DistributedMesh< Mesh > *D = &dist(*f0).DTh( );
+  for (int c = 0; c < nc; ++c) {
+    GFESpace< Mesh > *fc = **fe[c]->pVh;
+    ffassert(fc);
+    if (&dist(*fc).DTh( ) != D) localError("plot: the components of a distributed vector must be on the same distributed mesh");
+    if (!fe[c]->x( ) || !fe[c]->Vh) localError("plot: distributed FE function not initialized");
+    if (&dist(*fe[c]->Vh).DTh( ) != D) localError("plot: distributed FE function is outdated (Dmesh reassigned): use u=u first");
+  }
+  int lg;
+  KN< typename Mesh::RdHat > Psub;
+  KN< int > Ksub;
+  KN< K > V0 = fe[0]->Vh->newSaveDraw(*fe[0]->x( ), cmp[0], lg, Psub, Ksub, 0);
+  KN< K > V(nc * V0.N( ));
+  for (long j = 0; j < V0.N( ); ++j) V[nc * j] = V0[j];
+  for (int c = 1; c < nc; ++c) {
+    KN< typename Mesh::RdHat > Pc;
+    KN< int > Kc;
+    KN< K > Vc = fe[c]->Vh->newSaveDraw(*fe[c]->x( ), cmp[c], lg, Pc, Kc, 0);
+    ffassert(Vc.N( ) == V0.N( ));
+    for (long j = 0; j < V0.N( ); ++j) V[nc * j + c] = Vc[j];
+  }
+  const int ncomp = sizeof(K) / sizeof(double);
+  KN< double > Vd(ncomp * V.N( ));
+  if (V.N( )) memcpy((double *)Vd, (K *)V, V.N( ) * sizeof(K));
+  vector< char > buf;
+  packLocalPiece(buf, *D, Vd);
+  out.pieces.resize(1);
+  unpackPiece< Mesh >(buf, out.pieces[0]);
+  out.what = what;
+  out.ncomp = ncomp;
+  out.Psub.resize(Psub.N( )); out.Psub = Psub;
+  out.Ksub.resize(Ksub.N( )); out.Ksub = Ksub;
+  return true;
+}
+template< class Mesh >
+static bool localDistMesh(const DistributedMesh< Mesh > *D, long what, DistPlotItem< Mesh > &out) {
+  if (!ThePlotStream) return false;
+  if (!D || !D->LocalMesh) localError("plot: distributed mesh not initialized");
+  KN< double > V0;
+  vector< char > buf;
+  packLocalPiece(buf, *D, V0);
+  out.pieces.resize(1);
+  unpackPiece< Mesh >(buf, out.pieces[0]);
+  out.what = what;
+  return true;
+}
+
 // Phase A d'une fonction EF distribuee de type K, 1 a 3 composantes (e.e[0..2])
 template< class Mesh, class K >
-static bool gatherDistFE(const Plot::Expression2 &e, Stack s, long onlyRank, bool byrank, DistPlotItem< Mesh > &it) {
+static bool gatherDistFE(const Plot::Expression2 &e, Stack s, long onlyRank, bool byrank, DistPlotItem< Mesh > &it,
+                         bool local = false) {
   typedef pair< FEbase< K, v_dfes< Mesh > > *, int > pdf;
   FEbase< K, v_dfes< Mesh > > *fe[3] = {0, 0, 0};
   int cmp[3] = {-1, -1, -1}, nc = 0;
@@ -4965,17 +5097,21 @@ static bool gatherDistFE(const Plot::Expression2 &e, Stack s, long onlyRank, boo
     fe[nc] = p.first;
     cmp[nc] = p.second;
   }
+  if (local) return localDistItem< Mesh, K >(fe, cmp, nc, e.what, it);
   return gatherDistItem< Mesh, K >(fe, cmp, nc, e.what, onlyRank, !byrank, it);
 }
 
 // Phase A d'un item distribue quelconque (fonction EF ou maillage seul) sur un Dmesh de type Mesh
 template< class Mesh >
-static bool gatherDistAny(const Plot::Expression2 &e, Stack s, long onlyRank, bool byrank, DistPlotItem< Mesh > &it) {
-  if (distPlotMeshOnly(e.what))
-    return gatherDistMesh< Mesh >(*GetAny< const DistributedMesh< Mesh > ** >((*e.e[0])(s)), e.what, onlyRank,
-                                  !byrank, it);
-  if (distPlotComplex(e.what)) return gatherDistFE< Mesh, Complex >(e, s, onlyRank, byrank, it);
-  return gatherDistFE< Mesh, double >(e, s, onlyRank, byrank, it);
+static bool gatherDistAny(const Plot::Expression2 &e, Stack s, long onlyRank, bool byrank, DistPlotItem< Mesh > &it,
+                          bool local = false) {
+  if (distPlotMeshOnly(e.what)) {
+    const DistributedMesh< Mesh > *D = *GetAny< const DistributedMesh< Mesh > ** >((*e.e[0])(s));
+    if (local) return localDistMesh< Mesh >(D, e.what, it);
+    return gatherDistMesh< Mesh >(D, e.what, onlyRank, !byrank, it);
+  }
+  if (distPlotComplex(e.what)) return gatherDistFE< Mesh, Complex >(e, s, onlyRank, byrank, it, local);
+  return gatherDistFE< Mesh, double >(e, s, onlyRank, byrank, it, local);
 }
 
 template< class Mesh >
@@ -5175,19 +5311,22 @@ AnyType Plot::operator( )(Stack s) const {
   // Distributed items, collective on each Dmesh comm
   const long onlyRank = nargs[50] ? GetAny< long >((*nargs[50])(s)) : -1;
   const bool byrank = onlyRank >= 0 || (nargs[49] && GetAny< bool >((*nargs[49])(s)));
+  // the distributed items: the global plot (collective on the communicator of the Dmesh) with comm= or global=true
+  // (as the global plot of local meshes) or byrank / rank=; else the usual plot: the local mesh of process 0
+  const bool distLocal = !byrank && !nargs[47] && !(nargs[46] && GetAny< bool >((*nargs[46])(s)));
   vector< DistPlotItem< Mesh3 > > dItems3;    // racine de plot seulement
   vector< DistPlotItem< MeshS > > dItemsS;
   vector< DistPlotItem< MeshL > > dItemsL;
   for (size_t i = 0; i < l.size( ); i++)    // ordre des arguments : meme ordre des collectifs sur tous les rangs
     if (l[i].dist == 3) {
       DistPlotItem< Mesh3 > it;
-      if (gatherDistAny(l[i], s, onlyRank, byrank, it)) dItems3.push_back(it);
+      if (gatherDistAny(l[i], s, onlyRank, byrank, it, distLocal)) dItems3.push_back(it);
     } else if (l[i].dist == 2) {
       DistPlotItem< MeshS > it;
-      if (gatherDistAny(l[i], s, onlyRank, byrank, it)) dItemsS.push_back(it);
+      if (gatherDistAny(l[i], s, onlyRank, byrank, it, distLocal)) dItemsS.push_back(it);
     } else if (l[i].dist == 1) {
       DistPlotItem< MeshL > it;
-      if (gatherDistAny(l[i], s, onlyRank, byrank, it)) dItemsL.push_back(it);
+      if (gatherDistAny(l[i], s, onlyRank, byrank, it, distLocal)) dItemsL.push_back(it);
     }
 
 

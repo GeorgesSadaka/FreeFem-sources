@@ -165,6 +165,12 @@ template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, Expression src);
 
 // Partition globale
+// the core of distribute (msh3.cpp): pTh on all the processes of commIn or on its process 0 only (scatter, nullptr
+// elsewhere), puserpart the partition of the elements (nullptr: method), commIn adopted; used by parmmgs on a DmeshS
+template <class Mesh>
+DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
+                                            std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
+                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate);
 template<class Mesh>
 int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0);
 

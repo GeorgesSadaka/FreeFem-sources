@@ -2375,6 +2375,9 @@ KN<long>* pVhd_numbering(Stack stack, v_dfes<Mesh>** const& p){
   return r;
 }
 
+// Udh.ndofglobal (and Udh.numbering above): collective on the communicator of the Dmesh at the first call
+// (ensureNumbering builds the global numbering): all the processes must call it, never under if (mpirank == 0)
+// (see idp/help/distribute.txt)
 template<class Mesh>
 long pVhd_ndofglobal(v_dfes<Mesh>** p){
   throwassert(p && *p);

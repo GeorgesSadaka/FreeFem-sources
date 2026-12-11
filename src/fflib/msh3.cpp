@@ -12101,81 +12101,19 @@ static int methodCode(std::string& method) {
   else return 3;
 }
 
+// The core of distribute (also used by adaptmeshddm on a DmeshS, plugin adaptmesh_ddm): pTh the global mesh on all
+// the processes of comm (replicated) or on its process 0 only (scatter, nullptr elsewhere); puserpart: the partition
+// of the elements (on the processes which have pTh), or nullptr (method); comm is adopted (released on error)
 template <class Mesh>
-AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
-  pcommworld userComm = nargs[11] ? GetAny<pcommworld>((*nargs[11])(stack)) : nullptr;
-  OwnedComm owned(duplicateComm(userComm));
+DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
+                                            std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
+                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate) {
+  OwnedComm owned(commIn);
   pcommworld comm = owned.c;
   const int crank = commRank(comm), csize = commSize(comm);
-  double precis_mesh(arg(5, stack, 1e-7));
-  long orientation(arg(6, stack, 1L));
-  bool cleanmesh(arg(3, stack, true));
-  bool removeduplicate(arg(4, stack, false));
-  long sizeoverlaps(arg(8, stack, 1L));
-  bool keepGlobal(arg(13, stack, false));
-  long nWorkers(arg(14, stack, 0L));
-
-  string* ppart = nargs[10] ? GetAny<string*>((*nargs[10])(stack)) : 0;
-  std::string method = ppart ? *ppart : "metis";
-  
-  int localNt = (pTh) ? pTh->nt : 0;
-  int mode = detectDistributionMode(localNt, comm);
-
+  const int mode = detectDistributionMode(pTh ? pTh->nt : 0, comm);
   int status = DIST_OK;
-
-  {
-    const int m = methodCode(method);
-    if (agreeOnStatus(m, comm) != -agreeOnStatus(-m, comm)) status = DIST_ARG_METHOD;
-
-    const int s = (int)sizeoverlaps;
-    if (!status && agreeOnStatus(s, comm) != -agreeOnStatus(-s, comm)){
-      status = DIST_ARG_OVERLAP;
-    }
-
-    const int kg = keepGlobal ? 1 : 0;
-    if (!status && agreeOnStatus(kg, comm) && agreeOnStatus(1-kg, comm)){
-      status = DIST_ARG_KEEPGLOBAL;
-    }
-
-    if (!status && nargs[12]){
-      const bool wanted = GetAny<bool>((*nargs[12])(stack));
-      if (wanted != (mode ==DM_SCATTER)) status = DIST_ARG_SCATTER;
-    }
-    if (!status) status = checkPartitionMethod(method);
-    if (!status && mode == DM_SCATTER && method == "parmetis") status = DIST_PARMETIS_SCAT;
-
-    const int w = (int)nWorkers;
-    if (!status && agreeOnStatus(w, comm) != -agreeOnStatus(-w, comm)){
-      status = DIST_ARG_PARTWORKERS;
-    }
-  }
-  status = agreeOnStatus(status, comm);
-  if (status) distributedError(comm, distributeStatusMessage(status));
-
-  if (nargs[12]){
-    bool wanted = GetAny<bool>((*nargs[12])(stack));
-    if (wanted && mode != DM_SCATTER){
-      distributedError(comm, "distribute: user asked scatter = true but all ranks share the global mesh.");
-    }
-    if (!wanted && mode == DM_SCATTER){
-      distributedError(comm, "distribute: user asked scatter=false, but the mesh is present only on rank 0.");
-    }
-  }
-
-  {
-    const int kg = keepGlobal ? 1 : 0;
-    const int anyTrue = agreeOnStatus(kg, comm);
-    const int anyFalse = agreeOnStatus(1 - kg, comm);
-    if (anyTrue && anyFalse){
-      distributedError(comm, "distribute: keepGlobal must be the same on all ranks");
-    }
-  }
-
-  if (mode == DM_SCATTER && method == "parmetis"){
-  distributedError(comm, "distribute: partmethod= \"parmetis\" not supported with scatter mode");
-  }
-
+  struct RecvdGuard { Mesh *m = nullptr; ~RecvdGuard() { if (m) m->destroy(); } } recvdGuard;// the received cover
   const Mesh* pWork = nullptr;
   const Mesh* trueGlobal = nullptr;
   KN<int> globalPartition;
@@ -12186,8 +12124,8 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
     pWork = pTh;
     if (mode == DM_REPLICATED && keepGlobal) {trueGlobal = pTh;}
     globalPartition.resize(pTh->nt);
-    if (nargs[9]){
-      KN_<long> userpart = GetAny<KN_<long>>((*nargs[9])(stack));
+    if (puserpart){
+      const KN_<long> &userpart = *puserpart;
       if (userpart.N() != pTh->nt){
         status = DIST_PART_SIZE;
       }
@@ -12216,7 +12154,7 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
     }
     else {
       Mesh* recvd = recvMesh<Mesh>(0, comm);
-      Add2StackOfPtr2FreeRC(stack, recvd);
+      recvdGuard.m = recvd;
       globalPartition = recvPartition(recvd->nt, 0, comm);
       pWork = recvd;
     }
@@ -12427,9 +12365,99 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   DTh->adoptComm(owned.release());
   DTh->coverPartition = coverPartition;
 
+  return DTh;
+}
+
+template <class Mesh>
+AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
+  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  pcommworld userComm = nargs[11] ? GetAny<pcommworld>((*nargs[11])(stack)) : nullptr;
+  OwnedComm owned(duplicateComm(userComm));
+  pcommworld comm = owned.c;
+  const int crank = commRank(comm), csize = commSize(comm);
+  double precis_mesh(arg(5, stack, 1e-7));
+  long orientation(arg(6, stack, 1L));
+  bool cleanmesh(arg(3, stack, true));
+  bool removeduplicate(arg(4, stack, false));
+  long sizeoverlaps(arg(8, stack, 1L));
+  bool keepGlobal(arg(13, stack, false));
+  long nWorkers(arg(14, stack, 0L));
+
+  string* ppart = nargs[10] ? GetAny<string*>((*nargs[10])(stack)) : 0;
+  std::string method = ppart ? *ppart : "metis";
+  
+  int localNt = (pTh) ? pTh->nt : 0;
+  int mode = detectDistributionMode(localNt, comm);
+
+  int status = DIST_OK;
+
+  {
+    const int m = methodCode(method);
+    if (agreeOnStatus(m, comm) != -agreeOnStatus(-m, comm)) status = DIST_ARG_METHOD;
+
+    const int s = (int)sizeoverlaps;
+    if (!status && agreeOnStatus(s, comm) != -agreeOnStatus(-s, comm)){
+      status = DIST_ARG_OVERLAP;
+    }
+
+    const int kg = keepGlobal ? 1 : 0;
+    if (!status && agreeOnStatus(kg, comm) && agreeOnStatus(1-kg, comm)){
+      status = DIST_ARG_KEEPGLOBAL;
+    }
+
+    if (!status && nargs[12]){
+      const bool wanted = GetAny<bool>((*nargs[12])(stack));
+      if (wanted != (mode ==DM_SCATTER)) status = DIST_ARG_SCATTER;
+    }
+    if (!status) status = checkPartitionMethod(method);
+    if (!status && mode == DM_SCATTER && method == "parmetis") status = DIST_PARMETIS_SCAT;
+
+    const int w = (int)nWorkers;
+    if (!status && agreeOnStatus(w, comm) != -agreeOnStatus(-w, comm)){
+      status = DIST_ARG_PARTWORKERS;
+    }
+  }
+  status = agreeOnStatus(status, comm);
+  if (status) distributedError(comm, distributeStatusMessage(status));
+
+  if (nargs[12]){
+    bool wanted = GetAny<bool>((*nargs[12])(stack));
+    if (wanted && mode != DM_SCATTER){
+      distributedError(comm, "distribute: user asked scatter = true but all ranks share the global mesh.");
+    }
+    if (!wanted && mode == DM_SCATTER){
+      distributedError(comm, "distribute: user asked scatter=false, but the mesh is present only on rank 0.");
+    }
+  }
+
+  {
+    const int kg = keepGlobal ? 1 : 0;
+    const int anyTrue = agreeOnStatus(kg, comm);
+    const int anyFalse = agreeOnStatus(1 - kg, comm);
+    if (anyTrue && anyFalse){
+      distributedError(comm, "distribute: keepGlobal must be the same on all ranks");
+    }
+  }
+
+  if (mode == DM_SCATTER && method == "parmetis"){
+  distributedError(comm, "distribute: partmethod= \"parmetis\" not supported with scatter mode");
+  }
+
+  KN<long> userpart0;
+  if (nargs[9]) { KN_<long> up = GetAny<KN_<long>>((*nargs[9])(stack)); userpart0.resize(up.N()); userpart0 = up; }
+  DistributedMesh<Mesh>* DTh = buildDistributedMesh<Mesh>(pTh, nargs[9] ? &userpart0 : nullptr, owned.release(), method,
+                                                          sizeoverlaps, keepGlobal, nWorkers, precis_mesh, orientation,
+                                                          cleanmesh, removeduplicate);
   Add2StackOfPtr2FreeRC(stack, DTh);
   return DTh;
 }
+
+template DistributedMesh<MeshS>* buildDistributedMesh<MeshS>(const MeshS *, const KN_<long> *, pcommworld, std::string, long, bool,
+                                                              long, double, long, bool, bool);
+template DistributedMesh<Mesh3>* buildDistributedMesh<Mesh3>(const Mesh3 *, const KN_<long> *, pcommworld, std::string, long, bool,
+                                                              long, double, long, bool, bool);
+template DistributedMesh<MeshL>* buildDistributedMesh<MeshL>(const MeshL *, const KN_<long> *, pcommworld, std::string, long, bool,
+                                                              long, double, long, bool, bool);
 
 template<class Mesh>
 const Mesh* get_localmesh(Stack stack, const DistributedMesh<Mesh>** const & DTh)
