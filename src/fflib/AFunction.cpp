@@ -303,9 +303,46 @@ static void ffPrintVars(Stack stack)
 
 // The line of the debug console read from a terminal with a small line editor (not Windows): the arrows left and
 // right move in the line (instead of writing ^[[D ^[[C), up and down go through the lines already typed, Home/End
-// (and Ctrl-A, Ctrl-E), Backspace, Delete, Ctrl-K (to the end), Ctrl-U (the whole line); Ctrl-D on an empty line:
-// the end of the input. The terminal in non canonical mode without echo during the reading only (restored after,
+// (and Ctrl-A, Ctrl-E), Backspace, Delete, Ctrl-U (the whole line), Ctrl-R (resume), Ctrl-K (kill); Ctrl-D on an
+// empty line: the end of the input. The terminal in non canonical mode without echo during the reading only (restored after,
 // the signals kept: Ctrl-C still interrupts). Not a terminal (a file, a pipe, the fifo of ff-mpirun): std::getline.
+// SIGUSR2 (Ctrl-R in the window of ffglut): resume, as the command resume; installed without SA_RESTART so that it
+// interrupts the reading of the keyboard by the console (see error.hpp)
+void ffResumeHandler(int) { ff_resumeRequested = 1; }
+void ffKillHandler(int) { ff_killRequested = 1; }// SIGURG (Ctrl-K in the window of ffglut): kill
+// the ffglut of this process: its descendant whose command is ffglut* (see error.hpp)
+int ffFindFfglutPid()
+{
+#ifndef _WIN32
+  FILE *f = popen("ps -A -o pid= -o ppid= -o comm=", "r");
+  if (!f) return 0;
+  map<int,int> parent; map<int,string> name;
+  char buf[4096];
+  while (fgets(buf, sizeof(buf), f)) {
+    int pid, ppid; char comm[4000];
+    if (sscanf(buf, "%d %d %3999[^\n]", &pid, &ppid, comm) == 3) { parent[pid] = ppid; name[pid] = comm; }
+  }
+  pclose(f);
+  int me = getpid();
+  for (map<int,string>::iterator i = name.begin(); i != name.end(); ++i) {
+    size_t b = i->second.rfind('/');
+    if (i->second.find("ffglut", b == string::npos ? 0 : b + 1) == string::npos) continue;
+    int p = i->first;
+    for (int k = 0; k < 20 && p > 1 && parent.count(p); ++k) { p = parent[p]; if (p == me) return i->first; }
+  }
+#endif
+  return 0;
+}
+// the handler of SIGINT and SIGUSR1 (Ctrl-C): the one of FreeFEM (signalInterruptHandler of lg.ypp: the console at
+// the next statement), and SIGUSR1 to ffglut: a wait=1 ended at once (see error.hpp)
+void (*ff_ctrlCHandler0)(int) = 0;
+void ffCtrlCHandler(int signum)
+{
+  if (ff_ctrlCHandler0) ff_ctrlCHandler0(signum);
+#ifndef _WIN32
+  if (ff_ffglutPid > 0) kill(ff_ffglutPid, SIGUSR1);
+#endif
+}
 #ifndef _WIN32
 static vector<string> ffConsoleHistory;
 static bool ffIsUtf8Cont(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
@@ -335,13 +372,14 @@ static bool ffConsoleReadLine(const string &prompt, string &line)
     while (true) {
       ssize_t r = read(0, &c, 1);
       if (r == 1) return true;
-      if (r < 0 && errno == EINTR) continue;
+      if (r < 0 && errno == EINTR) { if (ff_resumeRequested || ff_killRequested) return false; continue; }// ffglut: Ctrl-R, Ctrl-K
       return false;
     }
   };
   char c;
   while (getc(c)) {
     if (c == '\r' || c == '\n') { cout << "\n" << flush; if (!line.empty()) ffConsoleHistory.push_back(line); return true; }
+    else if (c == 18) { line = "resume"; cout << "\r" << prompt << line << "\x1b[K\n" << flush; return true; }// Ctrl-R
     else if (c == 4) {// Ctrl-D: the end of the input on an empty line, otherwise delete
       if (line.empty()) { cout << "\n" << flush; return false; }
       if (pos < line.size()) { size_t e = pos + 1; while (e < line.size() && ffIsUtf8Cont(line[e])) ++e; line.erase(pos, e - pos); redraw(); }
@@ -351,7 +389,7 @@ static bool ffConsoleReadLine(const string &prompt, string &line)
     }
     else if (c == 1) { pos = 0; redraw(); }// Ctrl-A
     else if (c == 5) { pos = line.size(); redraw(); }// Ctrl-E
-    else if (c == 11) { line.erase(pos); redraw(); }// Ctrl-K
+    else if (c == 11) { line = "kill"; cout << "\r" << prompt << line << "\x1b[K\n" << flush; return true; }// Ctrl-K
     else if (c == 21) { line.clear(); pos = 0; redraw(); }// Ctrl-U
     else if (c == 27) {// the escape sequences: ESC [ x, ESC [ n ~, ESC O x
       char c1, c2;
@@ -402,10 +440,11 @@ void RunPauseConsole(Stack stack, Block *capturedBlock)
   // the command keys; the variables only on demand (vars)
   auto keys = [](){ if (mpirank==0)
     cout << "\n-- pause() : FreeFEM debug console -- type one FreeFEM "
-         << "statement per line (ending in ';'), 'resume' alone to "
-         << "continue the script, 'vars' alone to list the script's "
-         << "variables, or 'kill' alone to end FreeFEM --" << endl; };
+         << "statement per line (ending in ';'), 'resume' alone (or Ctrl-R, "
+         << "also in the window of ffglut) to continue the script, 'vars' alone to list the script's "
+         << "variables, or 'kill' alone (or Ctrl-K) to end FreeFEM --" << endl; };
   keys();
+  ff_resumeRequested = 0; ff_killRequested = 0;// a Ctrl-R or a Ctrl-K pressed before the console: ignored
   string line;
   while (true)
   {
@@ -415,6 +454,14 @@ void RunPauseConsole(Stack stack, Block *capturedBlock)
     // input, left the console at once and the script stayed blocked after resume)
     bool ok = true;
     if (mpirank==0) ok = ffConsoleReadLine("pause> ", line);
+    if (mpirank==0 && ff_killRequested) {// Ctrl-K in the window of ffglut (SIGURG): the reading interrupted, kill
+      ff_killRequested = 0; line = "kill"; ok = true; cin.clear();
+      cout << "kill (Ctrl-K)" << endl;
+    }
+    else if (mpirank==0 && ff_resumeRequested) {// Ctrl-R in the window of ffglut (SIGUSR2): the reading interrupted, resume
+      ff_resumeRequested = 0; line = "resume"; ok = true; cin.clear();
+      cout << "resume (Ctrl-R)" << endl;
+    }
     if (ffapi::mpi_bcast_line) ffapi::mpi_bcast_line(line, ok);
     if (!ok) break; // EOF (Ctrl-D)
     size_t b = line.find_first_not_of(" \t\r");
@@ -427,6 +474,12 @@ void RunPauseConsole(Stack stack, Block *capturedBlock)
     if (cmd=="resume") break;
     if (cmd=="kill") {
       if (mpirank==0) cout << "-- kill: ending FreeFEM --" << endl;
+#ifndef _WIN32
+      {// the window of ffglut closed too: its process ended (otherwise it waits for Esc, and the end waits for it)
+        int pid = ff_ffglutPid > 0 ? ff_ffglutPid : ffFindFfglutPid();
+        if (pid > 0) kill(pid, SIGTERM);
+      }
+#endif
       ff_finalize();
       exit(0); // a stop asked by the user, not an error (a nonzero code made mpiexec report a failure)
     }

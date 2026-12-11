@@ -53,6 +53,13 @@ case "$o" in
 "-win"|"-wg"|"-glut"|"-fglut"|"-gff") nw=0;;
 esac
 done
+# the number of processes (-np N or -n N before the script): a Ctrl-C ends the run when one of them has ended
+np=0; prev=
+for o in "$@"; do
+case "$o" in *.edp|*.md) break;; esac
+case "$prev" in "-np"|"-n") case "$o" in ''|*[!0-9]*) ;; *) np=$o;; esac;; esac
+prev=$o
+done
 ffopt=()
 script=0   # 1 after the script: the arguments go to FreeFem++-mpi unchanged
 #echo $1 ---
@@ -95,7 +102,13 @@ set +m
 exec 4<&0   # the keyboard (a background command without job control reads /dev/null: cat reads it from 4)
 # the keyboard lines for mpirun: in the foreground group, Ctrl-C ignored; read -e (readline): the arrows move in the
 # line (not ^[[D ^[[C in the debug console, see help(pause)), up and down: the lines already typed
-( trap '' INT; set -o history 2> /dev/null; HISTFILE=
+# Ctrl-R and Ctrl-K (readline, an inputrc of its own which includes the one of the user): the line resume or kill, at
+# once (the debug console resumes the script or ends FreeFEM)
+ffinputrc=`mktemp "${TMPDIR:-/tmp}/ff-mpirun-inputrc.XXXXXX"` || ffinputrc=
+if [ -n "$ffinputrc" ]; then
+  { [ -f "${INPUTRC:-$HOME/.inputrc}" ] && echo "\$include ${INPUTRC:-$HOME/.inputrc}"; echo '"\C-r": "\C-e\C-uresume\C-m"'; echo '"\C-k": "\C-e\C-ukill\C-m"'; } > "$ffinputrc"
+fi
+( trap '' INT; set -o history 2> /dev/null; HISTFILE=; [ -n "$ffinputrc" ] && export INPUTRC="$ffinputrc"
   while IFS= read -r -e ffline <&4; do printf '%s\n' "$ffline"; [ -n "$ffline" ] && history -s -- "$ffline"; done ) > "$fifo" &
 catpid=$!
 disown "$catpid" 2> /dev/null   # killed at the end: no message "Terminated" of bash for it
@@ -103,11 +116,29 @@ ffprocs() { # the FreeFEM processes started by mpirun (its descendants named Fre
   ps -A -o pid= -o ppid= -o comm= | awk -v r="$mpipid" '{ p[$1]=$2; c[$1]=$3 }
     END { for (i in p) { j=i; while (j in p && j!=r && j>1) j=p[j]; if (j==r && c[i] ~ /FreeFem\+\+-mpi/) print i } }'
 }
+ffglutprocs() { # the windows of ffglut of the run (descendants of mpirun named ffglut*)
+  ps -A -o pid= -o ppid= -o comm= | awk -v r="$mpipid" '{ p[$1]=$2; c[$1]=$3 }
+    END { for (i in p) { j=i; while (j in p && j!=r && j>1) j=p[j]; n=c[i]; sub(/.*\//, "", n); if (j==r && n ~ /^ffglut/) print i } }'
+}
 # SIGUSR1, not SIGINT: FreeFEM takes it as a Ctrl-C, and no library installs a handler for it (mmg, ParMmg, mshmet
 # end the program on a SIGINT, which a thread of MPI can get during their call)
-trap 'kill -USR1 `ffprocs` 2> /dev/null' INT
+# If a FreeFEM process has already ended (an execution error: the others wait for ever in a collective operation,
+# the debug console can not open), the Ctrl-C ends the whole run, as before the debug console, and closes the window
+# of ffglut (it ignores the signals of the end of mpirun and would stay open).
+ffctrlc() {
+  ffp=`ffprocs`
+  ffn=`echo $ffp | wc -w`
+  if [ "$np" -gt 0 ] && [ "$ffn" -lt "$np" ]; then
+    echo "ff-mpirun: $((np-ffn)) of the $np FreeFEM processes ended (an error?): Ctrl-C ends the run" >&2
+    ffg=`ffglutprocs`; [ -n "$ffg" ] && kill -TERM $ffg 2> /dev/null
+    kill -TERM -- -"$mpipid" 2> /dev/null || kill -TERM "$mpipid" 2> /dev/null
+  else
+    kill -USR1 $ffp 2> /dev/null
+  fi
+}
+trap ffctrlc INT
 st=0
 while kill -0 "$mpipid" 2> /dev/null; do wait "$mpipid"; st=$?; done   # wait: interrupted by each Ctrl-C
 kill "$catpid" 2> /dev/null
-rm -f "$fifo"
+rm -f "$fifo" $ffinputrc
 exit $st

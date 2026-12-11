@@ -1,8 +1,9 @@
 remapP1ddmBuild(Tho, Do[], Th, R), remapP1ddmApply(R, uo[], u[] [, groups]),
 remapP1ddmFree(R) : remapP1ddm split in 2 parts (load "adaptmesh_ddm", MPI),
   to transfer several fields between the same distributed meshes (mesh,
-  mesh3, meshS) at the cost of one; meshS: remapP1ddmBuild(Tho, Do[], Th,
-  Dn[], R), Dn the partition of unity of the new mesh (see
+  mesh3, meshS, meshL) at the cost of one; meshS: remapP1ddmBuild(Tho, Do[],
+  Th, Dn[], R), Dn the partition of unity of the new mesh; meshL (after
+  adaptmeshddm of a meshL): then exchange(A, u[], scaled=true) (see
   help("remapP1ddm")):
   remapP1ddmBuild(Tho, Do[], Th, R): computed once: the coefficients of the
     slopes of the owned old control volumes (Do = 1 on the vertices of Tho

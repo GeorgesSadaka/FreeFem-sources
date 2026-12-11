@@ -3496,9 +3496,13 @@ static double RemapP0DDM3(const Fem2D::Mesh3 *const &pTho, KN_< double > const &
   return 0.;
 }
 // the operators of remapP0ddmBuild (2d or 3d), by their number
+struct RemapDDMLOp;// meshL (1D): defined with remapP0ddm of a meshL
+static void RemapDDMLFree(RemapDDMLOp *op);
+static void RemapDDMLApply(const RemapDDMLOp &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups);
 struct RemapOp {
   RemapDDM2::Op *o2;
   RemapDDM3::Op *o3;
+  RemapDDMLOp *oL;// meshL (value-initialized: null for the 2d and 3d operators)
 };
 static std::map< long, RemapOp > remapOps;
 static long remapOpCount = 0;
@@ -3507,6 +3511,7 @@ static void RemapOpFree(long R) {
   if (it == remapOps.end( )) return;
   delete it->second.o2;
   delete it->second.o3;
+  RemapDDMLFree(it->second.oL);
   remapOps.erase(it);
 }
 // remapP0ddmBuild(Tho, Do[], Th, R): the operator number R (a former operator R is freed)
@@ -3531,6 +3536,7 @@ static void RemapOpApply(long R, KN_< double > const &uo, KN< double > &u, const
   auto it = remapOps.find(R);
   if (it == remapOps.end( )) ExecError("remapP0ddmApply: unknown operator (remapP0ddmBuild first)");
   if (it->second.o2) RemapDDM2::Apply(*it->second.o2, uo, u, groups);
+  else if (it->second.oL) RemapDDMLApply(*it->second.oL, uo, u, groups);
   else RemapDDM3::Apply(*it->second.o3, uo, u, groups);
 }
 // remapP0ddmApply(R, uo[], u[]): all the components share the limiter
@@ -4480,14 +4486,18 @@ static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const 
 }
 }// namespace RemapP1DDMOp
 
-// the operators of remapP1ddmBuild, by their number
+// the operators of remapP1ddmBuild, by their number (meshL: in remapP1LOps, the same numbers)
+struct RemapP1DDMLOp;// meshL (1D): defined with remapP1ddm of a meshL
+static void RemapP1DDMLFree(RemapP1DDMLOp *op);
+static void RemapP1DDMLApply(const RemapP1DDMLOp &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups);
 static std::map< long, RemapP1DDMOp::Op * > remapP1Ops;
+static std::map< long, RemapP1DDMLOp * > remapP1LOps;
 static long remapP1OpCount = 0;
 static void RemapP1OpFree(long R) {
   auto it = remapP1Ops.find(R);
-  if (it == remapP1Ops.end( )) return;
-  delete it->second;
-  remapP1Ops.erase(it);
+  if (it != remapP1Ops.end( )) { delete it->second; remapP1Ops.erase(it); }
+  auto itL = remapP1LOps.find(R);
+  if (itL != remapP1LOps.end( )) { RemapP1DDMLFree(itL->second); remapP1LOps.erase(itL); }
 }
 static long RemapP1OpSet(long *pR, RemapP1DDMOp::Op *op) {
   RemapP1OpFree(*pR);
@@ -4515,6 +4525,8 @@ static long RemapP1DDMBuildS(const Fem2D::MeshS *const &pTho, KN_< double > cons
   return RemapP1OpSet(pR, RemapP1DDMOp::BuildS(*pTho, Do, *pTh, Dn));
 }
 static void RemapP1OpApply(long R, KN_< double > const &uo, KN< double > &u, const std::vector< int > &groups) {
+  auto itL = remapP1LOps.find(R);
+  if (itL != remapP1LOps.end( )) { RemapP1DDMLApply(*itL->second, uo, u, groups); return; }
   auto it = remapP1Ops.find(R);
   if (it == remapP1Ops.end( )) ExecError("remapP1ddmApply: unknown operator (remapP1ddmBuild first)");
   RemapP1DDMOp::Apply(*it->second, uo, u, groups);
@@ -4564,8 +4576,748 @@ static double RemapP1DDMS(const Fem2D::MeshS *const &pTho, KN_< double > const &
   return 0.;
 }
 
+// ============================================================================================================
+// adaptmeshddm of a meshL (1D, distributed): ThL = adaptmeshddm(ThL, u [, v, [w1, w2], ...], owned=D[], err=, ...)
+//   ThL: the LOCAL mesh with overlap (MatCreate); owned = the P0 partition of unity (one value per segment: the
+//   segments of the distribution, stable from one adaptation to the next; for P1 unknowns, from a MatCreate (P0) of
+//   the same local mesh) or the P1 one (one value per vertex, A.D: a segment with an end of the mesh belongs to the
+//   owner of this end, the others to the owner of their vertex of smallest coordinates x, then y, then z; the owner
+//   of an interface vertex changes with MatCreate: the interfaces move by one segment at each adaptation); returns
+//   the adapted local mesh WITHOUT overlap (then DmeshReconstruct, MatCreate)
+//   in 1D the owned part of each process is a set of pieces of curve: each process remeshes its own pieces with
+//   their ends fixed (the interfaces between the processes and the ends of the mesh), so the global mesh is
+//   conforming without exchange and the partition is kept; the sizes as adaptmesh of a meshL (msh3.cpp): from the
+//   second derivative of the functions along the curve, computed on the local mesh with overlap (the two sides of an
+//   interface), each function scaled by its global range (max - min on all the processes), bounded by hmin and hmax,
+//   limited by the curvature (thetamax), gradation (ratio); the boundary points: the ends of the mesh keep their
+//   label, the interfaces get the label -111111
+//   periodic: nothing to do in 1D (fvscheme glues the 2 ends, fixed points)
+//   options: err (0.01), hmin (global length / 9000), hmax (global length), ratio (1.8), abserror (false), cutoff
+//   (1e-6), nbjacoby (0), verbosity, thetamax (10 degrees), owned (required), comm (mpiCommWorld)
+// ============================================================================================================
+class AdaptationDDML : public E_F0mps {
+ public:
+  typedef pmeshL Result;
+  static basicAC_F0::name_and_type name_param[];
+  static const int n_name_param = 11;
+  Expression nargs[n_name_param];
+  Expression getmesh;
+  vector< Expression > sol;
+  double arg(int i, Stack s, double a) const { return nargs[i] ? GetAny< double >((*nargs[i])(s)) : a; }
+  long arg(int i, Stack s, long a) const { return nargs[i] ? GetAny< long >((*nargs[i])(s)) : a; }
+  bool arg(int i, Stack s, bool a) const { return nargs[i] ? GetAny< bool >((*nargs[i])(s)) : a; }
+  AdaptationDDML(const basicAC_F0 &args) {
+    args.SetNameParam(n_name_param, name_param, nargs);
+    getmesh = to< pmeshL >(args[0]);
+    for (int i = 1; i < args.size( ); i++)
+      if (args[i].left( ) == atype< E_Array >( )) {// a vector function: each component
+        const E_Array *a = dynamic_cast< const E_Array * >(args[i].LeftValue( ));
+        ffassert(a);
+        for (int j = 0; j < a->size( ); j++) sol.push_back(to< double >((*a)[j]));
+      } else
+        sol.push_back(to< double >(args[i]));
+    if (sol.empty( )) CompileError("adaptmeshddm(ThL, u, ...): the functions of the adaptation are missing");
+    if (!nargs[9]) CompileError("adaptmeshddm(ThL, ...): a meshL needs owned= (the distributed mode)");
+  }
+  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< pmeshL >( ), true); }
+  static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDML(args); }
+  AnyType operator( )(Stack s) const;
+  operator aType( ) const { return atype< pmeshL >( ); }
+};
+basicAC_F0::name_and_type AdaptationDDML::name_param[] = {
+  {"hmin", &typeid(double)}, {"hmax", &typeid(double)}, {"err", &typeid(double)}, {"ratio", &typeid(double)},
+  {"abserror", &typeid(bool)}, {"cutoff", &typeid(double)}, {"nbjacoby", &typeid(long)}, {"verbosity", &typeid(long)},
+  {"thetamax", &typeid(double)}, {"owned", &typeid(KN< double > *)}, {"comm", &typeid(pcommworld)}};
+
+// the integral of 1/h on a segment of length ds, h linear from h0 to h1, and the position where it is c
+static double DDML_IntInvH(double ds, double h0, double h1) {
+  double dh = h1 - h0;
+  if (fabs(dh) < 1e-10*max(h0, h1)) return 2.*ds/(h0 + h1);
+  return ds/dh*log(h1/h0);
+}
+static double DDML_InvIntInvH(double ds, double h0, double h1, double c) {
+  double dh = h1 - h0;
+  if (fabs(dh) < 1e-10*max(h0, h1)) return c*(h0 + h1)/2.;
+  return (h0*exp(c*dh/ds) - h0)*ds/dh;
+}
+// the segments of a meshL owned by this process: owned = P0 (one value per segment) or P1 (one value per vertex:
+// a segment with an end of the mesh (a boundary point not an interface -111111) belongs to the owner of this end,
+// so the ends stay on their process (macro ThPeriodicity: the 2 periodic ends on one process, also when one segment
+// only remains between the interface and the end); the others to the owner of their vertex of smallest coordinates)
+static void DDML_Owned(const Fem2D::MeshL &Th, const KN_< double > &D, KN< int > &own, const char *who) {
+  const int nt = Th.nt, nv = Th.nv;
+  own.resize(nt);
+  if (D.N( ) == nt)
+    for (int k = 0; k < nt; ++k) own[k] = D[k] > 0.5;
+  else if (D.N( ) == nv) {
+    KN< int > isend(nv);
+    isend = 0;
+    for (int ib = 0; ib < Th.nbe; ++ib)
+      if (Th.be(ib).lab != -111111) isend[Th(Th.be(ib)[0])] = 1;
+    for (int k = 0; k < nt; ++k) {
+      int a = Th(k, 0), b = Th(k, 1);
+      const R3 &A = Th(a), &B = Th(b);
+      bool aless = A.x < B.x || (A.x == B.x && (A.y < B.y || (A.y == B.y && A.z <= B.z)));
+      int w = isend[a] ? a : (isend[b] ? b : (aless ? a : b));
+      own[k] = D[w] > 0.5;
+    }
+  }
+  else
+    ExecError((string(who) + ": owned= must have one value per segment (P0) or per vertex (P1)").c_str( ));
+}
+
+AnyType AdaptationDDML::operator( )(Stack stack) const {
+  MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
+  const Fem2D::MeshL *pTh = GetAny< pmeshL >((*getmesh)(stack));
+  if (!pTh) ExecError("adaptmeshddm: the meshL is not defined");
+  const Fem2D::MeshL &Th = *pTh;
+  pcommworld pcomm = nargs[10] ? GetAny< pcommworld >((*nargs[10])(stack)) : nullptr;
+  MPI_Comm comm = pcomm ? *(MPI_Comm *)pcomm : MPI_COMM_WORLD;
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  const int nv = Th.nv, nt = Th.nt, ns = sol.size( );
+  long verb = arg(7, stack, (long)verbosity);
+  KN< int > own;
+  DDML_Owned(Th, *GetAny< KN< double > * >((*nargs[9])(stack)), own, "adaptmeshddm");
+  // the values of the functions at the vertices
+  KNM< double > u(nv, ns);
+  KN< int > done(nv);
+  done = 0;
+  for (int k = 0; k < nt; ++k)
+    for (int l = 0; l < 2; ++l) {
+      int i = Th(k, l);
+      if (done[i]) continue;
+      done[i] = 1;
+      mp->setP(pTh, k, l);
+      for (int j = 0; j < ns; ++j) u(i, j) = GetAny< double >((*sol[j])(stack));
+    }
+  *mp = mps;
+  // the global length and the global range of each function (the owned segments of all the processes)
+  double lenl = 0, len = 0;
+  for (int k = 0; k < nt; ++k)
+    if (own[k]) lenl += Th[k].mesure( );
+  MPI_Allreduce(&lenl, &len, 1, MPI_DOUBLE, MPI_SUM, comm);
+  vector< double > mnl(ns, 1e300), mxl(ns, -1e300), mn(ns), mx(ns);
+  for (int k = 0; k < nt; ++k)
+    if (own[k])
+      for (int l = 0; l < 2; ++l)
+        for (int j = 0; j < ns; ++j) { mnl[j] = min(mnl[j], u(Th(k, l), j)); mxl[j] = max(mxl[j], u(Th(k, l), j)); }
+  MPI_Allreduce(mnl.data( ), mn.data( ), ns, MPI_DOUBLE, MPI_MIN, comm);
+  MPI_Allreduce(mxl.data( ), mx.data( ), ns, MPI_DOUBLE, MPI_MAX, comm);
+  const double err = arg(2, stack, 0.01), ratio = arg(3, stack, 1.8), cutoff = arg(5, stack, 1e-6);
+  const long nbjacoby = arg(6, stack, 0L);
+  const double hmax = arg(1, stack, len), hmin = min(arg(0, stack, len/9000.), hmax);
+  const bool abserror = arg(4, stack, false);
+  const double thetamax = arg(8, stack, 10.)*M_PI/180.;
+  if (err <= 0) ExecError("adaptmeshddm (meshL): err must be > 0");
+  vector< double > scal(ns);
+  for (int j = 0; j < ns; ++j) scal[j] = abserror ? 1. : 1./max(mx[j] - mn[j], cutoff);
+  // the segments around each vertex
+  KN< int > deg(nv + 1), adj(2*nt);
+  deg = 0;
+  for (int k = 0; k < nt; ++k) { deg[Th(k, 0) + 1]++; deg[Th(k, 1) + 1]++; }
+  for (int i = 0; i < nv; ++i) deg[i + 1] += deg[i];
+  {
+    KN< int > c(nv);
+    c = 0;
+    for (int k = 0; k < nt; ++k)
+      for (int l = 0; l < 2; ++l) { int i = Th(k, l); adj[deg[i] + c[i]++] = k; }
+  }
+  // the second derivative at the vertices with 2 segments (the overlap gives the 2 sides of an interface)
+  KN< double > d2(nv);
+  KN< int > hasd2(nv);
+  d2 = 0.;
+  hasd2 = 0;
+  for (int i = 0; i < nv; ++i) {
+    if (deg[i + 1] - deg[i] != 2) continue;
+    int k1 = adj[deg[i]], k2 = adj[deg[i] + 1];
+    int a = Th(k1, 0) == i ? Th(k1, 1) : Th(k1, 0), b = Th(k2, 0) == i ? Th(k2, 1) : Th(k2, 0);
+    double sa = (R3(Th(i)) - R3(Th(a))).norme( ), sb = (R3(Th(b)) - R3(Th(i))).norme( );
+    for (int j = 0; j < ns; ++j) {
+      double g1 = (u(i, j) - u(a, j))/sa, g2 = (u(b, j) - u(i, j))/sb;
+      d2[i] = max(d2[i], scal[j]*fabs(2.*(g2 - g1)/(sa + sb)));
+    }
+    hasd2[i] = 1;
+  }
+  // the fixed vertices: as adaptmesh of a meshL, and the changes of owner (the interfaces between the processes)
+  KN< int > fixed(nv);
+  fixed = 0;
+  for (int i = 0; i < nv; ++i) {
+    int nk = deg[i + 1] - deg[i];
+    if (nk != 2) fixed[i] = 1;
+    else {
+      int k1 = adj[deg[i]], k2 = adj[deg[i] + 1];
+      if (Th[k1].lab != Th[k2].lab || own[k1] != own[k2]) fixed[i] = 1;
+    }
+  }
+  for (int ib = 0; ib < Th.nbe; ++ib) fixed[Th(Th.be(ib)[0])] = 1;
+  // the pieces of curve between fixed vertices
+  vector< vector< int > > chains;
+  vector< int > clab, cfwd, cown;
+  KN< int > seen(nt);
+  seen = 0;
+  for (int pass = 0; pass < 2; ++pass)
+    for (int i0 = 0; i0 < nv; ++i0) {
+      if (pass == 0 && !fixed[i0]) continue;
+      for (int p = deg[i0]; p < deg[i0 + 1]; ++p) {
+        int k = adj[p];
+        if (seen[k]) continue;
+        if (pass == 1) fixed[i0] = 1;// a closed curve without fixed vertex
+        vector< int > c(1, i0);
+        clab.push_back(Th[k].lab);
+        cfwd.push_back(Th(k, 0) == i0);
+        cown.push_back(own[k]);
+        int cur = i0;
+        while (true) {
+          seen[k] = 1;
+          int nx = Th(k, 0) == cur ? Th(k, 1) : Th(k, 0);
+          c.push_back(nx);
+          cur = nx;
+          if (fixed[cur]) break;
+          k = adj[deg[cur]] == k ? adj[deg[cur] + 1] : adj[deg[cur]];
+        }
+        chains.push_back(c);
+      }
+    }
+  // the new mesh: the owned pieces only; the sizes at their vertices, then the new vertices equidistribute 1/h
+  int nc = chains.size( );
+  KN< int > newv(nv);
+  newv = -1;
+  vector< R3 > P;
+  vector< int > Plab, E, Elab;
+  for (int ic = 0; ic < nc; ++ic) {
+    if (!cown[ic]) continue;
+    const vector< int > &c = chains[ic];
+    int m = c.size( ) - 1;
+    vector< double > h(m + 1, hmax), sp(m, 0.);
+    for (int q = 0; q < m; ++q) sp[q] = (R3(Th(c[q])) - R3(Th(c[q + 1]))).norme( );
+    vector< double > dd(m + 1, 0.);
+    for (int q = 0; q <= m; ++q) dd[q] = d2[c[q]];
+    if (m >= 1) {// an end without second derivative (an end of the mesh): the one of its neighbour
+      if (!hasd2[c[0]]) dd[0] = dd[1];
+      if (!hasd2[c[m]]) dd[m] = dd[m - 1];
+    }
+    for (int q = 0; q <= m; ++q) h[q] = dd[q] > 0 ? min(hmax, max(hmin, sqrt(8.*err/dd[q]))) : hmax;
+    bool closed = c[0] == c[m] && m >= 2;
+    for (int q = closed ? 0 : 1; q < m; ++q) {// the curvature of the curve
+      int qm = q > 0 ? q - 1 : m - 1;
+      R3 t1 = R3(Th(c[q])) - R3(Th(c[qm])), t2 = R3(Th(c[q + 1])) - R3(Th(c[q]));
+      double co = (t1, t2)/(t1.norme( )*t2.norme( ));
+      double th = acos(max(-1., min(1., co))), kappa = th/((sp[qm] + sp[q])/2.);
+      if (kappa > 0) h[q] = max(hmin, min(h[q], thetamax/kappa));
+      if (closed && q == 0) h[m] = h[0];
+    }
+    for (int it = 0; it < nbjacoby; ++it) {// smoothing
+      vector< double > h0 = h;
+      for (int q = 1; q < m; ++q) h[q] = (h0[q - 1] + 2.*h0[q] + h0[q + 1])/4.;
+    }
+    if (ratio > 1.)// gradation: h(s) <= h(s') + (ratio - 1) |s - s'|
+      for (int sweep = 0; sweep < 2; ++sweep) {
+        for (int q = 1; q <= m; ++q) h[q] = min(h[q], h[q - 1] + (ratio - 1.)*sp[q - 1]);
+        for (int q = m - 1; q >= 0; --q) h[q] = min(h[q], h[q + 1] + (ratio - 1.)*sp[q]);
+      }
+    for (int e = 0; e < 2; ++e) {// the 2 fixed ends of the piece
+      int i = c[e ? m : 0];
+      if (newv[i] < 0) { newv[i] = P.size( ); P.push_back(R3(Th(i))); Plab.push_back(Th(i).lab); }
+    }
+    double I = 0;
+    vector< double > Ik(m);
+    for (int q = 0; q < m; ++q) { Ik[q] = DDML_IntInvH(sp[q], h[q], h[q + 1]); I += Ik[q]; }
+    int n = max(1, (int)floor(I + 0.5));
+    vector< int > nodes(1, newv[c[0]]);
+    int q = 0;
+    double cum = 0;
+    for (int r = 1; r < n; ++r) {
+      double target = r*I/n;
+      while (q < m - 1 && cum + Ik[q] < target) cum += Ik[q++];
+      double sig = DDML_InvIntInvH(sp[q], h[q], h[q + 1], target - cum);
+      sig = min(max(sig, 0.), sp[q]);
+      R3 A(Th(c[q])), B(Th(c[q + 1]));
+      nodes.push_back(P.size( ));
+      P.push_back(A + (B - A)*(sig/sp[q]));
+      Plab.push_back(0);
+    }
+    nodes.push_back(newv[c[m]]);
+    for (size_t r = 0; r + 1 < nodes.size( ); ++r) {// the orientation of the segments of ThL
+      E.push_back(cfwd[ic] ? nodes[r] : nodes[r + 1]);
+      E.push_back(cfwd[ic] ? nodes[r + 1] : nodes[r]);
+      Elab.push_back(clab[ic]);
+    }
+  }
+  int nvn = P.size( ), ntn = Elab.size( );
+  // the boundary points of the new local mesh: its vertices with 1 segment; a boundary point of ThL keeps its label
+  // (an end of the mesh), the others are interfaces between the processes (-111111)
+  vector< int > dn(nvn, 0);
+  for (int k = 0; k < ntn; ++k) { dn[E[2*k]]++; dn[E[2*k + 1]]++; }
+  KN< int > oldlab(nv);
+  oldlab = INT_MIN;
+  for (int ib = 0; ib < Th.nbe; ++ib) oldlab[Th(Th.be(ib)[0])] = Th.be(ib).lab;
+  vector< int > bv, blab;
+  for (int i = 0; i < nv; ++i)
+    if (newv[i] >= 0 && dn[newv[i]] == 1) {
+      bv.push_back(newv[i]);
+      blab.push_back(oldlab[i] != INT_MIN && oldlab[i] != -111111 ? oldlab[i] : -111111);
+    }
+  int nbe = bv.size( );
+  Fem2D::Vertex3 *v = new Fem2D::Vertex3[max(nvn, 1)];
+  Fem2D::EdgeL *t = new Fem2D::EdgeL[max(ntn, 1)];
+  Fem2D::BoundaryPointL *b = nbe ? new Fem2D::BoundaryPointL[nbe] : 0;
+  for (int i = 0; i < nvn; ++i) { v[i].x = P[i].x; v[i].y = P[i].y; v[i].z = P[i].z; v[i].lab = Plab[i]; }
+  for (int k = 0; k < ntn; ++k) { int iv[2] = {E[2*k], E[2*k + 1]}; t[k].set(v, iv, Elab[k]); }
+  for (int ib = 0; ib < nbe; ++ib) { int iv[1] = {bv[ib]}; b[ib].set(v, iv, blab[ib]); }
+  Fem2D::MeshL *ThL = new Fem2D::MeshL(nvn, ntn, nbe, v, t, b, false, false, false, 1, 1e-7, false, 4.*M_PI);
+  ThL->BuildGTree( );
+  if (verb > 0) {
+    long loc[2] = {nt, ntn}, glo[2];
+    MPI_Allreduce(loc, glo, 2, MPI_LONG, MPI_SUM, comm);
+    if (rank == 0)
+      cout << "  -- adaptmeshddm (meshL): " << glo[0] << " local segments (with overlap) -> " << glo[1]
+           << " segments (without overlap)" << endl;
+  }
+  Add2StackOfPtr2FreeRC(stack, ThL);
+  return SetAny< pmeshL >(ThL);
+}
+
+// remapP0ddm(Tho, uo[], Do[], Th, u[]) for meshL (1D, distributed, after adaptmeshddm of a meshL, which keeps the
+//   owned part of each process): uo (P0 on the old local mesh Tho, with overlap; or m components [P0,...,P0])
+//   reconstructed affine along the curve in each segment (the mean of the slopes to the middles of the 2 neighbours,
+//   limited: the values at the ends between the min and the max of uo on the segment and its neighbours, as remapP0
+//   of a meshL), then u = its exact mean on each segment of the new local mesh Th owned by this process (its middle
+//   in a segment of Tho owned: Do > 0.5, P0 or P1 as adaptmeshddm); the others (the overlap) are 0: then
+//   exchange(A, u[], scaled=true) (A on Th); the mass of the owned part is conserved exactly (the 2 meshes cover it,
+//   along the curve)
+//   remapP0ddmBuild(Tho, Do[], Th, R): the geometry once (per old segment: its neighbours and the coefficients of
+//   its slope; per new owned segment: the old segments which meet it, the weights and the offsets of the centers),
+//   remapP0ddmApply(R, uo[], u[] [, groups]) for each field (groups: the numbers of consecutive components sharing
+//   a limiter, default: all together), remapP0ddmFree(R); remapP0ddm: built, applied once, freed
+struct RemapDDMLOp {
+  int nto, nt;// the numbers of segments of Tho and Th
+  std::vector< int > nbBeg, nbIdx;// per old segment: its neighbours along the curve (0, 1 or 2)
+  std::vector< double > nbInv;// 1/(the signed distance of the middles): g = mean of (u_w - u_k) nbInv
+  std::vector< double > half;// per old segment: its half length (the limiter at its 2 ends)
+  std::vector< int > rowBeg, col;// per new segment: the old segments which meet it (none: not owned, 0)
+  std::vector< double > wgt, off;// the weights (the part of the new segment) and the offsets (center - middle)
+};
+static void RemapDDMLFree(RemapDDMLOp *op) { delete op; }
+static RemapDDMLOp *RemapDDMLBuild(const Fem2D::MeshL &Tho, const KN_< double > &Do, const Fem2D::MeshL &Th) {
+  const int nto = Tho.nt, nvo = Tho.nv, nt = Th.nt;
+  KN< int > own;
+  DDML_Owned(Tho, Do, own, "remapP0ddm");
+  // the pieces of curve of Tho (between the vertices without exactly 2 segments): the abscissa of each segment
+  KN< int > deg(nvo + 1), adj(2*nto);
+  deg = 0;
+  for (int k = 0; k < nto; ++k) { deg[Tho(k, 0) + 1]++; deg[Tho(k, 1) + 1]++; }
+  for (int i = 0; i < nvo; ++i) deg[i + 1] += deg[i];
+  {
+    KN< int > c(nvo);
+    c = 0;
+    for (int k = 0; k < nto; ++k)
+      for (int l = 0; l < 2; ++l) { int i = Tho(k, l); adj[deg[i] + c[i]++] = k; }
+  }
+  KN< int > ch(nto), fw(nto);// the piece of each segment, its vertex 0 first along the piece
+  KN< double > s0(nto), len(nto);
+  ch = -1;
+  vector< vector< int > > pk;// the segments of each piece, in order
+  for (int pass = 0; pass < 2; ++pass)
+    for (int i0 = 0; i0 < nvo; ++i0) {
+      if (pass == 0 && deg[i0 + 1] - deg[i0] == 2) continue;
+      for (int p = deg[i0]; p < deg[i0 + 1]; ++p) {
+        int k = adj[p];
+        if (ch[k] >= 0) continue;
+        int ic = pk.size( );
+        pk.push_back(vector< int >( ));
+        int cur = i0;
+        double s = 0;
+        while (true) {
+          ch[k] = ic;
+          fw[k] = Tho(k, 0) == cur;
+          len[k] = Tho[k].mesure( );
+          s0[k] = s;
+          s += len[k];
+          pk[ic].push_back(k);
+          cur = fw[k] ? Tho(k, 1) : Tho(k, 0);
+          if (deg[cur + 1] - deg[cur] != 2) break;
+          int kn = adj[deg[cur]] == k ? adj[deg[cur] + 1] : adj[deg[cur]];
+          if (ch[kn] >= 0) break;
+          k = kn;
+        }
+      }
+    }
+  RemapDDMLOp *op = new RemapDDMLOp;
+  op->nto = nto; op->nt = nt;
+  // the neighbours of each old segment along its piece and the coefficients of its slope
+  op->nbBeg.assign(nto + 1, 0);
+  op->half.resize(nto);
+  {
+    vector< vector< pair< int, double > > > nb(nto);
+    for (int ic = 0; ic < (int)pk.size( ); ++ic) {
+      const vector< int > &L = pk[ic];
+      int m = L.size( );
+      for (int q = 0; q < m; ++q) {
+        int k = L[q];
+        if (q > 0) nb[k].push_back(make_pair(L[q - 1], -1./((len[L[q - 1]] + len[k])/2.)));
+        if (q < m - 1) nb[k].push_back(make_pair(L[q + 1], 1./((len[k] + len[L[q + 1]])/2.)));
+      }
+    }
+    for (int k = 0; k < nto; ++k) {
+      op->half[k] = len[k]/2.;
+      for (auto &e : nb[k]) { op->nbIdx.push_back(e.first); op->nbInv.push_back(e.second/nb[k].size( )); }
+      op->nbBeg[k + 1] = op->nbIdx.size( );
+    }
+  }
+  // the abscissa of a point on the piece ic: its projection on the nearest segment of the piece
+  auto abscissa = [&](const R3 &X, int ic) {
+    double best = 1e300, sb = 0;
+    for (int k : pk[ic]) {
+      R3 A(Tho(Tho(k, fw[k] ? 0 : 1))), B(Tho(Tho(k, fw[k] ? 1 : 0)));
+      R3 AB = B - A;
+      double tt = max(0., min(1., ((X - A), AB)/max((AB, AB), 1e-300)));
+      double d = (X - (A + AB*tt)).norme( );
+      if (d < best) { best = d; sb = s0[k] + tt*len[k]; }
+    }
+    return sb;
+  };
+  // the old segments which meet each new owned segment: the weights and the offsets
+  op->rowBeg.assign(1, 0);
+  for (int kn = 0; kn < nt; ++kn) {
+    R3 A(Th(Th(kn, 0))), B(Th(Th(kn, 1))), M = (A + B)*0.5;
+    int ko = -1;// the segment of Tho of the middle
+    double best = 1e300;
+    for (int k = 0; k < nto; ++k) {
+      R3 PA(Tho(Tho(k, 0))), PB(Tho(Tho(k, 1))), AB = PB - PA;
+      double tt = max(0., min(1., ((M - PA), AB)/max((AB, AB), 1e-300)));
+      double d = (M - (PA + AB*tt)).norme( );
+      if (d < best) { best = d; ko = k; }
+    }
+    if (ko >= 0 && own[ko]) {// not owned (the overlap): no entry, 0, then exchange
+      int ic = ch[ko];
+      double sa = abscissa(A, ic), sb = abscissa(B, ic);
+      if (sa > sb) swap(sa, sb);
+      if (sb > sa) {
+        for (int k : pk[ic]) {
+          double a = max(sa, s0[k]), b = min(sb, s0[k] + len[k]);
+          if (b <= a) continue;
+          op->col.push_back(k); op->wgt.push_back((b - a)/(sb - sa)); op->off.push_back((a + b)/2. - (s0[k] + len[k]/2.));
+        }
+      } else { op->col.push_back(ko); op->wgt.push_back(1.); op->off.push_back(0.); }
+    }
+    op->rowBeg.push_back(op->col.size( ));
+  }
+  return op;
+}
+static void RemapDDMLApply(const RemapDDMLOp &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups0) {
+  const int nto = op.nto;
+  const int m = nto ? uo.N( )/nto : 0;
+  if (m < 1 || uo.N( ) != m*nto) ExecError("remapP0ddmApply (meshL): uo must be P0 on the old mesh of the operator (or [P0,...,P0])");
+  std::vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP0ddmApply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP0ddmApply: the sum of groups must be the number of components");
+  }
+  // the limited slopes of the old segments (the derivative with respect to the abscissa)
+  std::vector< double > g(m*nto, 0.), umin(m), umax(m);
+  for (int k = 0; k < nto; ++k) {
+    if (op.nbBeg[k] == op.nbBeg[k + 1]) continue;// no neighbour: no slope
+    for (int c = 0; c < m; ++c) umin[c] = umax[c] = uo[m*k + c];
+    for (int e = op.nbBeg[k]; e < op.nbBeg[k + 1]; ++e) {
+      const int w = op.nbIdx[e];
+      for (int c = 0; c < m; ++c) {
+        g[m*k + c] += (uo[m*w + c] - uo[m*k + c])*op.nbInv[e];
+        umin[c] = min(umin[c], uo[m*w + c]); umax[c] = max(umax[c], uo[m*w + c]);
+      }
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// the limiter of each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c) {
+        double d = fabs(g[m*k + c])*op.half[k], uk = uo[m*k + c];
+        if (d > 1e-300) a = min(a, min(umax[c] - uk, uk - umin[c])/d);
+      }
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) g[m*k + c] *= a;
+    }
+  }
+  // the products: the exact means of the affine reconstructions on the new owned segments
+  u.resize(m*op.nt);
+  for (int kn = 0; kn < op.nt; ++kn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[kn]; e < op.rowBeg[kn + 1]; ++e) {
+        const int k = op.col[e];
+        s += op.wgt[e]*(uo[m*k + c] + g[m*k + c]*op.off[e]);
+      }
+      u[m*kn + c] = s;
+    }
+}
+// remapP0ddm(Tho, uo[], Do[], Th, u[]) for meshL: built, applied once (all the components together), freed
+static double RemapP0DDML(const pmeshL &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmeshL &pTh,
+                          KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP0ddm: a meshL is not defined");
+  RemapDDMLOp *op = RemapDDMLBuild(*pTho, Do, *pTh);
+  RemapDDMLApply(*op, uo, *pu, std::vector< int >( ));
+  RemapDDMLFree(op);
+  return 0.;
+}
+// remapP0ddmBuild(Tho, Do[], Th, R) for meshL: the operator number R (a former operator R is freed)
+static long RemapP0DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const pmeshL &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP0ddmBuild: a meshL is not defined");
+  RemapOpFree(*pR);
+  long R = ++remapOpCount;
+  remapOps[R] = RemapOp{nullptr, nullptr, RemapDDMLBuild(*pTho, Do, *pTh)};
+  *pR = R;
+  return R;
+}
+
+// remapP1ddm(Tho, uo[], Do[], Th, u[]) for meshL (1D, distributed, after adaptmeshddm of a meshL): the P1 unknowns of
+//   the finite volumes on the median dual (builddualmesh of a meshL: the control volume of a vertex from the middle
+//   of a segment to the middle of the next one); uo (P1 on the old local mesh Tho, with overlap, consistent on it:
+//   after exchange; or m components [P1,...,P1]) reconstructed affine along the curve in each old control volume
+//   (the slope: the mean of the differences to the 2 neighbours divided by the distances of the centers, limited:
+//   the values at the ends between the min and the max of uo on the vertex and its neighbours, Barth-Jespersen, the
+//   same limiter for the components of a group), then u = its exact mean on each new control volume of the new
+//   local mesh Th (with overlap), divided by the part of it covered by Tho; the vertices owned by this process are
+//   covered (the overlap of Tho, 2*order-1 layers, gives the 2 sides of an interface): then
+//   exchange(A, u[], scaled=true) (A on Th) for the others; the mass of the finite volumes sum |C_i| u_i is
+//   conserved (Do: the partition of unity of Tho, P1, only checked)
+//   remapP1ddmBuild(Tho, Do[], Th, R): the geometry once (per old control volume: its neighbours, the coefficients
+//   of its slope, its ends; per new vertex: the old control volumes which meet its control volume, the weights and
+//   the offsets of the centers), remapP1ddmApply(R, uo[], u[] [, groups]) for each field, remapP1ddmFree(R);
+//   remapP1ddm: built, applied once, freed
+//   an old control volume is a slot (a vertex at a place of a piece of curve: a vertex at the 2 ends of a closed
+//   piece has 2 half control volumes)
+struct RemapP1DDMLOp {
+  int nvo, nvn;// the numbers of vertices of Tho and Th
+  std::vector< int > slotV;// per slot: its old vertex
+  std::vector< int > nbBeg, nbIdx;// per slot: its neighbour slots along the piece
+  std::vector< double > nbInv;// 1/(the signed distance of the centers)/(the number of neighbours)
+  std::vector< double > endLo, endHi;// per slot: its 2 ends minus its center (the limiter)
+  std::vector< int > rowBeg, col;// per new vertex: the slots which meet its control volume
+  std::vector< double > wgt, off;// the weights (the part covered) and the offsets (center of the part - center)
+};
+static void RemapP1DDMLFree(RemapP1DDMLOp *op) { delete op; }
+static RemapP1DDMLOp *RemapP1DDMLBuild(const Fem2D::MeshL &Tho, const KN_< double > &Do, const Fem2D::MeshL &Th) {
+  const int nto = Tho.nt, nvo = Tho.nv, nt = Th.nt, nv = Th.nv;
+  if (Do.N( ) != nvo) ExecError("remapP1ddm (meshL): Do must be the P1 partition of unity of Tho");
+  // the pieces of curve of Tho (between the vertices without exactly 2 segments): their vertices in order and the
+  // abscissa of each vertex along its piece
+  KN< int > deg(nvo + 1), adj(2*nto);
+  deg = 0;
+  for (int k = 0; k < nto; ++k) { deg[Tho(k, 0) + 1]++; deg[Tho(k, 1) + 1]++; }
+  for (int i = 0; i < nvo; ++i) deg[i + 1] += deg[i];
+  {
+    KN< int > c(nvo);
+    c = 0;
+    for (int k = 0; k < nto; ++k)
+      for (int l = 0; l < 2; ++l) { int i = Tho(k, l); adj[deg[i] + c[i]++] = k; }
+  }
+  KN< int > seen(nto);
+  seen = 0;
+  vector< vector< int > > pv, pk;// per piece: its vertices, its segments
+  vector< vector< double > > ps;// per piece: the abscissas of its vertices
+  for (int pass = 0; pass < 2; ++pass)
+    for (int i0 = 0; i0 < nvo; ++i0) {
+      if (pass == 0 && deg[i0 + 1] - deg[i0] == 2) continue;
+      for (int p = deg[i0]; p < deg[i0 + 1]; ++p) {
+        int k = adj[p];
+        if (seen[k]) continue;
+        vector< int > V(1, i0), K;
+        vector< double > S(1, 0.);
+        int cur = i0;
+        while (true) {
+          seen[k] = 1;
+          int nx = Tho(k, 0) == cur ? Tho(k, 1) : Tho(k, 0);
+          K.push_back(k);
+          S.push_back(S.back( ) + Tho[k].mesure( ));
+          V.push_back(nx);
+          cur = nx;
+          if (deg[cur + 1] - deg[cur] != 2) break;
+          int kn = adj[deg[cur]] == k ? adj[deg[cur] + 1] : adj[deg[cur]];
+          if (seen[kn]) break;
+          k = kn;
+        }
+        pv.push_back(V); pk.push_back(K); ps.push_back(S);
+      }
+    }
+  const int np = pv.size( );
+  RemapP1DDMLOp *op = new RemapP1DDMLOp;
+  op->nvo = nvo; op->nvn = nv;
+  // the slots (the old control volumes): [lo, hi] (the middles of the segments around the vertex), the center
+  vector< int > slot0(np + 1, 0);
+  for (int ip = 0; ip < np; ++ip) slot0[ip + 1] = slot0[ip] + pv[ip].size( );
+  const int ns = slot0[np];
+  vector< double > clo(ns), chi(ns), cc(ns);
+  op->slotV.resize(ns); op->endLo.resize(ns); op->endHi.resize(ns);
+  op->nbBeg.assign(1, 0);
+  for (int ip = 0; ip < np; ++ip) {
+    const vector< int > &V = pv[ip];
+    const vector< double > &S = ps[ip];
+    int nq = V.size( );
+    for (int q = 0; q < nq; ++q) {
+      int sl = slot0[ip] + q;
+      op->slotV[sl] = V[q];
+      clo[sl] = q > 0 ? 0.5*(S[q - 1] + S[q]) : S[q];
+      chi[sl] = q < nq - 1 ? 0.5*(S[q] + S[q + 1]) : S[q];
+      cc[sl] = 0.5*(clo[sl] + chi[sl]);
+      op->endLo[sl] = clo[sl] - cc[sl]; op->endHi[sl] = chi[sl] - cc[sl];
+    }
+    for (int q = 0; q < nq; ++q) {// the neighbours along the piece and the coefficients of the slope
+      int sl = slot0[ip] + q, nnb = 0;
+      int nbs[2];
+      double D[2];
+      for (int r = q - 1; r <= q + 1; r += 2) {
+        if (r < 0 || r >= nq) continue;
+        int sr = slot0[ip] + r;
+        double d = cc[sr] - cc[sl];
+        if (fabs(d) < 1e-300) continue;
+        nbs[nnb] = sr; D[nnb] = d; nnb++;
+      }
+      for (int e = 0; e < nnb; ++e) { op->nbIdx.push_back(nbs[e]); op->nbInv.push_back(1./(D[e]*nnb)); }
+      op->nbBeg.push_back(op->nbIdx.size( ));
+    }
+  }
+  // the piece and the abscissa of a point: its projection on the nearest old segment
+  auto locate = [&](const R3 &X, int &ipb) {
+    double best = 1e300, sb = 0;
+    ipb = -1;
+    for (int ip = 0; ip < np; ++ip)
+      for (size_t q = 0; q < pk[ip].size( ); ++q) {
+        R3 A(Tho(pv[ip][q])), B(Tho(pv[ip][q + 1])), AB = B - A;
+        double tt = max(0., min(1., ((X - A), AB)/max((AB, AB), 1e-300)));
+        double d = (X - (A + AB*tt)).norme( );
+        if (d < best) { best = d; sb = ps[ip][q] + tt*(ps[ip][q + 1] - ps[ip][q]); ipb = ip; }
+      }
+    return sb;
+  };
+  auto abscissaOn = [&](const R3 &X, int ip) {// the abscissa on a given piece
+    double best = 1e300, sb = 0;
+    for (size_t q = 0; q < pk[ip].size( ); ++q) {
+      R3 A(Tho(pv[ip][q])), B(Tho(pv[ip][q + 1])), AB = B - A;
+      double tt = max(0., min(1., ((X - A), AB)/max((AB, AB), 1e-300)));
+      double d = (X - (A + AB*tt)).norme( );
+      if (d < best) { best = d; sb = ps[ip][q] + tt*(ps[ip][q + 1] - ps[ip][q]); }
+    }
+    return sb;
+  };
+  // the segments around each new vertex
+  KN< int > degn(nv + 1), adjn(2*nt);
+  degn = 0;
+  for (int k = 0; k < nt; ++k) { degn[Th(k, 0) + 1]++; degn[Th(k, 1) + 1]++; }
+  for (int i = 0; i < nv; ++i) degn[i + 1] += degn[i];
+  {
+    KN< int > c(nv);
+    c = 0;
+    for (int k = 0; k < nt; ++k)
+      for (int l = 0; l < 2; ++l) { int i = Th(k, l); adjn[degn[i] + c[i]++] = k; }
+  }
+  // the rows: the slots which meet the new control volume of each new vertex
+  op->rowBeg.assign(1, 0);
+  for (int vn = 0; vn < nv; ++vn) {
+    int ip;
+    R3 X(Th(vn));
+    double s = locate(X, ip), a = s, b = s;
+    if (ip >= 0) {
+      for (int p = degn[vn]; p < degn[vn + 1]; ++p) {// the new control volume: to the middles of its segments
+        int k = adjn[p];
+        R3 M = (R3(Th(Th(k, 0))) + R3(Th(Th(k, 1))))*0.5;
+        double sm = abscissaOn(M, ip);
+        a = min(a, sm); b = max(b, sm);
+      }
+      const size_t row0 = op->col.size( );
+      double cov = 0;
+      for (int sl = slot0[ip]; sl < slot0[ip + 1]; ++sl) {
+        double lo = max(a, clo[sl]), hi = min(b, chi[sl]);
+        if (hi <= lo) continue;
+        cov += hi - lo;
+        op->col.push_back(sl); op->wgt.push_back(hi - lo); op->off.push_back(0.5*(lo + hi) - cc[sl]);
+      }
+      if (cov > 0)
+        for (size_t e = row0; e < op->col.size( ); ++e) op->wgt[e] /= cov;
+      else {// a point control volume (not covered): the nearest old control volume
+        int sb = slot0[ip];
+        double db = 1e300;
+        for (int sl = slot0[ip]; sl < slot0[ip + 1]; ++sl) if (fabs(cc[sl] - s) < db) { db = fabs(cc[sl] - s); sb = sl; }
+        op->col.push_back(sb); op->wgt.push_back(1.); op->off.push_back(0.);
+      }
+    }
+    op->rowBeg.push_back(op->col.size( ));
+  }
+  return op;
+}
+static void RemapP1DDMLApply(const RemapP1DDMLOp &op, const KN_< double > &uo, KN< double > &u, const std::vector< int > &groups0) {
+  const int nvo = op.nvo, ns = op.slotV.size( );
+  const int m = nvo ? uo.N( )/nvo : 0;
+  if (m < 1 || uo.N( ) != m*nvo) ExecError("remapP1ddmApply (meshL): uo must be P1 on the old mesh of the operator (or [P1,...,P1])");
+  std::vector< int > groups(groups0);
+  if (groups.empty( )) groups.assign(1, m);
+  {
+    int s = 0;
+    for (int g : groups) { if (g < 1) ExecError("remapP1ddmApply: groups must be positive"); s += g; }
+    if (s != m) ExecError("remapP1ddmApply: the sum of groups must be the number of components");
+  }
+  // the limited slopes of the slots (the derivative with respect to the abscissa)
+  std::vector< double > g(m*ns, 0.), umin(m), umax(m);
+  for (int sl = 0; sl < ns; ++sl) {
+    if (op.nbBeg[sl] == op.nbBeg[sl + 1]) continue;// no neighbour: no slope
+    const int v = op.slotV[sl];
+    for (int c = 0; c < m; ++c) umin[c] = umax[c] = uo[m*v + c];
+    for (int e = op.nbBeg[sl]; e < op.nbBeg[sl + 1]; ++e) {
+      const int w = op.slotV[op.nbIdx[e]];
+      for (int c = 0; c < m; ++c) {
+        g[m*sl + c] += (uo[m*w + c] - uo[m*v + c])*op.nbInv[e];
+        umin[c] = min(umin[c], uo[m*w + c]); umax[c] = max(umax[c], uo[m*w + c]);
+      }
+    }
+    for (int c0 = 0, ig = 0; ig < (int)groups.size( ); c0 += groups[ig], ++ig) {// Barth-Jespersen, each group
+      double a = 1.;
+      for (int c = c0; c < c0 + groups[ig]; ++c)
+        for (int e = 0; e < 2; ++e) {
+          double dv = g[m*sl + c]*(e ? op.endHi[sl] : op.endLo[sl]), u0 = uo[m*v + c];
+          if (dv > 1e-300) a = min(a, (umax[c] - u0)/dv);
+          else if (dv < -1e-300) a = min(a, (umin[c] - u0)/dv);
+        }
+      a = max(0., a);
+      for (int c = c0; c < c0 + groups[ig]; ++c) g[m*sl + c] *= a;
+    }
+  }
+  // the products: the exact means of the affine reconstructions on the new control volumes
+  u.resize(m*op.nvn);
+  for (int vn = 0; vn < op.nvn; ++vn)
+    for (int c = 0; c < m; ++c) {
+      double s = 0;
+      for (int e = op.rowBeg[vn]; e < op.rowBeg[vn + 1]; ++e) {
+        const int sl = op.col[e];
+        s += op.wgt[e]*(uo[m*op.slotV[sl] + c] + g[m*sl + c]*op.off[e]);
+      }
+      u[m*vn + c] = s;
+    }
+}
+// remapP1ddm(Tho, uo[], Do[], Th, u[]) for meshL: built, applied once (all the components together), freed
+static double RemapP1DDML(const pmeshL &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmeshL &pTh,
+                          KN< double > *const &pu) {
+  if (!pTho || !pTh) ExecError("remapP1ddm: a meshL is not defined");
+  RemapP1DDMLOp *op = RemapP1DDMLBuild(*pTho, Do, *pTh);
+  RemapP1DDMLApply(*op, uo, *pu, std::vector< int >( ));
+  RemapP1DDMLFree(op);
+  return 0.;
+}
+// remapP1ddmBuild(Tho, Do[], Th, R) for meshL: the operator number R (a former operator R is freed)
+static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const pmeshL &pTh, long *const &pR) {
+  if (!pTho || !pTh) ExecError("remapP1ddmBuild: a meshL is not defined");
+  RemapP1OpFree(*pR);
+  long R = ++remapP1OpCount;
+  remapP1LOps[R] = RemapP1DDMLBuild(*pTho, Do, *pTh);
+  *pR = R;
+  return R;
+}
+
 static void Load_Init() {
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDM>);
+  Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDML>);// meshL (1D, distributed)
+  Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP0DDML));// meshL
+  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP0DDMBuildL));// meshL
+  Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP1DDML));// meshL (the median dual)
+  Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP1DDMBuildL));// meshL
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP0DDM));
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, const Fem2D::Mesh3 *, KN_< double >, KN_< double >, const Fem2D::Mesh3 *, KN< double > * >(RemapP0DDM3));// 3d meshes
   Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmesh, KN_< double >, pmesh, long * >(RemapP0DDMBuild2));

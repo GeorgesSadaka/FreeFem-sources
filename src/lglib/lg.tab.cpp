@@ -367,6 +367,29 @@ void signalInterruptHandler( int signum ) {
     ff_ctrlCRequested = 1;
 }
 
+// After an execution error of the script: Ctrl-C ends the process again (SIGINT, and SIGUSR1, the Ctrl-C relayed
+// by ff-mpirun), as before the debug console, and closes the window of ffglut of this process (it ignores SIGINT:
+// it stayed open, and the process waited for it). In parallel, the other processes are often blocked in a collective
+// operation and the console can not open: the Ctrl-C ends this process, and mpirun ends the whole run. Not for an
+// error of a statement typed in the debug console (the console stays).
+#ifndef _WIN32
+static volatile int ffGlutPidAfterError = 0;// the ffglut of this process, found when the error occurs
+static void ffCtrlCAfterErrorHandler(int sig) {
+    if (ffGlutPidAfterError > 0) kill(ffGlutPidAfterError, SIGTERM);// kill, signal, raise: async-signal-safe
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+static void ffCtrlCAfterError() {
+#ifndef _WIN32
+    ffGlutPidAfterError = ff_ffglutPid > 0 ? ff_ffglutPid : (ThePlotStream ? ffFindFfglutPid() : 0);
+    signal(SIGINT, ffCtrlCAfterErrorHandler);
+    signal(SIGUSR1, ffCtrlCAfterErrorHandler);
+#else
+    signal(SIGINT, SIG_DFL);
+#endif
+}
+
 
 
 /* Enabling traces.  */
@@ -389,7 +412,7 @@ void signalInterruptHandler( int signum ) {
 
 #if ! defined YYSTYPE && ! defined YYSTYPE_IS_DECLARED
 typedef union YYSTYPE
-#line 186 "lg.ypp"
+#line 209 "lg.ypp"
 {
  double dnum;
 
@@ -424,7 +447,7 @@ typedef union YYSTYPE
  vectorOfInst * endb;
 }
 /* Line 193 of yacc.c.  */
-#line 428 "lg.tab.cpp"
+#line 451 "lg.tab.cpp"
 	YYSTYPE;
 # define yystype YYSTYPE /* obsolescent; will be withdrawn */
 # define YYSTYPE_IS_DECLARED 1
@@ -437,7 +460,7 @@ typedef union YYSTYPE
 
 
 /* Line 216 of yacc.c.  */
-#line 441 "lg.tab.cpp"
+#line 464 "lg.tab.cpp"
 
 #ifdef short
 # undef short
@@ -846,32 +869,32 @@ static const yytype_int16 yyrhs[] =
 /* YYRLINE[YYN] -- source line where rule number YYN was defined.  */
 static const yytype_uint16 yyrline[] =
 {
-       0,   355,   355,   456,   460,   461,   467,   468,   469,   470,
-     471,   472,   473,   474,   475,   476,   477,   478,   479,   480,
-     481,   482,   483,   484,   485,   486,   487,   488,   489,   490,
-     491,   492,   493,   494,   495,   496,   497,   498,   501,   502,
-     507,   507,   507,   507,   507,   507,   510,   511,   512,   513,
-     519,   520,   521,   522,   523,   524,   525,   526,   527,   528,
-     529,   530,   531,   536,   537,   538,   539,   540,   541,   542,
-     543,   547,   548,   549,   550,   551,   552,   556,   557,   562,
-     563,   564,   565,   566,   567,   568,   571,   572,   577,   578,
-     580,   581,   583,   584,   587,   590,   594,   595,   598,   598,
-     599,   600,   601,   603,   602,   619,   618,   634,   635,   639,
-     641,   645,   645,   648,   650,   651,   652,   654,   655,   656,
-     657,   658,   659,   661,   660,   666,   667,   671,   672,   673,
-     674,   679,   681,   684,   688,   692,   699,   702,   710,   718,
-     725,   726,   730,   731,   732,   733,   734,   738,   739,   740,
-     741,   742,   743,   744,   745,   750,   751,   752,   753,   757,
-     758,   759,   760,   761,   762,   763,   764,   765,   766,   767,
-     768,   769,   770,   771,   772,   773,   774,   775,   776,   780,
-     781,   782,   783,   788,   792,   793,   794,   795,   796,   797,
-     798,   799,   800,   801,   802,   803,   804,   805,   806,   807,
-     810,   813,   814,   817,   818,   819,   820,   821,   822,   823,
-     824,   825,   826,   827,   828,   829,   830,   831,   835,   836,
-     840,   841,   842,   846,   847,   855,   859,   860,   861,   862,
-     867,   869,   870,   871,   872,   873,   874,   875,   876,   877,
-     878,   879,   880,   881,   882,   883,   884,   885,   894,   902,
-     903,   904,   905
+       0,   378,   378,   482,   486,   487,   493,   494,   495,   496,
+     497,   498,   499,   500,   501,   502,   503,   504,   505,   506,
+     507,   508,   509,   510,   511,   512,   513,   514,   515,   516,
+     517,   518,   519,   520,   521,   522,   523,   524,   527,   528,
+     533,   533,   533,   533,   533,   533,   536,   537,   538,   539,
+     545,   546,   547,   548,   549,   550,   551,   552,   553,   554,
+     555,   556,   557,   562,   563,   564,   565,   566,   567,   568,
+     569,   573,   574,   575,   576,   577,   578,   582,   583,   588,
+     589,   590,   591,   592,   593,   594,   597,   598,   603,   604,
+     606,   607,   609,   610,   613,   616,   620,   621,   624,   624,
+     625,   626,   627,   629,   628,   645,   644,   660,   661,   665,
+     667,   671,   671,   674,   676,   677,   678,   680,   681,   682,
+     683,   684,   685,   687,   686,   692,   693,   697,   698,   699,
+     700,   705,   707,   710,   714,   718,   725,   728,   736,   744,
+     751,   752,   756,   757,   758,   759,   760,   764,   765,   766,
+     767,   768,   769,   770,   771,   776,   777,   778,   779,   783,
+     784,   785,   786,   787,   788,   789,   790,   791,   792,   793,
+     794,   795,   796,   797,   798,   799,   800,   801,   802,   806,
+     807,   808,   809,   814,   818,   819,   820,   821,   822,   823,
+     824,   825,   826,   827,   828,   829,   830,   831,   832,   833,
+     836,   839,   840,   843,   844,   845,   846,   847,   848,   849,
+     850,   851,   852,   853,   854,   855,   856,   857,   861,   862,
+     866,   867,   868,   872,   873,   881,   885,   886,   887,   888,
+     893,   895,   896,   897,   898,   899,   900,   901,   902,   903,
+     904,   905,   906,   907,   908,   909,   910,   911,   920,   928,
+     929,   930,   931
 };
 #endif
 
@@ -2290,7 +2313,7 @@ yyreduce:
   switch (yyn)
     {
         case 2:
-#line 355 "lg.ypp"
+#line 378 "lg.ypp"
     {
                         // pause()/debug console lean path (see AFunction.cpp
                         // OneOperatorPause / E_pause, and Compile() above):
@@ -2357,14 +2380,17 @@ yyreduce:
                         }
                         catch ( E_exception & e)  {
                           cerr << e.what() << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return 1; }
                         catch( Error & err) {
                           cerr << err.what() << endl;
 			  cerr << " err code " << err.errcode() << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return err.errcode();
                         }
                          catch( ...) { cerr << "Strange catch exception ???\n";
                           cerr << " at exec line  " << TheCurrentLine << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return 1;
                          }
 
@@ -2393,387 +2419,387 @@ yyreduce:
     break;
 
   case 4:
-#line 460 "lg.ypp"
+#line 486 "lg.ypp"
     {ff_dbg_lookahead=(yychar!=YYEMPTY);(yyval.cinst) = (yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 5:
-#line 461 "lg.ypp"
+#line 487 "lg.ypp"
     {ff_dbg_lookahead=(yychar!=YYEMPTY);(yyval.cinst) = ((yyvsp[(1) - (2)].cinst)+=(yyvsp[(2) - (2)].cexp));;}
     break;
 
   case 6:
-#line 467 "lg.ypp"
+#line 493 "lg.ypp"
     { (yyval.clist_id) = new ListOfId();;}
     break;
 
   case 7:
-#line 468 "lg.ypp"
+#line 494 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (1)].str)));;}
     break;
 
   case 8:
-#line 469 "lg.ypp"
+#line 495 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (3)].str),(yyvsp[(3) - (3)].cexp)));;}
     break;
 
   case 9:
-#line 470 "lg.ypp"
+#line 496 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (2)].str),Find((yyvsp[(1) - (2)].str)),atype<FE<double,2> **>()));;}
     break;
 
   case 10:
-#line 471 "lg.ypp"
+#line 497 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str),Find((yyvsp[(1) - (3)].str)),atype<FE<double,2> **>(),true));;}
     break;
 
   case 11:
-#line 472 "lg.ypp"
+#line 498 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (2)].str),Find((yyvsp[(1) - (2)].str)),atype<FE<double,3> **>()));;}
     break;
 
   case 12:
-#line 473 "lg.ypp"
+#line 499 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str),Find((yyvsp[(1) - (3)].str)),atype<FE<double,3> **>(),true));;}
     break;
 
   case 13:
-#line 474 "lg.ypp"
+#line 500 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (2)].str),Find((yyvsp[(1) - (2)].str)),atype<FE<double,4> **>()));;}
     break;
 
   case 14:
-#line 475 "lg.ypp"
+#line 501 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str),Find((yyvsp[(1) - (3)].str)),atype<FE<double,4> **>(),true));;}
     break;
 
   case 15:
-#line 476 "lg.ypp"
+#line 502 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (2)].str),Find((yyvsp[(1) - (2)].str)),atype<FE<double,5> **>()));;}
     break;
 
   case 16:
-#line 477 "lg.ypp"
+#line 503 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str),Find((yyvsp[(1) - (3)].str)),atype<FE<double,5> **>(),true));;}
     break;
 
   case 17:
-#line 478 "lg.ypp"
+#line 504 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (2)].str),C_F0(),(yyvsp[(1) - (2)].type)->right()));;}
     break;
 
   case 18:
-#line 479 "lg.ypp"
+#line 505 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str),C_F0(),(yyvsp[(1) - (3)].type),true));;}
     break;
 
   case 19:
-#line 480 "lg.ypp"
+#line 506 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(2) - (3)].clist_id)));;}
     break;
 
   case 20:
-#line 481 "lg.ypp"
+#line 507 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (5)].clist_id),true,true));;}
     break;
 
   case 21:
-#line 482 "lg.ypp"
+#line 508 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (4)].clist_id),true,false));;}
     break;
 
   case 22:
-#line 483 "lg.ypp"
+#line 509 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (3)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 23:
-#line 484 "lg.ypp"
+#line 510 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (5)].clist_id)));;}
     break;
 
   case 24:
-#line 485 "lg.ypp"
+#line 511 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (6)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (6)].clist_id),false,true));;}
     break;
 
   case 25:
-#line 486 "lg.ypp"
+#line 512 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (7)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (7)].clist_id),true,true));;}
     break;
 
   case 26:
-#line 487 "lg.ypp"
+#line 513 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (6)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (6)].clist_id),true,false));;}
     break;
 
   case 27:
-#line 488 "lg.ypp"
+#line 514 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (5)].str),(yyvsp[(5) - (5)].cexp)));;}
     break;
 
   case 28:
-#line 489 "lg.ypp"
+#line 515 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (4)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (4)].str),Find((yyvsp[(3) - (4)].str)),atype<FE<double,2> **>()));;}
     break;
 
   case 29:
-#line 490 "lg.ypp"
+#line 516 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str),Find((yyvsp[(3) - (5)].str)),atype<FE<double,2> **>(),true));;}
     break;
 
   case 30:
-#line 491 "lg.ypp"
+#line 517 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (4)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (4)].str),Find((yyvsp[(3) - (4)].str)),atype<FE<double,3> **>()));;}
     break;
 
   case 31:
-#line 492 "lg.ypp"
+#line 518 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str),Find((yyvsp[(3) - (5)].str)),atype<FE<double,3> **>(),true));;}
     break;
 
   case 32:
-#line 493 "lg.ypp"
+#line 519 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (4)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (4)].str),Find((yyvsp[(3) - (4)].str)),atype<FE<double,4> **>()));;}
     break;
 
   case 33:
-#line 494 "lg.ypp"
+#line 520 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str),Find((yyvsp[(3) - (5)].str)),atype<FE<double,4> **>(),true));;}
     break;
 
   case 34:
-#line 495 "lg.ypp"
+#line 521 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (4)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (4)].str),Find((yyvsp[(3) - (4)].str)),atype<FE<double,5> **>()));;}
     break;
 
   case 35:
-#line 496 "lg.ypp"
+#line 522 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str),Find((yyvsp[(3) - (5)].str)),atype<FE<double,5> **>(),true));;}
     break;
 
   case 36:
-#line 497 "lg.ypp"
+#line 523 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (4)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(4) - (4)].str),C_F0(),(yyvsp[(3) - (4)].type)->right()));;}
     break;
 
   case 37:
-#line 498 "lg.ypp"
+#line 524 "lg.ypp"
     { (yyval.clist_id) = (yyvsp[(1) - (5)].clist_id); (yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str),C_F0(),(yyvsp[(3) - (5)].type),true));;}
     break;
 
   case 38:
-#line 501 "lg.ypp"
+#line 527 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (1)].str)));;}
     break;
 
   case 39:
-#line 502 "lg.ypp"
+#line 528 "lg.ypp"
     { (yyval.clist_id)=(yyvsp[(1) - (3)].clist_id)  ; (yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 46:
-#line 510 "lg.ypp"
+#line 536 "lg.ypp"
     {(yyval.cexp)=currentblock->NewVar<LocalVariable>((yyvsp[(1) - (1)].str),dcltype);;}
     break;
 
   case 47:
-#line 511 "lg.ypp"
+#line 537 "lg.ypp"
     {(yyval.cexp)=currentblock->NewVar<LocalVariable>((yyvsp[(1) - (3)].str),dcltype,(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 48:
-#line 512 "lg.ypp"
+#line 538 "lg.ypp"
     {(yyval.cexp)=currentblock->NewVar<LocalVariable>((yyvsp[(1) - (4)].str),dcltype,(yyvsp[(3) - (4)].args));(yyvsp[(3) - (4)].args).destroy();;}
     break;
 
   case 49:
-#line 513 "lg.ypp"
+#line 539 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 50:
-#line 519 "lg.ypp"
+#line 545 "lg.ypp"
     { (yyval.args)=(yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 51:
-#line 520 "lg.ypp"
+#line 546 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (2)].str));;}
     break;
 
   case 52:
-#line 521 "lg.ypp"
+#line 547 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (2)].str));;}
     break;
 
   case 53:
-#line 522 "lg.ypp"
+#line 548 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (2)].str));;}
     break;
 
   case 54:
-#line 523 "lg.ypp"
+#line 549 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (2)].str));;}
     break;
 
   case 55:
-#line 524 "lg.ypp"
+#line 550 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (2)].str));;}
     break;
 
   case 56:
-#line 525 "lg.ypp"
+#line 551 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 57:
-#line 526 "lg.ypp"
+#line 552 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 58:
-#line 527 "lg.ypp"
+#line 553 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 59:
-#line 528 "lg.ypp"
+#line 554 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 60:
-#line 529 "lg.ypp"
+#line 555 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 61:
-#line 530 "lg.ypp"
+#line 556 "lg.ypp"
     { (yyval.args)=make_pair<const char *,const C_F0>((const char *) (yyvsp[(1) - (3)].str),(C_F0) (yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 62:
-#line 531 "lg.ypp"
+#line 557 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += (yyvsp[(3) - (3)].args));;}
     break;
 
   case 64:
-#line 537 "lg.ypp"
+#line 563 "lg.ypp"
     {(yyval.type)=TypeArray((yyvsp[(1) - (4)].type),(yyvsp[(3) - (4)].type));;}
     break;
 
   case 65:
-#line 538 "lg.ypp"
+#line 564 "lg.ypp"
     {(yyval.type)=TypeArray(TypeArray((yyvsp[(1) - (7)].type),(yyvsp[(3) - (7)].type)),(yyvsp[(6) - (7)].type));;}
     break;
 
   case 66:
-#line 539 "lg.ypp"
+#line 565 "lg.ypp"
     {(yyval.type)=TypeArray((yyvsp[(1) - (6)].type),(yyvsp[(3) - (6)].type),(yyvsp[(5) - (6)].type));;}
     break;
 
   case 67:
-#line 540 "lg.ypp"
+#line 566 "lg.ypp"
     {(yyval.type)=TypeArray(TypeArray((yyvsp[(1) - (9)].type),(yyvsp[(3) - (9)].type),(yyvsp[(5) - (9)].type)),(yyvsp[(8) - (9)].type));;}
     break;
 
   case 68:
-#line 541 "lg.ypp"
+#line 567 "lg.ypp"
     {(yyval.type)=TypeTemplate((yyvsp[(1) - (4)].type),(yyvsp[(3) - (4)].type));;}
     break;
 
   case 69:
-#line 542 "lg.ypp"
+#line 568 "lg.ypp"
     {(yyval.type)=TypeArray(TypeTemplate((yyvsp[(1) - (7)].type),(yyvsp[(3) - (7)].type)),(yyvsp[(6) - (7)].type));;}
     break;
 
   case 70:
-#line 543 "lg.ypp"
+#line 569 "lg.ypp"
     {(yyval.type)=TypeArray(TypeTemplate((yyvsp[(1) - (9)].type),(yyvsp[(3) - (9)].type)),(yyvsp[(6) - (9)].type),(yyvsp[(8) - (9)].type));;}
     break;
 
   case 71:
-#line 547 "lg.ypp"
+#line 573 "lg.ypp"
     { (yyval.cexp) =  NewFEvariable((yyvsp[(1) - (1)].str),currentblock,fespacetype,fespacecomplex,fespacedim); ;}
     break;
 
   case 72:
-#line 548 "lg.ypp"
+#line 574 "lg.ypp"
     { (yyval.cexp) =  NewFEarray((yyvsp[(1) - (4)].str),currentblock,fespacetype,(yyvsp[(3) - (4)].cexp),fespacecomplex,fespacedim); ;}
     break;
 
   case 73:
-#line 549 "lg.ypp"
+#line 575 "lg.ypp"
     { (yyval.cexp) =  NewFEvariable((yyvsp[(1) - (3)].str),currentblock,fespacetype,(yyvsp[(3) - (3)].cexp),fespacecomplex,fespacedim);;}
     break;
 
   case 74:
-#line 550 "lg.ypp"
+#line 576 "lg.ypp"
     { (yyval.cexp) =  NewFEvariable((yyvsp[(2) - (3)].clist_id),currentblock,fespacetype,fespacecomplex,fespacedim);;}
     break;
 
   case 75:
-#line 551 "lg.ypp"
+#line 577 "lg.ypp"
     { (yyval.cexp) =  NewFEarray((yyvsp[(2) - (6)].clist_id),currentblock,fespacetype,(yyvsp[(5) - (6)].cexp),fespacecomplex,fespacedim);;}
     break;
 
   case 76:
-#line 552 "lg.ypp"
+#line 578 "lg.ypp"
     { (yyval.cexp) =  NewFEvariable((yyvsp[(2) - (5)].clist_id),currentblock,fespacetype,(yyvsp[(5) - (5)].cexp),fespacecomplex,fespacedim);;}
     break;
 
   case 77:
-#line 556 "lg.ypp"
+#line 582 "lg.ypp"
     { (yyval.cexp) =  NewFEarray((yyvsp[(1) - (4)].str),currentblock,fespacetype,(yyvsp[(3) - (4)].cexp),fespacecomplex,fespacedim); ;}
     break;
 
   case 78:
-#line 557 "lg.ypp"
+#line 583 "lg.ypp"
     { (yyval.cexp) =  NewFEarray((yyvsp[(2) - (6)].clist_id),currentblock,fespacetype,(yyvsp[(5) - (6)].cexp),fespacecomplex,fespacedim);;}
     break;
 
   case 79:
-#line 562 "lg.ypp"
+#line 588 "lg.ypp"
     { fespacedim=2;;}
     break;
 
   case 80:
-#line 563 "lg.ypp"
+#line 589 "lg.ypp"
     { fespacedim=1;;}
     break;
 
   case 81:
-#line 564 "lg.ypp"
+#line 590 "lg.ypp"
     { fespacedim=3;;}
     break;
 
   case 82:
-#line 565 "lg.ypp"
+#line 591 "lg.ypp"
     { fespacedim=4;;}
     break;
 
   case 83:
-#line 566 "lg.ypp"
+#line 592 "lg.ypp"
     { fespacedim=5;;}
     break;
 
   case 84:
-#line 567 "lg.ypp"
+#line 593 "lg.ypp"
     { fespacedim=6;;}
     break;
 
   case 85:
-#line 568 "lg.ypp"
+#line 594 "lg.ypp"
     { fespacedim=7;;}
     break;
 
   case 86:
-#line 571 "lg.ypp"
+#line 597 "lg.ypp"
     {fespacecomplex=false;  fespacetype = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 87:
-#line 572 "lg.ypp"
+#line 598 "lg.ypp"
     {
              if ((yyvsp[(3) - (4)].type) != typevarreal && (yyvsp[(3) - (4)].type) != typevarcomplex) lgerror (" type of finite element <real> or <complex>");
              fespacecomplex=((yyvsp[(3) - (4)].type)==typevarcomplex);
@@ -2781,79 +2807,79 @@ yyreduce:
     break;
 
   case 88:
-#line 577 "lg.ypp"
+#line 603 "lg.ypp"
     {  (yyval.cexp) = (yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 89:
-#line 578 "lg.ypp"
+#line 604 "lg.ypp"
     { (yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 90:
-#line 580 "lg.ypp"
+#line 606 "lg.ypp"
     {  (yyval.cexp) = (yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 91:
-#line 581 "lg.ypp"
+#line 607 "lg.ypp"
     { (yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 92:
-#line 583 "lg.ypp"
+#line 609 "lg.ypp"
     { (yyval.cexp)=0;  (yyval.cexp) = (yyvsp[(2) - (2)].cexp);;}
     break;
 
   case 93:
-#line 584 "lg.ypp"
+#line 610 "lg.ypp"
     { (yyval.cexp)=0;  (yyval.cexp) = (yyvsp[(5) - (5)].cexp);;}
     break;
 
   case 94:
-#line 587 "lg.ypp"
+#line 613 "lg.ypp"
     {(yyval.cexp)=currentblock->NewVar<LocalVariableFES,KN<size_t>>((yyvsp[(1) - (4)].str),typeFESpace((yyvsp[(3) - (4)].args)),(yyvsp[(3) - (4)].args),dimFESpaceImage((yyvsp[(3) - (4)].args)));
      (yyvsp[(3) - (4)].args).destroy(); ;}
     break;
 
   case 95:
-#line 590 "lg.ypp"
+#line 616 "lg.ypp"
     {(yyval.cexp)=currentblock->NewVar<LocalVariableFES,KN<size_t>>((yyvsp[(1) - (3)].str),typeFESpace((yyvsp[(3) - (3)].args)),(yyvsp[(3) - (3)].args),dimFESpaceImage((yyvsp[(3) - (3)].args)));
      (yyvsp[(3) - (3)].args).destroy(); ;}
     break;
 
   case 97:
-#line 595 "lg.ypp"
+#line 621 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 98:
-#line 598 "lg.ypp"
+#line 624 "lg.ypp"
     {dcltype=(yyvsp[(1) - (1)].type);;}
     break;
 
   case 99:
-#line 598 "lg.ypp"
+#line 624 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(3) - (4)].cexp);;}
     break;
 
   case 100:
-#line 599 "lg.ypp"
+#line 625 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(2) - (3)].cexp);;}
     break;
 
   case 101:
-#line 600 "lg.ypp"
+#line 626 "lg.ypp"
     { (yyval.cexp)=(yyvsp[(1) - (2)].cexp);;}
     break;
 
   case 102:
-#line 601 "lg.ypp"
+#line 627 "lg.ypp"
     {(yyval.cexp)=currentblock->NewID((yyvsp[(1) - (5)].type),(yyvsp[(2) - (5)].str),(yyvsp[(4) - (5)].cexp));;}
     break;
 
   case 103:
-#line 603 "lg.ypp"
+#line 629 "lg.ypp"
     {   /* use the stack to store the prev return type*/
                       assert(kkembtype+1<nbembtype);
                       rettype[++kkembtype] = (yyvsp[(2) - (6)].type)->right();
@@ -2865,7 +2891,7 @@ yyreduce:
     break;
 
   case 104:
-#line 612 "lg.ypp"
+#line 638 "lg.ypp"
     { currentblock=(yyvsp[(5) - (10)].routine)->Set((yyvsp[(9) - (10)].cinst));
                        currentblock->Add((yyvsp[(3) - (10)].str),"(",(yyvsp[(5) - (10)].routine)); //pas recursif pour l'instant test  FH 27 dec 2008
                        kkembtype--;
@@ -2875,12 +2901,12 @@ yyreduce:
     break;
 
   case 105:
-#line 619 "lg.ypp"
+#line 645 "lg.ypp"
     {Block::open(currentblock); (yyvsp[(1) - (5)].type)->SetArgs((yyvsp[(4) - (5)].clist_id));;}
     break;
 
   case 106:
-#line 621 "lg.ypp"
+#line 647 "lg.ypp"
     {  //$<cinst>$=currentblock->close(currentblock);
                          // The destroy list is never evaluated for a one-expression
                          // function/varf body, so it is just dropped. (The original
@@ -2895,96 +2921,96 @@ yyreduce:
     break;
 
   case 107:
-#line 634 "lg.ypp"
+#line 660 "lg.ypp"
     {  Block::open(currentblock);;}
     break;
 
   case 108:
-#line 635 "lg.ypp"
+#line 661 "lg.ypp"
     { (yyval.endb)=Block::snewclose(currentblock);
 //  $$=currentblock->close(currentblock);
 ;}
     break;
 
   case 109:
-#line 639 "lg.ypp"
+#line 665 "lg.ypp"
     {ffassert(inloopcount<sizeStackOfLoop);  // modif FH july 2005
                 StackOfLoop[inloopcount++]=currentblock;;}
     break;
 
   case 110:
-#line 641 "lg.ypp"
+#line 667 "lg.ypp"
     {ffassert(inloopcount<sizeStackOfLoop);
                 StackOfLoop[inloopcount++]=currentblock;;}
     break;
 
   case 111:
-#line 645 "lg.ypp"
+#line 671 "lg.ypp"
     {dcltype=(yyvsp[(1) - (1)].type); Block::open(currentblock);  ;}
     break;
 
   case 112:
-#line 646 "lg.ypp"
+#line 672 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(3) - (3)].cexp);;}
     break;
 
   case 113:
-#line 648 "lg.ypp"
+#line 674 "lg.ypp"
     { Block::open(currentblock);;}
     break;
 
   case 114:
-#line 650 "lg.ypp"
+#line 676 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (1)].str)));Block::open(currentblock); ;}
     break;
 
   case 115:
-#line 651 "lg.ypp"
+#line 677 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (3)].str)));(yyval.clist_id)->push_back(UnId((yyvsp[(3) - (3)].str)));Block::open(currentblock); ;}
     break;
 
   case 116:
-#line 652 "lg.ypp"
+#line 678 "lg.ypp"
     { (yyval.clist_id) = new ListOfId(); (yyval.clist_id)->push_back(UnId((yyvsp[(1) - (5)].str)));(yyval.clist_id)->push_back(UnId((yyvsp[(3) - (5)].str)));(yyval.clist_id)->push_back(UnId((yyvsp[(5) - (5)].str)));Block::open(currentblock); ;}
     break;
 
   case 117:
-#line 654 "lg.ypp"
+#line 680 "lg.ypp"
     {(yyval.cexp)=0;;}
     break;
 
   case 118:
-#line 655 "lg.ypp"
+#line 681 "lg.ypp"
     {zzzfff->input((yyvsp[(2) - (2)].str));(yyval.cexp)= 0; ;}
     break;
 
   case 119:
-#line 656 "lg.ypp"
+#line 682 "lg.ypp"
     {load((yyvsp[(2) - (2)].str));(yyval.cexp)= 0; ;}
     break;
 
   case 120:
-#line 657 "lg.ypp"
+#line 683 "lg.ypp"
     {(yyval.cexp)=Try((yyvsp[(3) - (5)].cinst),currentblock->close(currentblock,(yyvsp[(5) - (5)].cexp)));;}
     break;
 
   case 121:
-#line 658 "lg.ypp"
+#line 684 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(1) - (2)].cexp);;}
     break;
 
   case 122:
-#line 659 "lg.ypp"
+#line 685 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 123:
-#line 661 "lg.ypp"
+#line 687 "lg.ypp"
     {(yyvsp[(5) - (6)].cexp)=ForAll(currentblock,(yyvsp[(3) - (6)].clist_id),(yyvsp[(5) - (6)].cexp));;}
     break;
 
   case 124:
-#line 662 "lg.ypp"
+#line 688 "lg.ypp"
     {
                     inloopcount--;
                     (yyval.cexp)=Block::close(currentblock,C_F0(ForAll((yyvsp[(5) - (8)].cexp),(yyvsp[(8) - (8)].cexp))));
@@ -2992,34 +3018,34 @@ yyreduce:
     break;
 
   case 125:
-#line 666 "lg.ypp"
+#line 692 "lg.ypp"
     {inloopcount--; (yyval.cexp)=For((yyvsp[(3) - (9)].cexp),(yyvsp[(5) - (9)].cexp),(yyvsp[(7) - (9)].cexp),(yyvsp[(9) - (9)].cexp));;}
     break;
 
   case 126:
-#line 668 "lg.ypp"
+#line 694 "lg.ypp"
     {inloopcount--;
                  (yyval.cexp)=Block::close(currentblock,C_F0(For((yyvsp[(3) - (9)].cexp),(yyvsp[(5) - (9)].cexp),(yyvsp[(7) - (9)].cexp),(yyvsp[(9) - (9)].cexp))));
                 ;}
     break;
 
   case 127:
-#line 671 "lg.ypp"
+#line 697 "lg.ypp"
     {inloopcount--;(yyval.cexp)=While((yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
     break;
 
   case 128:
-#line 672 "lg.ypp"
+#line 698 "lg.ypp"
     {(yyval.cexp)=FIf((yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
     break;
 
   case 129:
-#line 673 "lg.ypp"
+#line 699 "lg.ypp"
     {(yyval.cexp)=FIf((yyvsp[(3) - (7)].cexp),(yyvsp[(5) - (7)].cexp),(yyvsp[(7) - (7)].cexp));;}
     break;
 
   case 130:
-#line 674 "lg.ypp"
+#line 700 "lg.ypp"
     { /* [[begin:]] [[end:]] */
              (yyvsp[(2) - (3)].cinst).setclose((yyvsp[(3) - (3)].endb));
              (yyval.cexp)=(yyvsp[(2) - (3)].cinst);
@@ -3028,19 +3054,19 @@ yyreduce:
     break;
 
   case 131:
-#line 679 "lg.ypp"
+#line 705 "lg.ypp"
     { /* <<BORDER_ID>> */
                       (yyval.cexp)=0;currentblock->NewID(atype<const E_Border *>(),(yyvsp[(2) - (3)].str),C_F0(TheOperators,"[border]",(yyvsp[(3) - (3)].args)));;}
     break;
 
   case 132:
-#line 681 "lg.ypp"
+#line 707 "lg.ypp"
     {
                       (yyval.cexp)=0;currentblock->NewID(atype<const E_Border *>(),(yyvsp[(2) - (6)].str),C_F0(TheOperators,"[border]",(yyvsp[(4) - (6)].args)));;}
     break;
 
   case 133:
-#line 684 "lg.ypp"
+#line 710 "lg.ypp"
     {
                     if(inloopcount)
                       (yyval.cexp)= C_F0(new E_throw(E_exception::e_break),atype<void>());
@@ -3048,7 +3074,7 @@ yyreduce:
     break;
 
   case 134:
-#line 688 "lg.ypp"
+#line 714 "lg.ypp"
     {
                     if(inloopcount)
                         (yyval.cexp)= C_F0(new E_throw(E_exception::e_continue),atype<void>()) ;
@@ -3056,7 +3082,7 @@ yyreduce:
     break;
 
   case 135:
-#line 692 "lg.ypp"
+#line 718 "lg.ypp"
     {
                     if (kkembtype>=0)
                       (yyval.cexp)= C_F0(new E_throw(E_exception::e_return,(rettype[kkembtype]->CastTo((yyvsp[(2) - (3)].cexp))).OnReturn()) ,atype<void>());
@@ -3064,12 +3090,12 @@ yyreduce:
     break;
 
   case 136:
-#line 699 "lg.ypp"
+#line 725 "lg.ypp"
     {(yyval.cexp) =  (yyvsp[(7) - (7)].cexp); ;}
     break;
 
   case 137:
-#line 702 "lg.ypp"
+#line 728 "lg.ypp"
     {
    Block::open(currentblock);
    (yyval.args) = currentblock->NewVar<LocalVariable>((yyvsp[(2) - (7)].str),atype<double*>());
@@ -3079,7 +3105,7 @@ yyreduce:
     break;
 
   case 138:
-#line 710 "lg.ypp"
+#line 736 "lg.ypp"
     {
     Block::open(currentblock);
     (yyval.args) = currentblock->NewVar<LocalVariable>((yyvsp[(2) - (9)].str),atype<double*>());
@@ -3089,7 +3115,7 @@ yyreduce:
     break;
 
   case 139:
-#line 718 "lg.ypp"
+#line 744 "lg.ypp"
     {
     //currentblock->close(currentblock;);
    (yyval.args) = ((yyvsp[(1) - (2)].args) += currentblock->close(currentblock,(yyvsp[(2) - (2)].cexp)));
@@ -3097,484 +3123,484 @@ yyreduce:
     break;
 
   case 141:
-#line 726 "lg.ypp"
+#line 752 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 148:
-#line 739 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 149:
-#line 740 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"+=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 150:
-#line 741 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"-=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 151:
-#line 742 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"*=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 152:
-#line 743 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"/=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 153:
-#line 744 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,".*=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 154:
-#line 745 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"./=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 156:
-#line 751 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"?:",(yyvsp[(1) - (5)].cexp),(yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
-    break;
-
-  case 157:
-#line 752 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"::",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 158:
-#line 753 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,"::",(yyvsp[(1) - (5)].cexp),(yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
-    break;
-
-  case 160:
-#line 758 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 161:
-#line 759 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 162:
-#line 760 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 163:
-#line 761 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 164:
-#line 762 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 165:
-#line 763 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 166:
-#line 764 "lg.ypp"
-    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
-    break;
-
-  case 167:
 #line 765 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
-  case 168:
+  case 149:
 #line 766 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"+=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 150:
+#line 767 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"-=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 151:
+#line 768 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"*=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 152:
+#line 769 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"/=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 153:
+#line 770 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,".*=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 154:
+#line 771 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"./=",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 156:
+#line 777 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"?:",(yyvsp[(1) - (5)].cexp),(yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
+    break;
+
+  case 157:
+#line 778 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"::",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 158:
+#line 779 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,"::",(yyvsp[(1) - (5)].cexp),(yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
+    break;
+
+  case 160:
+#line 784 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 161:
+#line 785 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 162:
+#line 786 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 163:
+#line 787 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 164:
+#line 788 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 165:
+#line 789 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 166:
+#line 790 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 167:
+#line 791 "lg.ypp"
+    {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
+    break;
+
+  case 168:
+#line 792 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 169:
-#line 767 "lg.ypp"
+#line 793 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 170:
-#line 768 "lg.ypp"
+#line 794 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 171:
-#line 769 "lg.ypp"
+#line 795 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 172:
-#line 770 "lg.ypp"
+#line 796 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 173:
-#line 771 "lg.ypp"
+#line 797 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 174:
-#line 772 "lg.ypp"
+#line 798 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 175:
-#line 773 "lg.ypp"
+#line 799 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 176:
-#line 774 "lg.ypp"
+#line 800 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 177:
-#line 775 "lg.ypp"
+#line 801 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 178:
-#line 776 "lg.ypp"
+#line 802 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 179:
-#line 780 "lg.ypp"
+#line 806 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 180:
-#line 781 "lg.ypp"
+#line 807 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,":");;}
     break;
 
   case 181:
-#line 782 "lg.ypp"
+#line 808 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,":",(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 182:
-#line 783 "lg.ypp"
+#line 809 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,":",(yyvsp[(1) - (5)].cexp),(yyvsp[(3) - (5)].cexp),(yyvsp[(5) - (5)].cexp));;}
     break;
 
   case 183:
-#line 788 "lg.ypp"
+#line 814 "lg.ypp"
     {
       (yyval.args) = (yyvsp[(1) - (3)].cexp);
       (yyval.args) += (yyvsp[(3) - (3)].args); ;}
     break;
 
   case 184:
-#line 792 "lg.ypp"
+#line 818 "lg.ypp"
     {(yyval.args) = 0;;}
     break;
 
   case 185:
-#line 793 "lg.ypp"
+#line 819 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 186:
-#line 794 "lg.ypp"
+#line 820 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 187:
-#line 795 "lg.ypp"
+#line 821 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 188:
-#line 796 "lg.ypp"
+#line 822 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 189:
-#line 797 "lg.ypp"
+#line 823 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 190:
-#line 798 "lg.ypp"
+#line 824 "lg.ypp"
     {(yyval.args) = Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 191:
-#line 799 "lg.ypp"
+#line 825 "lg.ypp"
     {(yyval.args) = make_pair<const char *,const C_F0>((const char *) (yyvsp[(1) - (3)].str),(C_F0) (yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 192:
-#line 800 "lg.ypp"
+#line 826 "lg.ypp"
     {(yyval.args) = (yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 193:
-#line 801 "lg.ypp"
+#line 827 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 194:
-#line 802 "lg.ypp"
+#line 828 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 195:
-#line 803 "lg.ypp"
+#line 829 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 196:
-#line 804 "lg.ypp"
+#line 830 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 197:
-#line 805 "lg.ypp"
+#line 831 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 198:
-#line 806 "lg.ypp"
+#line 832 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 199:
-#line 807 "lg.ypp"
+#line 833 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += (yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 200:
-#line 810 "lg.ypp"
+#line 836 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (5)].args)+= make_pair<const char *,const C_F0>((const char *)(yyvsp[(3) - (5)].str),(C_F0) (yyvsp[(5) - (5)].cexp)));;}
     break;
 
   case 201:
-#line 813 "lg.ypp"
+#line 839 "lg.ypp"
     {(yyval.args)=(yyvsp[(1) - (1)].cexp);;}
     break;
 
   case 202:
-#line 814 "lg.ypp"
+#line 840 "lg.ypp"
     {(yyval.args) = ((yyvsp[(1) - (3)].args) += (yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 203:
-#line 817 "lg.ypp"
+#line 843 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));}
     break;
 
   case 204:
-#line 818 "lg.ypp"
+#line 844 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 205:
-#line 819 "lg.ypp"
+#line 845 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 206:
-#line 820 "lg.ypp"
+#line 846 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 207:
-#line 821 "lg.ypp"
+#line 847 "lg.ypp"
     { (yyval.args)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 208:
-#line 822 "lg.ypp"
+#line 848 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 209:
-#line 823 "lg.ypp"
+#line 849 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 210:
-#line 824 "lg.ypp"
+#line 850 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 211:
-#line 825 "lg.ypp"
+#line 851 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 212:
-#line 826 "lg.ypp"
+#line 852 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 213:
-#line 827 "lg.ypp"
+#line 853 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 214:
-#line 828 "lg.ypp"
+#line 854 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 215:
-#line 829 "lg.ypp"
+#line 855 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 216:
-#line 830 "lg.ypp"
+#line 856 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 217:
-#line 831 "lg.ypp"
+#line 857 "lg.ypp"
     { (yyval.args) = ((yyvsp[(1) - (3)].args) += Find((yyvsp[(3) - (3)].str)));;}
     break;
 
   case 219:
-#line 836 "lg.ypp"
+#line 862 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(1) - (2)].oper),(yyvsp[(2) - (2)].cexp));;}
     break;
 
   case 221:
-#line 841 "lg.ypp"
+#line 867 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 222:
-#line 842 "lg.ypp"
+#line 868 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (3)].oper),(yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].cexp));;}
     break;
 
   case 224:
-#line 847 "lg.ypp"
+#line 873 "lg.ypp"
     {(yyval.cexp)=C_F0(TheOperators,(yyvsp[(2) - (2)].oper),(yyvsp[(1) - (2)].cexp));;}
     break;
 
   case 225:
-#line 855 "lg.ypp"
+#line 881 "lg.ypp"
     {(yyval.cexp)=Find((yyvsp[(1) - (1)].str));;}
     break;
 
   case 226:
-#line 859 "lg.ypp"
+#line 885 "lg.ypp"
     {(yyval.cexp)= CConstant((yyvsp[(1) - (1)].lnum));;}
     break;
 
   case 227:
-#line 860 "lg.ypp"
+#line 886 "lg.ypp"
     {(yyval.cexp)= CConstant((yyvsp[(1) - (1)].dnum));;}
     break;
 
   case 228:
-#line 861 "lg.ypp"
+#line 887 "lg.ypp"
     {(yyval.cexp)= CConstant(complex<double>(0,(yyvsp[(1) - (1)].dnum)));;}
     break;
 
   case 229:
-#line 862 "lg.ypp"
+#line 888 "lg.ypp"
     {(yyval.cexp)= CConstant<const char *>((yyvsp[(1) - (1)].str));;}
     break;
 
   case 230:
-#line 867 "lg.ypp"
+#line 893 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (4)].cexp),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args));;}
     break;
 
   case 231:
-#line 869 "lg.ypp"
+#line 895 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (4)].cexp),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].cexp));;}
     break;
 
   case 232:
-#line 870 "lg.ypp"
+#line 896 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (6)].cexp),(yyvsp[(2) - (6)].oper),(yyvsp[(3) - (6)].cexp),(yyvsp[(5) - (6)].cexp));;}
     break;
 
   case 233:
-#line 871 "lg.ypp"
+#line 897 "lg.ypp"
     {(yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),"[]");;}
     break;
 
   case 234:
-#line 872 "lg.ypp"
+#line 898 "lg.ypp"
     { (yyval.cexp)=C_F0((yyvsp[(1) - (3)].cexp),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 235:
-#line 873 "lg.ypp"
+#line 899 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (3)].str)),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 236:
-#line 874 "lg.ypp"
+#line 900 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (4)].str)),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args)) ;;}
     break;
 
   case 237:
-#line 875 "lg.ypp"
+#line 901 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (3)].str)),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 238:
-#line 876 "lg.ypp"
+#line 902 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (4)].str)),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args)) ;;}
     break;
 
   case 239:
-#line 877 "lg.ypp"
+#line 903 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (3)].str)),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 240:
-#line 878 "lg.ypp"
+#line 904 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (4)].str)),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args)) ;;}
     break;
 
   case 241:
-#line 879 "lg.ypp"
+#line 905 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (3)].str)),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 242:
-#line 880 "lg.ypp"
+#line 906 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (4)].str)),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args)) ;;}
     break;
 
   case 243:
-#line 881 "lg.ypp"
+#line 907 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (3)].str)),(yyvsp[(3) - (3)].str)) ;;}
     break;
 
   case 244:
-#line 882 "lg.ypp"
+#line 908 "lg.ypp"
     { (yyval.cexp)=C_F0(Find((yyvsp[(1) - (4)].str)),(yyvsp[(2) - (4)].oper),(yyvsp[(3) - (4)].args)) ;;}
     break;
 
   case 245:
-#line 883 "lg.ypp"
+#line 909 "lg.ypp"
     {(yyval.cexp)=C_F0(TheRightOperators,(yyvsp[(2) - (2)].oper),(yyvsp[(1) - (2)].cexp));;}
     break;
 
   case 246:
-#line 884 "lg.ypp"
+#line 910 "lg.ypp"
     {(yyval.cexp)=C_F0(TheRightOperators,(yyvsp[(2) - (2)].oper),(yyvsp[(1) - (2)].cexp));;}
     break;
 
   case 247:
-#line 885 "lg.ypp"
+#line 911 "lg.ypp"
     {
              if ((yyvsp[(1) - (4)].type)->right()->CastingFrom((yyvsp[(3) - (4)].cexp).left()) )
                 (yyval.cexp)=(yyvsp[(1) - (4)].type)->right()->CastTo((yyvsp[(3) - (4)].cexp))  ;
@@ -3587,7 +3613,7 @@ yyreduce:
     break;
 
   case 248:
-#line 894 "lg.ypp"
+#line 920 "lg.ypp"
     {
            { (yyval.cexp)=(yyvsp[(1) - (4)].type)->right()->Find("<--",basicAC_F0_wa((yyvsp[(3) - (4)].args)));
            if (!(yyval.cexp).left()) { cerr << " no wait to change (args) in " <<
@@ -3598,28 +3624,28 @@ yyreduce:
     break;
 
   case 249:
-#line 902 "lg.ypp"
+#line 928 "lg.ypp"
     {(yyval.cexp)=(yyvsp[(2) - (3)].cexp);;}
     break;
 
   case 250:
-#line 903 "lg.ypp"
+#line 929 "lg.ypp"
     { (yyval.cexp)=C_F0(TheOperators,"[]",(yyvsp[(2) - (3)].args));;}
     break;
 
   case 251:
-#line 904 "lg.ypp"
+#line 930 "lg.ypp"
     { (yyval.cexp)=C_F0(TheOperators,"<>",(yyvsp[(2) - (3)].args));;}
     break;
 
   case 252:
-#line 905 "lg.ypp"
+#line 931 "lg.ypp"
     { (yyval.cexp)=C_F0(TheOperators,"<>",(yyvsp[(1) - (1)].args));;}
     break;
 
 
 /* Line 1267 of yacc.c.  */
-#line 3623 "lg.tab.cpp"
+#line 3649 "lg.tab.cpp"
       default: break;
     }
   YY_SYMBOL_PRINT ("-> $$ =", yyr1[yyn], &yyval, &yyloc);
@@ -3833,7 +3859,7 @@ yyreturn:
 }
 
 
-#line 909 "lg.ypp"
+#line 935 "lg.ypp"
 
 
 

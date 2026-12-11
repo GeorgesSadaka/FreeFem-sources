@@ -367,6 +367,26 @@ MatriceMorse<R> *Matgrads (const Mesh *pTh,long order, const KN<long> *pvper = 0
                 }
             }
         }
+        // a triangle with a boundary edge (not periodic): the slope by least squares on the centroids of its
+        // adjacent triangles (2 of them), in place of the slope of the values at its vertices (order 2), wrong at
+        // the vertices of the boundary (the weights of MatVFM01 cut by fabs: an interpolation from one side only),
+        // which made spurious waves where a discontinuity reaches the boundary (2DRiemann of freevol_euler2d.edp)
+        if(gk.order==2 && aretesurlebord==1 && !per)
+        {
+            double a11=0,a12=0,a22=0;
+            for(int e=0;e<3;++e) if(lk[e]>=0) { a11+=Pi[e].x*Pi[e].x; a12+=Pi[e].x*Pi[e].y; a22+=Pi[e].y*Pi[e].y; }
+            double det=a11*a22-a12*a12;
+            if(fabs(det) > 1e-12*(a11+a22)*(a11+a22))
+            {
+                for(int l=0; l<ltt[k].size(); ++l) { A(2*k,ltt[k][l]) = 0.; A(2*k+1,ltt[k][l]) = 0.; }
+                for(int e=0;e<3;++e) if(lk[e]>=0)
+                {// grad = M^-1 sum_e Pi[e] (u(lk[e]) - u(k)), M = sum_e Pi[e] Pi[e]^T
+                    double cx=( a22*Pi[e].x-a12*Pi[e].y)/det, cy=(-a12*Pi[e].x+a11*Pi[e].y)/det;
+                    A(2*k,lk[e]) += cx; A(2*k+1,lk[e]) += cy;
+                    A(2*k,k) -= cx; A(2*k+1,k) -= cy;
+                }
+            }
+        }
     }
     delete A0;
     if(verbosity>5 &&!mpirank) cout << "Matgrads:: nb Triangle order1 :"<< no1 << " , order2 : "<< no2 << endl;

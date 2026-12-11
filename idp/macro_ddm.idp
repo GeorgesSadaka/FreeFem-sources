@@ -966,7 +966,10 @@ IFMACRO(dimension,3)
 IFMACRO(meshtype,S)
         ThName = change(ThName, rmledge = -111112);/* meshS: the boundary elements are edges */
 ENDIFMACRO
-IFMACRO(!meshtype,S)
+IFMACRO(meshtype,L)
+        ThName = change(ThName, rmlpoint = -111112);/* meshL: the boundary elements are points */
+ENDIFMACRO
+IFMACRO(meshtype,V)
         ThName = change(ThName, rmlfaces = -111112);
 ENDIFMACRO
 ENDIFMACRO

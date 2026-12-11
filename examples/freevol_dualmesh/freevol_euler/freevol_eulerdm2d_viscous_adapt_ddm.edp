@@ -1,7 +1,7 @@
 // Navier-Stokes equations of gas dynamics in 2D on the dual mesh of F. Bouchut, in parallel (PETSc), with
 //   distributed mesh adaptation: the parallel version of freevol_eulerdm2d_viscous_adapt.edp (the same
 //   equations, scheme and cases 2DViscousShockTube (the default), 2DViscousForwardStep; the numerical flux:
-//   HLLC, nfl of the case)
+//   nfl of the case: HLL for 2DViscousShockTube, HLLC for 2DViscousForwardStep)
 // one mesh Th for the finite volumes and the finite elements (P1 unknowns), so one partition: MatCreate with an
 //   overlap of 2*order-1 layers; A (P1, the partition of unity and the internal energy), AK ([P1,P1,P1,P1], the
 //   exchanges), AU ([P1,P1], the velocity); Thstar = builddualmesh(Th) on each local mesh

@@ -40,6 +40,21 @@ extern int TheCurrentLine;
 // clears it and opens the same debug console as pause() (RunPauseConsole,
 // declared in AFunction.hpp) at the current line -- "halt like a pause()".
 extern volatile int ff_ctrlCRequested;
+// SIGUSR2 (sent by ffglut for a Ctrl-R in its window): the debug console resumes the script, as the command resume
+// (set by ffResumeHandler of AFunction.cpp, installed at the first statement; ignored out of the console)
+extern volatile int ff_resumeRequested;
+void ffResumeHandler(int);
+// SIGURG (Ctrl-K in the window of ffglut): the debug console ends FreeFEM, as the command kill (ffKillHandler)
+extern volatile int ff_killRequested;
+void ffKillHandler(int);
+// The ffglut started by this process (a descendant named ffglut*; 0: none, or not the process 0 in parallel), found
+// at the first statement (ffFindFfglutPid): a Ctrl-C (ffCtrlCHandler, the handler of SIGINT and SIGUSR1) also sends
+// it SIGUSR1, which ends a wait=1 of ffglut (as the key Enter), so the debug console opens at once instead of after
+// the key; kill (and Ctrl-K) ends it, so its window is closed with FreeFEM
+extern volatile int ff_ffglutPid;
+int ffFindFfglutPid();
+void ffCtrlCHandler(int);
+extern void (*ff_ctrlCHandler0)(int);
 // The SIGINT handler of FreeFEM (signalInterruptHandler of lg.ypp, set at the start, read at the first statement), installed again after each
 // statement by ListOfInst::operator(): libraries called by the plugins install their own one and keep it (mmg3d,
 // mmgs, parmmg, mshmet: signal(SIGINT, MMG5_excfun), which ends the program with "Unexpected error: Abnormal end"),

@@ -14,6 +14,16 @@ remapP0ddm(Tho, uo[], Do[], Th, Dn[], u[]) : meshS (after parmmgs): Dn the
   new triangles (the 2 discrete surfaces have different areas): the
   global mass is conserved exactly and H + zb stays constant (a lake at
   rest stays at rest, components in the same group).
+remapP0ddm(Tho, uo[], Do[], Th, u[]) : meshL (1D, after adaptmeshddm of a meshL,
+  which keeps the owned part of each process): the limited affine
+  reconstruction of the old segments along the curve, its exact mean on the
+  new segments owned by this process (Do = A.D of a P0, or of a P1); the
+  others (the overlap) are 0: then exchange(A, u[], scaled=true) (A on Th).
+  The mass is conserved exactly. Example:
+           meshL ThNew = adaptmeshddm(Th, u, err=0.002, owned=D[], comm=mpiCommWorld);
+           DmeshReconstruct(ThNew); real[int] un(1); remapP0ddm(Th, u[], D[], ThNew, un);
+           DmeshCopy(ThNew, Th); MatCreate(Th, A, P0); u = 0; u[] = un;
+           exchange(A, u[], scaled=true);
   Several fields between the same meshes: remapP0ddmBuild(Tho, Do[], Th, R)
   computes the intersections and the lists of the exchanges once, then
   remapP0ddmApply(R, uo[], u[]) for each field (the same result, much

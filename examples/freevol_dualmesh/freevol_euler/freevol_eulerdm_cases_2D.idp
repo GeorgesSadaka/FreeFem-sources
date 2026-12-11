@@ -136,7 +136,7 @@ IFMACRO(case,2DViscousShockTube)
   macro bbsw() [[0.,0.],[1.,0.5]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
   real gamma=1.4;
   real Tf=1., dtplot=.02;
-  int nfl=2;// HLLC
+  int nfl=0;// HLL (less diffusive HLLC: -nf 2)
   // the data of the viscous terms: Prandtl 0.73, no slip on the walls (1, 2, 4), uy = 0 on the symmetry line (3)
   real cmu=5.e-3, clambda=-2./3.*cmu, kcondT=gamma/(gamma-1.)*cmu/0.73;// Prandtl 0.73
   int[int] labwall=[1,2,4], labslip=[3], labin=[-1];

@@ -5953,6 +5953,15 @@ MeshL *truncmesh(const MeshL &Th, const long &kksplit, int *split, bool WithMort
   MeshL *Tht = new MeshL(nv, itt, 0, vertices, edges, 0, cleanmesh, removeduplicate, rebuildboundary, orientation, precis_mesh);
       
   //Tht->BuildBdElem(); done in the constructor
+  // the new boundary points (not boundary points of Th: the cuts, ex. the interfaces of a ddm in macro_ddm.idp) get
+  // the label newbelabel (trunc(..., label=)); INT_MIN: label= not given, the label of the vertex kept (0)
+  if (newbelabel != INT_MIN)
+    for (int k = 0; k < Tht->nbe; ++k) {
+      const R3 &P = Tht->be(k)[0];// the point of the boundary element
+      bool old = false;
+      for (int j = 0; j < Th.nbe && !old; ++j) old = (P - (const R3 &)Th.be(j)[0]).norme( ) < hseuil;
+      if (!old) Tht->be(k).lab = newbelabel;
+    }
   Tht->BuildGTree( );
     
   if (verbosity > 3) {
@@ -6040,7 +6049,9 @@ AnyType Op_trunc_meshL::Op::operator( )(Stack stack) const {
   }
 
   *mp = mps;
-  MeshL *Tht = truncmesh(Th, kkksplit, split, false, label,  precis_mesh, orientation, cleanmesh, removeduplicate);
+  // label= given: the label of the new boundary points (the cuts); not given: they keep the label of their vertex
+  MeshL *Tht = truncmesh(Th, kkksplit, split, false, nargs[1] ? (int)label : INT_MIN, precis_mesh, orientation,
+                         cleanmesh, removeduplicate);
 
   if (renum)
       Renumb<MeshL>(Tht);

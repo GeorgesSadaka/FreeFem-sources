@@ -155,6 +155,9 @@ YYSTYPE *plglval;
 
  int TheCurrentLine=-1; // unset: by default
  volatile int ff_ctrlCRequested=0; // set by the SIGINT handler, see error.hpp
+ volatile int ff_ffglutPid=0; // the pid of the ffglut of this process (0: none), see error.hpp
+ volatile int ff_killRequested=0; // set by SIGURG (Ctrl-K in the window of ffglut): kill, see error.hpp
+ volatile int ff_resumeRequested=0; // set by SIGUSR2 (Ctrl-R in the window of ffglut): resume, see error.hpp
  void (*ff_sigintHandler)(int)=0; // the SIGINT handler of FreeFEM, see error.hpp
 //int NbNewVarWithDel =0; // add FH sep 2016 (bof bof global variable not got but hard to set in E_F0 or C_F0
  long mpisize=0,mpirank=0;

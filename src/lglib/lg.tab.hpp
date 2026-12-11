@@ -154,7 +154,7 @@
 
 #if ! defined YYSTYPE && ! defined YYSTYPE_IS_DECLARED
 typedef union YYSTYPE
-#line 186 "lg.ypp"
+#line 209 "lg.ypp"
 {
  double dnum;
 

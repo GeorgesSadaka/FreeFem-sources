@@ -38,7 +38,9 @@ plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
     cmm="title | xlabel=... | ylabel=... | legend=a,b | logx | logy | loglog
          | xrange=a:b | yrange=a:b"   (xrange, yrange: fixed bounds of an axis)
 
-  Keys in the window: ? help, enter next plot, p previous plot,
+  Keys in the window: ? help, enter next plot, p previous plot, 0 or Home
+  first plot, End last plot (all the plots are kept while ffglut uses less
+  than 2000 MB, or FFGLUT_HISTORY_MB; above: the first one and the last ones),
   f fill, m mesh (with the 3D isosurfaces: their edges, as medit), v values,
   b black background, 3 2D/3D view, k lines/points or complex
   part, G grid, x y log scale (1D graph), s surface/isosurfaces (3D),

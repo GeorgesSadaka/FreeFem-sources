@@ -79,7 +79,7 @@ real tplot = min(dtplot, Tf);// the next plot time
 int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
-    mesh3 ThNew = parmmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, owned=Dunity[]);
+    mesh3 ThNew = parmmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, owned=Dunity[], nobalancing=1);// no repartition by ParMmg (Metis failed on the thin bar of 3DShockTube)
     DmeshReconstruct(ThNew);                // the overlap and the decomposition data
     real[int] UNew(1), UBCNew(1);
     int Rmap = 0;

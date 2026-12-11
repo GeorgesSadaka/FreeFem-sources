@@ -6,7 +6,7 @@
 // cases (macro case, the data in freevol_euler_cases_2D.idp): 2DViscousShockTube (the default), the viscous shock tube of
 //   Daru and Tenaud (2000) on [0,1]x[0,0.5], walls, Tf = 1; 2DViscousForwardStep, the Mach 3 forward-facing step
 //   (Woodward and Colella 1984) on [0,3]x[0,1] with the viscosity of the air, the inflow on x = 0, Tf = 4
-//   the numerical flux: HLLC for both cases (nfl of the case)
+//   the numerical flux: HLL for 2DViscousShockTube, HLLC for 2DViscousForwardStep (nfl of the case)
 // each time step:
 //   1) the Euler step: fvscheme(..., eq="euler"), MUSCL and Heun
 //   2) the viscous terms, implicit: the velocity, then the internal energy. P0 on Th <-> P1 on Th1 by interpolation

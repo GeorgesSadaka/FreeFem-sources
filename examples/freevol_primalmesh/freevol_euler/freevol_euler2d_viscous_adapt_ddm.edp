@@ -1,6 +1,6 @@
 // Navier-Stokes equations of gas dynamics in 2D, in parallel (PETSc), with distributed mesh adaptation: the parallel
 //   version of freevol_euler2d_viscous_adapt.edp (the same equations, scheme and cases 2DViscousShockTube (the
-//   default), 2DViscousForwardStep; the numerical flux: HLLC, nfl of the case)
+//   default), 2DViscousForwardStep; the numerical flux: nfl of the case, HLL and HLLC)
 // two meshes: the finite volumes on Th (P0), the finite elements of the viscous terms on Th1 = barycentermesh(Th) (P1;
 //   the barycenters of Th and the vertices of its border: the conditions are on the true border)
 // two partitions (G. Sadaka): Th by partitionerSeq, Th1 by interpolation of the partition of Th (a triangle of Th1

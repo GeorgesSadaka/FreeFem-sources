@@ -9,16 +9,25 @@ pause() : stops the script and opens the debug console in the terminal, at
       of the script (cout << u[].max << endl; , real a = 2*b; , plot(u); ...)
     vars   : the variables of the script, with their type, and the value of
              the int, real, bool and complex ones (not listed at the opening)
-    resume : continues the script
-    kill   : ends FreeFEM (exit code 0)
+    resume : continues the script (also Ctrl-R)
+    kill   : ends FreeFEM (exit code 0) and closes the window of ffglut of
+             this run (also Ctrl-K)
     keys   : writes the list of the commands again
     Ctrl-D : continues the script (end of the input)
   A command may be followed by ';' or ':' (resume; , resume: ...).
   Editing of the line (not Windows): arrows left and right in the line,
   up and down for the lines already typed, Home/End (Ctrl-A, Ctrl-E),
-  Backspace, Delete, Ctrl-K (to the end of the line), Ctrl-U (the line).
+  Backspace, Delete, Ctrl-U (the line); Ctrl-R: resume, Ctrl-K: kill.
+  In the window of ffglut (click in it first; not Windows), the same keys:
+    Ctrl-C : opens the debug console (as Ctrl-C in the terminal)
+    Ctrl-R : resume (out of the console: ignored)
+    Ctrl-K : kill (out of the console: ignored)
+  A Ctrl-C (terminal or window) during a plot with wait=1 also ends the wait
+  of ffglut (as the key Enter): the console opens at once.
   In parallel (ff-mpirun): the console is on the process 0, its lines are
-  sent to all the processes (they all execute them, resume or end together).
+  sent to all the processes (they all execute them, resume or end together);
+  Ctrl-R and Ctrl-K also in the terminal of ff-mpirun, and in the window of
+  ffglut (with -wg).
   ff-mpirun relays each Ctrl-C of the terminal to the FreeFEM processes (as
   the signal SIGUSR1), so it can be used several times (mpirun alone aborts
   at the second one); from another terminal, pkill -USR1 -f FreeFem++-mpi

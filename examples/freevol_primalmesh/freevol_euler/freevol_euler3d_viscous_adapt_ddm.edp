@@ -149,7 +149,7 @@ int it;
 for (it = 0; t < Tf - 1e-10; it++) {
   if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
     newops = true;                          // new meshes: the operators of the viscous terms again
-    mesh3 ThNew = parmmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, owned=Dunity[]);
+    mesh3 ThNew = parmmg3d(Th, rho, err=erru, hmin=hmin, hmax=hmax, owned=Dunity[], nobalancing=1);// no repartition by ParMmg (Metis failed on the thin bar of 3DShockTube)
     // the two partitions of the new meshes, without the whole mesh: ThNew is the part of the process; on a wider
     // local mesh ThW (ThNew with an overlap of ThWOverlap cells, DW = 1 on the cells of the process):
     // ThWs = splitpbface(ThW) (the cells of the process cut in the same way on all the processes: only the faces

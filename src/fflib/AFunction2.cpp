@@ -842,12 +842,22 @@ AnyType ListOfInst::operator()(Stack s) const {
                 RunPauseConsole(s,ff_dbg_rootBlock); // see AFunction.hpp
             }
             if (!ff_sigintHandler) { // the first statement: the handler set by main (signalInterruptHandler, lg.ypp)
-                ff_sigintHandler = signal(SIGINT, SIG_IGN);
+                ff_ctrlCHandler0 = signal(SIGINT, SIG_IGN);// the handler set by main
+                ff_sigintHandler = ffCtrlCHandler;// the same, and SIGUSR1 to ffglut (a wait=1 ended)
                 signal(SIGINT, ff_sigintHandler);
+#ifndef _WIN32
+                { extern FILE *ThePlotStream; if (ThePlotStream) ff_ffglutPid = ffFindFfglutPid(); }
+#endif
 #ifndef _WIN32
                 // SIGUSR1: the Ctrl-C relayed by ff-mpirun to the FreeFEM processes (no library uses it; a SIGINT
                 // could reach a thread of MPI during a call to mmg and end the program)
                 signal(SIGUSR1, ff_sigintHandler);
+                // SIGUSR2: Ctrl-R in the window of ffglut, resume (the console); without SA_RESTART: it interrupts
+                // the reading of the keyboard
+                struct sigaction sa; sa.sa_handler = ffResumeHandler; sigemptyset(&sa.sa_mask); sa.sa_flags = 0;
+                sigaction(SIGUSR2, &sa, 0);
+                // SIGURG: Ctrl-K in the window of ffglut, kill (the console); its default action: ignored
+                sa.sa_handler = ffKillHandler; sigaction(SIGURG, &sa, 0);
 #endif
             }
             r=(*list[i])(s);

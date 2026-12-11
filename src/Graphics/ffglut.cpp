@@ -3913,9 +3913,9 @@ void OnePlotFE3::Draw(OneWindow *win)
     R3 N;
     R c=0;
     int cutaxis=win->SetCutPlanePlot(N,c);
-    //  the isosurfaces are not clipped (seen with the section of the plane); the function on the boundary and the
-    //  elements over the threshold (P0) are clipped
-    if(cutaxis && !(scalar && isosurf && !p0 && !(explode>0))) glEnable(GL_CLIP_PLANE0);
+    //  the isosurfaces and the arrows are not clipped (seen on both sides of the section of the plane); the function
+    //  on the boundary and the elements over the threshold (P0) are clipped
+    if(cutaxis && scalar && !(isosurf && !p0 && !(explode>0))) glEnable(GL_CLIP_PLANE0);
     //  the section (key F1): opaque, drawn before the translucent isosurfaces (they do not write the depth: else the
     //  section drawn after them hid them everywhere)
     auto drawSectionList=[&]() {
@@ -4687,7 +4687,12 @@ void OnePlotFE<Mesh>::Draw(OneWindow *win)
     else
         glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
 
-    if(what%10==2)
+    //  the arrows: over the fill in the 2d view (no depth test); in the 3d view (elevation) with the depth test (else
+    //  they are drawn over the surface z = f(x,y) and hide its front, key 3), just above the min of the function
+    //  (z0 is just below it: hidden by the bottom of the surface): seen at the bottom, hidden under the raised parts
+    const R z0save = plot.z0;
+    if(what%10==2 && elev) plot.z0 = plot.fminT + (plot.fmaxT - plot.fminT)*0.005;
+    if(what%10==2 && !elev)
         glDisable(GL_DEPTH_TEST);
     else
         glEnable(GL_DEPTH_TEST);
@@ -4791,6 +4796,7 @@ void OnePlotFE<Mesh>::Draw(OneWindow *win)
         }
         glEndList();  // fin de la list
     }
+    plot.z0 = z0save;
     glLineWidth(kscreenscale);
     glDisable(GL_POLYGON_OFFSET_FILL);
 
@@ -5982,6 +5988,42 @@ void OneWindow::set(ThePlot *p)
 
 }
 
+// the memory used by ffglut (MB, the maximum resident set size), to limit the history of the plots
+#ifndef _WIN32
+#include <sys/resource.h>
+static double ffglutMemoryMB()
+{
+    struct rusage ru;
+    if(getrusage(RUSAGE_SELF, &ru) != 0) return 0.;
+#ifdef __APPLE__
+    return ru.ru_maxrss/1048576.;// bytes on macOS
+#else
+    return ru.ru_maxrss/1024.;// kilobytes on Linux
+#endif
+}
+#else
+// Windows: the peak working set of the process (K32GetProcessMemoryInfo, in kernel32 with PSAPI_VERSION 2: no
+// other library to link)
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2
+#endif
+#include <windows.h>
+#include <psapi.h>
+static double ffglutMemoryMB()
+{
+    PROCESS_MEMORY_COUNTERS pmc;
+    if(!GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return 1e30;// no measure: 20 plots as before
+    return pmc.PeakWorkingSetSize/1048576.;
+}
+#endif
+// the limit (MB) of the memory of ffglut under which all the plots are kept: FFGLUT_HISTORY_MB (2000 by default)
+static double ffglutHistoryMB()
+{
+    static double lim = -1;
+    if(lim < 0) { const char *e = getenv("FFGLUT_HISTORY_MB"); lim = e ? atof(e) : 2000.; if(lim < 0) lim = 0; }
+    return lim;
+}
+
 void OneWindow::add(ThePlot *p)
 {
     if(p) {
@@ -5994,15 +6036,21 @@ void OneWindow::add(ThePlot *p)
             --icurrentPlot;// the previous
         if(icurrentPlot != lplots.end())
             set(*icurrentPlot);
-        if( lplotssize>20)// pass 10 -> 20 for O. Pironneau 21/12/2020 FH.
+        //  all the plots are kept (p, enter, 0: to see them all again) while ffglut uses less memory than
+        //  FFGLUT_HISTORY_MB; above, more than 20 plots (pass 10 -> 20 for O. Pironneau 21/12/2020 FH.):
+        if( lplotssize>20 && ffglutMemoryMB() > ffglutHistoryMB())
         {
-            bool isfirst = theplot == *lplots.begin();
+            //  the first plot of the window is kept (keys 0 and Home), with the last ones: the second one is deleted
+            list<ThePlot*>::iterator i2 = lplots.begin();
+            ++i2;
+            bool iscurrent = theplot == *i2;
+            if(icurrentPlot == i2) ++icurrentPlot;
             if(debug >1)
-                cout << " delete a plot " << *lplots.begin() << endl;
-            delete *lplots.begin();
-            lplots.erase(lplots.begin());
+                cout << " delete a plot " << *i2 << endl;
+            delete *i2;
+            lplots.erase(i2);
             lplotssize--;
-            if(isfirst) set(*lplots.begin()); // change to the next plot
+            if(iscurrent) set(*icurrentPlot); // change to the next plot
         }
     }
     else
@@ -8204,9 +8252,12 @@ void ThePlot::DrawHelpAll(OneWindow *win)
 
     i+=1;
     win->Show("enter) wait next plot",i++);
-    win->Show("p)     previous plot (10 plots saved) ",i++);
+    win->Show("p)     previous plot (all the plots are saved, up to 2 GB of memory) ",i++);
+    win->Show("0)     first plot (also Home), End: last plot ",i++);
     win->Show("ESC)   exit from ffglut (if termined) ",i++);
-    win->Show("^c)    non-ignorable exit from ffglut  ",i++);
+    win->Show("^c)    debug console of FreeFEM (as Ctrl-C in its terminal) ",i++);
+    win->Show("^r)    resume the script from the debug console (as resume) ",i++);
+    win->Show("^k)    end FreeFEM from the debug console (as kill) ",i++);
     win->Show("?)  show this help window",i++);
     win->Show("+) -)   zoom in/out  around the cursor 3/2 times ",i++);
     win->Show("=)   reset vue ",i++);
@@ -10123,6 +10174,67 @@ static void PassiveMotionMouse(int x,int y )
     }
 }
 
+// Ctrl-C in the window: the debug console of FreeFEM, as a Ctrl-C in its terminal (see help(pause)). In parallel
+// (an ancestor of ffglut is ff-mpirun): SIGINT to ff-mpirun, which relays it to all the FreeFEM processes (SIGUSR1);
+// otherwise SIGUSR1 to the first FreeFem++ process among the ancestors (taken as a Ctrl-C). Not on Windows.
+static void InterruptFreeFem()
+{
+#ifndef _WIN32
+    pid_t p = getppid(), ff = 0;
+    for (int i = 0; i < 20 && p > 1; ++i)
+    {
+        char cmd[64], buf[4096];
+        snprintf(cmd, sizeof(cmd), "ps -o ppid=,command= -p %d", (int) p);
+        FILE *f = popen(cmd, "r");
+        if (!f) break;
+        int pp = 0;
+        bool ok = fgets(buf, sizeof(buf), f) && sscanf(buf, "%d", &pp) == 1;
+        pclose(f);
+        if (!ok) break;
+        if (strstr(buf, "ff-mpirun")) { kill(p, SIGINT); if (debug) cout << " ffglut: Ctrl-C sent to ff-mpirun " << p << endl; return; }
+        if (!ff && strstr(buf, "FreeFem++")) ff = p;
+        p = pp;
+    }
+    if (ff) { kill(ff, SIGUSR1); if (debug) cout << " ffglut: Ctrl-C sent to FreeFem++ " << ff << endl; }
+    else cout << " ffglut: no FreeFem++ process found for Ctrl-C" << endl;
+#endif
+}
+
+// Ctrl-R in the window: resume the script from the debug console (as the command resume): SIGUSR2 to the first
+// FreeFem++ process among the ancestors (in parallel the process 0, which reads the console and sends the line to
+// the others); FreeFEM ignores it out of the console. Not on Windows.
+static void ResumeFreeFem(int sig = SIGUSR2, const char *what = "Ctrl-R (resume)")
+{// sig: SIGUSR2 resume (Ctrl-R), SIGURG kill (Ctrl-K)
+#ifndef _WIN32
+    pid_t p = getppid();
+    for (int i = 0; i < 20 && p > 1; ++i)
+    {
+        char cmd[64], buf[4096];
+        snprintf(cmd, sizeof(cmd), "ps -o ppid=,command= -p %d", (int) p);
+        FILE *f = popen(cmd, "r");
+        if (!f) break;
+        int pp = 0;
+        bool ok = fgets(buf, sizeof(buf), f) && sscanf(buf, "%d", &pp) == 1;
+        pclose(f);
+        if (!ok) break;
+        if (strstr(buf, "FreeFem++")) { kill(p, sig); if (debug) cout << " ffglut: " << what << " sent to " << p << endl; return; }
+        p = pp;
+    }
+    cout << " ffglut: no FreeFem++ process found for " << what << endl;
+#endif
+}
+
+// SIGUSR1 (sent by FreeFEM at each Ctrl-C, from its terminal or from this window): a wait=1 ended at once, as the key
+// Enter, so FreeFEM, blocked while sending the next plot, opens its debug console; checked by a timer (ffReleaseTimer)
+static volatile sig_atomic_t ffReleaseWait = 0;
+static void ffReleaseHandler(int) { ffReleaseWait = 1; }
+int SendForNextPlot();
+static void ffReleaseTimer(int)
+{
+    if (ffReleaseWait) { ffReleaseWait = 0; SendForNextPlot(); }
+    glutTimerFunc(100, ffReleaseTimer, 0);
+}
+
 static void Key( unsigned char key, int x, int y )
 {
     x *= kscreenscale;
@@ -10136,8 +10248,21 @@ static void Key( unsigned char key, int x, int y )
     
     bool washelp = win->help;
     win->help= false;
+    // Ctrl-C: macOS GLUT gives the letter c with the Ctrl modifier (not the code 3): the debug console too
+    if ((key == 'c' || key == 'C') && (glutGetModifiers() & GLUT_ACTIVE_CTRL)) key = 3;
+    if ((key == 'r' || key == 'R') && (glutGetModifiers() & GLUT_ACTIVE_CTRL)) key = 18;// Ctrl-R: the same
+    if ((key == 'k' || key == 'K') && (glutGetModifiers() & GLUT_ACTIVE_CTRL)) key = 11;// Ctrl-K: the same
     switch (key)
     {
+        case 3:// Ctrl-C: the debug console of FreeFEM (pause>)
+            InterruptFreeFem();
+            break;
+        case 18:// Ctrl-R: resume the script from the debug console
+            ResumeFreeFem();
+            break;
+        case 11:// Ctrl-K: end FreeFEM from the debug console (as kill)
+            ResumeFreeFem(SIGURG, "Ctrl-K (kill)");
+            break;
         case 27: // esc char
             Fin(0);
             break;
@@ -10381,6 +10506,13 @@ static void Key( unsigned char key, int x, int y )
             if(win->icurrentPlot != win->lplots.begin())
                 win->set(*--win->icurrentPlot);
             break;
+        case '0':// the first plot of the window (always kept), as the key Home
+            if(!win->lplots.empty() && win->icurrentPlot != win->lplots.begin())
+            {
+                win->icurrentPlot = win->lplots.begin();
+                win->set(*win->icurrentPlot);
+            }
+            break;
         case 'a':
             win->theplot->coeff/= 1.2;
             win->changearrow=true;
@@ -10480,6 +10612,19 @@ void SpecialKey(int key, int x, int y)
     if(win)
     {
         R dx(0),dy(0);
+        //  Home: the first plot of the window (always kept), End: the last one received
+        if((key==GLUT_KEY_HOME || key==GLUT_KEY_END) && !win->lplots.empty())
+        {
+            list<ThePlot*>::iterator it = win->lplots.begin();
+            if(key==GLUT_KEY_END) { it = win->lplots.end(); --it; }
+            if(it != win->icurrentPlot)
+            {
+                win->icurrentPlot = it;
+                win->set(*it);
+                glutPostRedisplay();
+            }
+            return;
+        }
         //  the cut plane as in medit: F1 on/off, F2 edit with the mouse, F3 freeze on the screen
         if(key==GLUT_KEY_F1 || key==GLUT_KEY_F2 || key==GLUT_KEY_F3)
         {
@@ -10662,6 +10807,9 @@ int main(int argc,  char** argv)
     // Ignore it here, matching the existing SIGPIPE-ignore in mainff() for
     // the same kind of cross-process signal-delivery concern.
     signal(SIGINT, SIG_IGN);
+#ifndef _WIN32
+    signal(SIGUSR1, ffReleaseHandler);// a Ctrl-C of FreeFEM: a wait=1 ended (see ffReleaseTimer)
+#endif
     lockOrientation=0;// to get bad mesh !! FH mai 2021
     ffapi::init();
     glutInit(&argc, argv);
@@ -10783,6 +10931,7 @@ int main(int argc,  char** argv)
     glutSetWindow(iw0);
     AllWindows[iw0]=new OneWindow(Width+1 , Height+1 ,currentPlot);
     TryNewPlot();
+    glutTimerFunc(100, ffReleaseTimer, 0);
     glutMainLoop();
 
     return 0;

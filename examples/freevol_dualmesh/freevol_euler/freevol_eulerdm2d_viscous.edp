@@ -8,7 +8,7 @@
 //   Daru and Tenaud (2000) on [0,1]x[0,0.5], walls, Tf = 1; 2DViscousForwardStep, the Mach 3 forward-facing step
 //   (Woodward and Colella 1984) on [0,3]x[0,1] with the viscosity of the air, the inflow on x = 0, Tf = 4 (labwall =
 //   -1: no condition of the viscous terms on the step, only the walls of the finite volumes)
-//   the numerical flux: HLLC for both cases (nfl of the case)
+//   the numerical flux: HLL for 2DViscousShockTube, HLLC for 2DViscousForwardStep (nfl of the case)
 // each time step:
 //   1) the Euler step: fvscheme(..., eq="eulerdm"), MUSCL and Heun
 //   2) the viscous terms, implicit: the velocity, then the internal energy; lumped mass rho |C_i| / dt (|C_i|: the

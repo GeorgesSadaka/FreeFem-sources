@@ -178,6 +178,29 @@ void signalInterruptHandler( int signum ) {
     ff_ctrlCRequested = 1;
 }
 
+// After an execution error of the script: Ctrl-C ends the process again (SIGINT, and SIGUSR1, the Ctrl-C relayed
+// by ff-mpirun), as before the debug console, and closes the window of ffglut of this process (it ignores SIGINT:
+// it stayed open, and the process waited for it). In parallel, the other processes are often blocked in a collective
+// operation and the console can not open: the Ctrl-C ends this process, and mpirun ends the whole run. Not for an
+// error of a statement typed in the debug console (the console stays).
+#ifndef _WIN32
+static volatile int ffGlutPidAfterError = 0;// the ffglut of this process, found when the error occurs
+static void ffCtrlCAfterErrorHandler(int sig) {
+    if (ffGlutPidAfterError > 0) kill(ffGlutPidAfterError, SIGTERM);// kill, signal, raise: async-signal-safe
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+static void ffCtrlCAfterError() {
+#ifndef _WIN32
+    ffGlutPidAfterError = ff_ffglutPid > 0 ? ff_ffglutPid : (ThePlotStream ? ffFindFfglutPid() : 0);
+    signal(SIGINT, ffCtrlCAfterErrorHandler);
+    signal(SIGUSR1, ffCtrlCAfterErrorHandler);
+#else
+    signal(SIGINT, SIG_DFL);
+#endif
+}
+
 %}
 
 
@@ -418,14 +441,17 @@ start:   input ENDOFFILE {
                         }
                         catch ( E_exception & e)  {
                           cerr << e.what() << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return 1; }
                         catch( Error & err) {
                           cerr << err.what() << endl;
 			  cerr << " err code " << err.errcode() << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return err.errcode();
                         }
                          catch( ...) { cerr << "Strange catch exception ???\n";
                           cerr << " at exec line  " << TheCurrentLine << " ,  mpirank " << mpirank << endl;
+                          ffCtrlCAfterError();
                           return 1;
                          }
 

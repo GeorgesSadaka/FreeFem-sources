@@ -26,5 +26,17 @@ remapP1ddm(Tho, uo[], Do[], Th, Dn[], u[]) for meshS (after parmmgs, Dn =
   mass of each component corrected by the same value on all of them (the
   2 discrete surfaces have different areas): the mass is exact and H + zb
   stays constant (a lake at rest stays at rest).
+remapP1ddm(Tho, uo[], Do[], Th, u[]) for meshL (1D, after adaptmeshddm of a meshL):
+  the median dual (from the middle of a segment to the middle of the next
+  one); the limited affine reconstruction of each old control volume along the
+  curve, its exact mean on each new control volume, divided by the part covered
+  by Tho; the owned vertices are covered (the overlap of Tho, 2*order-1 layers):
+  then exchange(A, u[], scaled=true) (A on Th) for the others; sum |C_i| u_i
+  conserved. owned= of adaptmeshddm: the P0 partition of the segments (stable):
+           fespace Ph(Th, P0); Ph Dc; { Mat Ac; MatCreate(Th, Ac, P0); Dc[] = Ac.D; }
+           meshL ThNew = adaptmeshddm(Th, u, err=0.002, owned=Dc[], comm=mpiCommWorld);
+           DmeshReconstruct(ThNew); real[int] un(1); remapP1ddm(Th, u[], D[], ThNew, un);
+           DmeshCopy(ThNew, Th); MatCreate(Th, A, P1); u = 0; u[] = un;
+           exchange(A, u[], scaled=true);
   Several fields between the same meshes: remapP1ddmBuild, remapP1ddmApply,
   remapP1ddmFree. See examples/freevol_dualmesh/freevol_*/*_periodic_adapt_ddm.edp.
