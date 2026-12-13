@@ -238,7 +238,7 @@ static string ffFriendlyType(const string &printed)
   string t=printed;
   if (t.size()>=2 && t[0]=='<' && t[t.size()-1]=='>') t=t.substr(1,t.size()-2);
   static const char *tab[][2] = {
-    {"PPKN5Fem2D4MeshE","mesh"}, {"PPKN5Fem2D5Mesh3E","mesh3"},
+    {"PPKN5Fem2D4MeshE","meshold"}, {"PPKN5Fem2D5Mesh2E","mesh"}, {"PPKN5Fem2D5Mesh3E","mesh3"},
     {"2KNIPKN5Fem2D4MeshEE","mesh[int]"}, {"2KNIPKN5Fem2D5Mesh3EE","mesh3[int]"},
     {"PP5v_fes","fespace"},
     {"NSt3__14pairIP6FEbaseId5v_fesEiEE","fe function"},

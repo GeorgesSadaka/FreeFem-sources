@@ -8604,7 +8604,9 @@ void init_lgfem( ) {
   // <<mesh_keyword>> pmesh is a pointer to Mesh [[file:../femlib/fem.hpp::class Mesh]] defined at
   // [[file:lgfem.hpp::typedef Mesh pmesh]]
   // pmesh is a pointer to Mesh
-  zzzfff->Add("mesh", atype< pmesh * >( ));
+  // the switch: the keyword mesh now creates the generic 2D mesh; the old 2D mesh is kept under the
+  // name meshold until the old kernel is removed (only for the tests comparing the two kernels)
+  zzzfff->Add("meshold", atype< pmesh * >( ));
   // pmesh3 is a pointer to Mesh3 defined at [[file:lgfem.hpp::typedef Mesh3 pmesh3]]
   zzzfff->Add("mesh3", atype< pmesh3 * >( ));
   // pmeshS is a pointer to MeshS defined at [[file:lgfem.hpp::typedef MeshS pmeshS]]
@@ -8612,7 +8614,8 @@ void init_lgfem( ) {
   // pmeshL is a pointer to MeshL defined at [[file:lgfem.hpp::typedef MeshL pmeshL]]
   zzzfff->Add("meshL", atype< pmeshL * >( ));
   // pmesh2 is a pointer to the generic 2D mesh Mesh2 defined at [[file:lgfem.hpp::typedef Mesh2 pmesh2]]
-  zzzfff->Add("mesh2", atype< pmesh2 * >( ));
+  zzzfff->Add("mesh", atype< pmesh2 * >( ));
+  zzzfff->Add("mesh2", atype< pmesh2 * >( ));    // alias of mesh
  
   zzzfff->Add("element", atype< lgElement >( ));
   zzzfff->Add("vertex", atype< lgVertex >( ));
