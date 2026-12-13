@@ -43,25 +43,19 @@ namespace Fem2D { using std::max; }// the max of 2 int (hidden by the max of FES
 // the mesh of the control volumes (fespace Wstar(Thstar, P0), int2d(Thstar), ...): built when it is used; when the
 // dual mesh is built again (Thstar = builddualmesh(Th) after adaptmesh), a fespace on the old one keeps the address of
 // the pointer: it is built again at once, and the fespace follows the new dual mesh (as after Th = adaptmesh(Th, ...))
-static pmesh *Dual_Mesh_sub(dualmesh *const &pdm);
-static pmesh2 *Dual_Mesh_sub2(dualmesh2 *const &pdm);
+static pmesh2 *Dual_Mesh_sub(dualmesh *const &pdm);
 static pmeshL *DualL_sub(dualmeshL *const &pdm);
 static pmesh3 *Dual3_sub(dualmesh3 *const &pdm);
 static pmeshS *DualS_sub(dualmeshS *const &pdm);
-// 2D: the mesh of the control volumes is an old 2D mesh (sub: the type meshdual) or a mesh2 (sub2: the type meshdual2)
-static void DualSubAgain(dualmesh *pdm, int sub) {
-  if (sub & 1) Dual_Mesh_sub(pdm);
-  if (sub & 2) Dual_Mesh_sub2((dualmesh2 *)pdm);    // sub2 is built only in a meshdual2
-}
+static void DualSubAgain(dualmesh *pdm, int) { Dual_Mesh_sub(pdm); }
 static void DualSubAgain(dualmeshL *pdm, int) { DualL_sub(pdm); }
 static void DualSubAgain(dualmesh3 *pdm, int) { Dual3_sub(pdm); }
 static void DualSubAgain(dualmeshS *pdm, int) { DualS_sub(pdm); }
-static int DualHasSub(const dualmesh *pdm) { return (pdm->sub != 0 ? 1 : 0) + (pdm->sub2 != 0 ? 2 : 0); }
+static int DualHasSub(const dualmesh *pdm) { return pdm->sub != 0; }
 static int DualHasSub(const dualmeshN *pdm) { return pdm->subL || pdm->sub3 || pdm->subS; }
 
-// the dual mesh of F. Bouchut: M the class of the primal mesh (the old 2D mesh Mesh or the generic 2D mesh Mesh2)
-template< class M >
-double Build_Dual_Mesh(dualmesh* const &pdm, const M *const &pTh){
+// the dual mesh of F. Bouchut
+double Build_Dual_Mesh(dualmesh* const &pdm, const Mesh2 *const &pTh){
  ffassert(pTh);
  int sub = DualHasSub(pdm);
  pdm->build(pTh);
@@ -72,23 +66,19 @@ double Build_Dual_Mesh(dualmesh* const &pdm, const M *const &pTh){
 // builddualmesh(Th): the dual mesh of Th as a value, for meshdual Thstar = builddualmesh(Th); (operator <-) and
 // Thstar = builddualmesh(Th); (operator =, the previous dual mesh destroyed); only the primal mesh is kept here,
 // the dual mesh is built in the meshdual variable
-// (M: the class of the primal mesh; D: dualmesh, the type meshdual, or dualmesh2, the type meshdual2)
-template< class M > struct DualMeshOf { const M *pTh; };
-template< class M >
-DualMeshOf< M > Dual_Mesh_of(const M *const &pTh){
- DualMeshOf< M > d;
+struct DualMeshOf { const Mesh2 *pTh; };
+DualMeshOf Dual_Mesh_of(const Mesh2 *const &pTh){
+ DualMeshOf d;
  d.pTh = pTh;
  return d;
 }
-template< class D, class M >
-D *Dual_Mesh_init(D *const &pdm, const DualMeshOf< M > &d){
+dualmesh *Dual_Mesh_init(dualmesh *const &pdm, const DualMeshOf &d){
  ffassert(d.pTh);
  pdm->init();
  pdm->build(d.pTh);
  return pdm;
 }
-template< class D, class M >
-D *Dual_Mesh_set(D *const &pdm, const DualMeshOf< M > &d){
+dualmesh *Dual_Mesh_set(dualmesh *const &pdm, const DualMeshOf &d){
  ffassert(d.pTh);
  int sub = DualHasSub(pdm);
  pdm->destroy();
@@ -529,10 +519,9 @@ extern bool NoWait;
 class PlotDualMesh : public E_F0mps {
  public:
   typedef long Result;
-  // the items of the plot: a meshdual or a meshdual2 (e) with its values (eu, or 0), or a mesh of FreeFEM (e), an old
-  // 2D mesh or a generic 2D mesh (mesh2)
+  // the items of the plot: a meshdual (e) with its values (eu, or 0), or a mesh of FreeFEM (e)
   struct Item {
-    int kind;    // 0 meshdual, 1 meshdual2, 2 mesh, 3 mesh2
+    bool dual;    // a meshdual, or a mesh
     Expression e, eu;
   };
   vector< Item > items;
@@ -545,18 +534,14 @@ class PlotDualMesh : public E_F0mps {
     if (nargs[8] || nargs[10] || nargs[12] || nargs[15] || nargs[18] || nargs[20])
       CompileError("plot of a meshdual: options bb, nbarrow, varrow, hsv, add, ech not available");
     for (int i = 0; i < args.size( ); ++i) {
-      Item it = {2, 0, 0};
-      const bool d2 = args[i].left( ) == atype< dualmesh2 * >( );
-      if (d2 || args[i].left( ) == atype< dualmesh * >( )) {
-        it.kind = d2 ? 1 : 0;
-        it.e = d2 ? to< dualmesh2 * >(args[i]) : to< dualmesh * >(args[i]);
+      Item it = {false, 0, 0};
+      if (args[i].left( ) == atype< dualmesh * >( )) {
+        it.dual = true;
+        it.e = to< dualmesh * >(args[i]);
         if (i + 1 < args.size( ) && BCastTo< KN_< double > >(args[i + 1]))
           it.eu = to< KN_< double > >(args[++i]);
-      } else if (args[i].left( ) == atype< pmesh2 >( ) || args[i].left( ) == atype< pmesh2 * >( )) {
-        it.kind = 3;
+      } else if (BCastTo< pmesh2 >(args[i]))
         it.e = to< pmesh2 >(args[i]);
-      } else if (BCastTo< pmesh >(args[i]))
-        it.e = to< pmesh >(args[i]);
       else
         CompileError("plot with a meshdual: only meshdual (with its values) and mesh");
       items.push_back(it);
@@ -566,13 +551,12 @@ class PlotDualMesh : public E_F0mps {
 };
 
 // plot(Thstar), plot(Thstar, u[]), plot(Th, Thstar), plot(Thstar, Th), plot(Th, Thstar, u[]), plot(Thstar, u[], Th)
-// DM: dualmesh (the type meshdual) or dualmesh2 (meshdual2); PM: the type of the mesh, pmesh or pmesh2
-template< int N, class DM = dualmesh, class PM = pmesh >
+template< int N >
 class PlotDualMeshN : public PlotDualMesh {
  public:
   PlotDualMeshN(const basicAC_F0 &args) : PlotDualMesh(args) {}
   static ArrayOfaType typeargs( ) {
-    aType D = atype< DM * >( ), U = atype< KN_< double > >( ), M = atype< PM >( );
+    aType D = atype< dualmesh * >( ), U = atype< KN_< double > >( ), M = atype< pmesh2 >( );
     switch (N) {
       case 1: return ArrayOfaType(D);
       case 2: return ArrayOfaType(D, U);
@@ -631,14 +615,12 @@ AnyType PlotDualMesh::operator( )(Stack s) const {
   vector< dualmesh * > pdm(n, (dualmesh *)0);
   vector< KN< double > > u(n);
   vector< long > imesh(n, 0);
-  // the meshes: the old 2D meshes and the generic ones, numbered together in the order of the items (sent to ffglut
-  // in the same format: GSave2)
+  // the meshes, numbered in the order of the items (sent to ffglut in the format GSave2)
   map< const void *, long > mapth;
-  vector< const Mesh * > tho;
   vector< const Mesh2 * > th2;
   for (size_t i = 0; i < n; ++i)
-    if (items[i].kind < 2) {
-      pdm[i] = items[i].kind == 1 ? (dualmesh *)GetAny< dualmesh2 * >((*items[i].e)(s)) : GetAny< dualmesh * >((*items[i].e)(s));
+    if (items[i].dual) {
+      pdm[i] = GetAny< dualmesh * >((*items[i].e)(s));
       if (!pdm[i] || !pdm[i]->built( )) ExecError("plot: the meshdual is not built (builddualmesh)");
       if (items[i].eu) {
         KN_< double > uu = GetAny< KN_< double > >((*items[i].eu)(s));
@@ -649,15 +631,12 @@ AnyType PlotDualMesh::operator( )(Stack s) const {
         u[i] = uu;
       }
     } else {
-      const Mesh *pTho = items[i].kind == 2 ? GetAny< pmesh >((*items[i].e)(s)) : 0;
-      const Mesh2 *pTh2 = items[i].kind == 3 ? GetAny< pmesh2 >((*items[i].e)(s)) : 0;
-      const void *pTh = pTho ? (const void *)pTho : (const void *)pTh2;
+      const Mesh2 *pTh = GetAny< pmesh2 >((*items[i].e)(s));
       if (!pTh) ExecError("plot: the mesh is not defined");
       if (mapth.find(pTh) == mapth.end( )) {
         long k = (long)mapth.size( ) + 1;
         mapth[pTh] = k;
-        tho.push_back(pTho);
-        th2.push_back(pTh2);
+        th2.push_back(pTh);
       }
       imesh[i] = mapth[pTh];
     }
@@ -668,10 +647,9 @@ AnyType PlotDualMesh::operator( )(Stack s) const {
   // the meshes of FreeFEM (the dual meshes are sent in their item)
   theplot.SendMeshes( );
   theplot << (long)mapth.size( );
-  for (size_t k = 0; k < tho.size( ); ++k) {
+  for (size_t k = 0; k < th2.size( ); ++k) {
     theplot << (long)(k + 1);
-    if (tho[k]) theplot << *tho[k];
-    else theplot << *th2[k];    // same format (GSave2, Mesh2dn.cpp)
+    theplot << *th2[k];    // (GSave2, Mesh2dn.cpp)
   }
   theplot.SendPlots( );
   theplot << (long)n;
@@ -1050,18 +1028,10 @@ DualFan::DualFan(dualmesh *pdm, bool primal) {
 
 // dualmeshfan(Thstar) or dualmeshfan(Thstar, 1): with the edges of the primal mesh (label
 // dualmeshprimallabel(Thstar)); vertex 0 of the triangles = the center, label = control volume + 1
-// The fan as a mesh of the class M: the old 2D mesh (the type meshdual) or the generic 2D mesh (meshdual2).
-// The copies of a vertex merged in DualFan are in no triangle and in no edge: kept in the old 2D mesh (its numbering
-// is not changed), not put in a mesh2 (a mesh2 without a vertex outside of its triangles; only a dual mesh with a
-// vertex where several parts of the border meet has such copies: for the other ones the two meshes are the same)
-static void FanMeshEnd(Mesh *pTh) {    // the search tree of the old 2D mesh (a mesh2 is built with its tree)
-  R2 Pn, Px;
-  pTh->BoundingBox(Pn, Px);
-  if (!pTh->quadtree) pTh->quadtree = new Fem2D::FQuadTree(pTh, Pn, Px, pTh->nv);
-}
-static void FanMeshEnd(Mesh2 *) {}
-static void FanMeshVertices(const Mesh *, DualFan &) {}
-static void FanMeshVertices(const Mesh2 *, DualFan &F) {
+// The copies of a vertex merged in DualFan are in no triangle and in no edge: they are not put in the mesh (a mesh
+// without a vertex outside of its triangles; only a dual mesh with a vertex where several parts of the border meet
+// has such copies)
+static void FanMeshVertices(DualFan &F) {
   vector< long > nn(F.v.size( ), -1);
   for (size_t k = 0; k < F.t.size( ); ++k) nn[F.t[k]] = 0;
   for (size_t k = 0; k < F.be.size( ); ++k) nn[F.be[k]] = 0;
@@ -1074,25 +1044,18 @@ static void FanMeshVertices(const Mesh2 *, DualFan &F) {
   for (size_t k = 0; k < F.t.size( ); ++k) F.t[k] = nn[F.t[k]];
   for (size_t k = 0; k < F.be.size( ); ++k) F.be[k] = nn[F.be[k]];
 }
-template< class M >
-static M *BuildFanMesh(dualmesh *pdm, bool primal) {
+static Mesh2 *BuildFanMesh(dualmesh *pdm, bool primal) {
   DualFan F(pdm, primal);
-  FanMeshVertices((const M *)0, F);
+  FanMeshVertices(F);
   vector< long > vlab(F.v.size( ), 0L), tlab(F.tcv.size( ));
   for (size_t k = 0; k < F.tcv.size( ); ++k) tlab[k] = F.tcv[k] + 1;
-  M *pTh = Mesh2dNew((const M *)0, F.v, vlab, F.t, tlab, F.be, F.belab);
-  FanMeshEnd(pTh);
-  return pTh;
+  return Mesh2dNew((const Mesh2 *)0, F.v, vlab, F.t, tlab, F.be, F.belab);    // (built with its search tree)
 }
-// dualmeshfan(Thstar [, primal]): an old 2D mesh for a meshdual, a mesh2 for a meshdual2
-pmesh Dual_Mesh_fan(Stack stack, dualmesh *const &pdm, long const &primal) {
-  return Add2StackOfPtr2FreeRC(stack, BuildFanMesh< Mesh >(pdm, primal != 0));
+// dualmeshfan(Thstar [, primal]): a mesh
+pmesh2 Dual_Mesh_fan(Stack stack, dualmesh *const &pdm, long const &primal) {
+  return Add2StackOfPtr2FreeRC(stack, BuildFanMesh(pdm, primal != 0));
 }
-pmesh Dual_Mesh_fan1(Stack stack, dualmesh *const &pdm) { return Dual_Mesh_fan(stack, pdm, 0L); }
-pmesh2 Dual_Mesh_fan2(Stack stack, dualmesh2 *const &pdm, long const &primal) {
-  return Add2StackOfPtr2FreeRC(stack, BuildFanMesh< Mesh2 >(pdm, primal != 0));
-}
-pmesh2 Dual_Mesh_fan21(Stack stack, dualmesh2 *const &pdm) { return Dual_Mesh_fan2(stack, pdm, 0L); }
+pmesh2 Dual_Mesh_fan1(Stack stack, dualmesh *const &pdm) { return Dual_Mesh_fan(stack, pdm, 0L); }
 
 // the value of each triangle of the fan (P0 on dualmeshfan(Thstar, primal)): the value of its control volume
 double Dual_Mesh_fanvalues(KN< double > *const &pw, dualmesh *const &pdm, KN_< double > const &u,
@@ -1302,28 +1265,13 @@ static MeshS *BuildSubMeshS(const dualmeshN &D) {
 // mesh is a dual mesh): the P0 of FreeFEM, interpolated at the vertex 0 of the element (the vertex of its control
 // volume) and not at its centroid, so the function is constant on each control volume (Wstar w = x+y: the value at
 // the vertex of the control volume, as the unknowns of the finite volumes)
-class TypeOfFE_P0dual : public TypeOfFE {// 2D
- public:
-  static int Data[];
-  static double Pi_h_coef[];
-  TypeOfFE_P0dual( ) : TypeOfFE(0, 0, 1, 1, Data, 1, 1, 1, 1, Pi_h_coef) {
-    pij_alpha[0] = IPJ(0, 0, 0);
-    P_Pi_h[0] = R2(0., 0.);// the vertex 0
-  }
-  void FB(const bool *whatd, const Mesh &, const Triangle &, const R2 &, RNMK_ &val) const {
-    val = 0;
-    if (whatd[op_id]) val(0, 0, 0) = 1;
-  }
-};
-int TypeOfFE_P0dual::Data[] = {6, 0, 0, 0, 0, 0, 0, 1};
-double TypeOfFE_P0dual::Pi_h_coef[] = {1.0};
 // the interpolation point of P0dual: 3D, surface: the vertex 0 of the element (the vertex of its control volume);
 // 1D: the centre of the element (the element is the whole control volume, its vertices are the middles of the
 // segments: the centre is the vertex of the control volume on a uniform mesh)
 template< class MMesh > typename MMesh::Element::RdHat P0dualPoint( ) { return typename MMesh::Element::RdHat( ); }
 template<> R1 P0dualPoint< MeshL >( ) { return R1(0.5); }
 template< class MMesh >
-class TypeOfFE_P0dualN : public TypeOfFE_Lagrange< MMesh > {// 1D (meshL), 3D (mesh3), surface (meshS)
+class TypeOfFE_P0dualN : public TypeOfFE_Lagrange< MMesh > {// 1D (meshL), 2D (mesh), 3D (mesh3), surface (meshS)
  public:
   typedef typename MMesh::Element Element;
   typedef typename Element::RdHat RdHat;
@@ -1336,12 +1284,10 @@ class TypeOfFE_P0dualN : public TypeOfFE_Lagrange< MMesh > {// 1D (meshL), 3D (m
   }
   R operator( )(const FElement &K, const RdHat &, const KN_< R > &u, int, int op) const { return op == 0 ? u(K(0)) : 0.; }
 };
-static TypeOfFE_P0dual The_P0dual2;
-static TypeOfFE_P0dualN< Mesh2 > The_P0dual2d;// the same on a generic 2D mesh (mesh2): the mesh of a meshdual2
+static TypeOfFE_P0dualN< Mesh2 > The_P0dual2d;
 static TypeOfFE_P0dualN< Mesh3 > The_P0dual3;
 static TypeOfFE_P0dualN< MeshL > The_P0dualL;
 static TypeOfFE_P0dualN< MeshS > The_P0dualS;
-const TypeOfFE *P0dualFE2 = &The_P0dual2;
 const GTypeOfFE< Mesh2 > *P0dualFE2d = &The_P0dual2d;
 const GTypeOfFE< Mesh3 > *P0dualFE3 = &The_P0dual3;
 const GTypeOfFE< MeshL > *P0dualFEL = &The_P0dualL;
@@ -1375,19 +1321,12 @@ void DualsOfPrimal(const void *primal, int dim, std::vector< const void * > &dua
   for (DualPrimalMap::const_iterator it = DualPrimals->begin(); it != DualPrimals->end(); ++it)
     if (it->second.first == primal && it->second.second == dim) duals.push_back(it->first);
 }
-static pmesh *Dual_Mesh_sub(dualmesh *const &pdm) {
+static pmesh2 *Dual_Mesh_sub(dualmesh *const &pdm) {
   if (!pdm || !pdm->built( )) ExecError("meshdual: the dual mesh is not built (builddualmesh)");
-  if (!pdm->sub) { pdm->sub = BuildFanMesh< Mesh >(pdm, false); DualSubs[pdm->sub] = pdm; }
+  if (!pdm->sub) { pdm->sub = BuildFanMesh(pdm, false); DualSubs[pdm->sub] = pdm; }
   return &pdm->sub;
 }
-static pmesh Dual_Mesh_subv(dualmesh *const &pdm) { return *Dual_Mesh_sub(pdm); }
-// the type meshdual2: the mesh of the control volumes is a mesh2
-static pmesh2 *Dual_Mesh_sub2(dualmesh2 *const &pdm) {
-  if (!pdm || !pdm->built( )) ExecError("meshdual2: the dual mesh is not built (builddualmesh)");
-  if (!pdm->sub2) { pdm->sub2 = BuildFanMesh< Mesh2 >(pdm, false); DualSubs[pdm->sub2] = pdm; }
-  return &pdm->sub2;
-}
-static pmesh2 Dual_Mesh_sub2v(dualmesh2 *const &pdm) { return *Dual_Mesh_sub2(pdm); }
+static pmesh2 Dual_Mesh_subv(dualmesh *const &pdm) { return *Dual_Mesh_sub(pdm); }
 static pmeshL *DualL_sub(dualmeshL *const &pdm) {
   if (!pdm || !pdm->dim) ExecError("meshdualL: the dual mesh is not built (builddualmesh)");
   if (!pdm->subL) pdm->subL = BuildSubMeshL(*pdm);
@@ -1410,7 +1349,6 @@ static pmeshS DualS_subv(dualmeshS *const &pdm) { return *DualS_sub(pdm); }
 template< class R, class D, R (*f)(D *const &) >
 static AnyType DualCast(Stack, const AnyType &a) { return SetAny< R >(f(GetAny< D * >(a))); }
 // the measure of an element
-static double ElemMes(const Mesh::Element &K) { return K.area; }
 template< class E > static double ElemMes(const E &K) { return K.mesure( ); }
 // dualtoP0(w[], Thstar, u[]): u one value by control volume (the unknowns of the finite volumes, P1 of Th) -> w the
 // function P0 of fespace Wstar(Thstar, P0) (the value of each element = the value of its control volume)
@@ -1442,12 +1380,6 @@ static double Dual_toP0(KN< double > *const &pw, dualmesh *const &pdm, KN_< doub
 static double Dual_fromP0(KN< double > *const &pu, dualmesh *const &pdm, KN_< double > const &w) {
   return DualFromP0(pu, *Dual_Mesh_sub(pdm), pdm->pnv( ), w);
 }
-static double Dual2_toP0(KN< double > *const &pw, dualmesh2 *const &pdm, KN_< double > const &u) {
-  return DualToP0(pw, *Dual_Mesh_sub2(pdm), pdm->pnv( ), u);
-}
-static double Dual2_fromP0(KN< double > *const &pu, dualmesh2 *const &pdm, KN_< double > const &w) {
-  return DualFromP0(pu, *Dual_Mesh_sub2(pdm), pdm->pnv( ), w);
-}
 static double DualL_toP0(KN< double > *const &pw, dualmeshL *const &pdm, KN_< double > const &u) {
   return DualToP0(pw, *DualL_sub(pdm), pdm->nv, u);
 }
@@ -1470,12 +1402,9 @@ static double DualS_fromP0(KN< double > *const &pu, dualmeshS *const &pdm, KN_< 
 // plot(w) with w in fespace Wstar(Thstar, P0) (2D, called by Plot in lgfem.cpp): sent as the item of the dual mesh
 // with the value of each control volume (what = 61: the polygons, the key m of ffglut draws their edges, as
 // plot(Thstar, u[])); false if th is not the mesh of the control volumes of a dual mesh or w is not P0 on it
-// (the same for the mesh2 of the control volumes of a meshdual2: to call in the plot of the FE functions on a mesh2)
-template< class M >
-static bool IsDualSubP0T(const M *th, long ndof) { return th && DualSubs.count(th) && ndof == th->nt; }
-template< class M >
-static bool DualPlotP0T(PlotStream &theplot, const M *th, const KN_< double > &w) {
-  if (!IsDualSubP0T(th, w.N( ))) return false;
+bool IsDualSubP0(const Mesh2 *th, long ndof) { return th && DualSubs.count(th) && ndof == th->nt; }
+bool DualPlotP0(PlotStream &theplot, const Mesh2 *th, const KN_< double > &w) {
+  if (!IsDualSubP0(th, w.N( ))) return false;
   dualmesh *pdm = DualSubs[th];
   KN< double > u(pdm->pnv( ));
   u = 0.;
@@ -1483,10 +1412,6 @@ static bool DualPlotP0T(PlotStream &theplot, const M *th, const KN_< double > &w
   SendDualMesh(theplot, pdm, u);
   return true;
 }
-bool IsDualSubP0(const Mesh *th, long ndof) { return IsDualSubP0T(th, ndof); }
-bool DualPlotP0(PlotStream &theplot, const Mesh *th, const KN_< double > &w) { return DualPlotP0T(theplot, th, w); }
-bool IsDualSubP0(const Mesh2 *th, long ndof) { return IsDualSubP0T(th, ndof); }
-bool DualPlotP0(PlotStream &theplot, const Mesh2 *th, const KN_< double > &w) { return DualPlotP0T(theplot, th, w); }
 // plot(w) with w in fespace Wstar(Thstar, P0), 3D (Thstar a meshdual3, called by Plot in lgfem.cpp): the item of the
 // dual mesh, what = 63 with the number of its primal mesh3 (sent with the meshes of the plot in place of the mesh of
 // the control volumes) and the value of each control volume (the key m of ffglut draws the edges of the control
@@ -1560,22 +1485,13 @@ bool DualPlotVec_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w1
   return pp && DualPlotVecN(theplot, 9L, th, pp, DualSubsS[th], w1, w2, w3, imesh);
 }
 
-// a meshdual2 is a meshdual (the cast for the functions of a meshdual), its attributes
-static AnyType DualUp(Stack, const AnyType &a) { return SetAny< dualmesh * >(GetAny< dualmesh2 * >(a)); }
-template< class R, R (*f)(dualmesh *const) >
-static R DualUp1(dualmesh2 *const pdm) { return f(pdm); }
-
 void Load_Init_fvdualmesh () {
     if (verbosity && !mpirank) cout << "fvdualmesh ";// a kernel module: its name in the line " Load: lg_fem ..." (lg.ypp)
 //    zzzfff->Add("R2", atype< R2 * >( ));// see src/fflib/lgfem.cpp line 6316
     Dcl_Type< dualmesh * >(InitP< dualmesh >, Destroy< dualmesh >);
     zzzfff->Add("dualmesh",atype<dualmesh*>());
     zzzfff->Add("meshdual",atype<dualmesh*>());// the name of the type, as meshL, meshS, mesh3
-    // meshdual2: the dual mesh of F. Bouchut of a generic 2D mesh (mesh2), the mesh of its control volumes is a mesh2
-    // (fespace Wstar(Thstar, P0) is a fespace on a mesh2); the same functions as a meshdual (cast to it)
-    Dcl_Type< dualmesh2 * >(InitP< dualmesh2 >, Destroy< dualmesh2 >);
-    zzzfff->Add("meshdual2",atype<dualmesh2*>());
-    atype< dualmesh * >( )->AddCast(new E_F1_funcT< dualmesh *, dualmesh2 * >(DualUp));
+    zzzfff->Add("meshdual2",atype<dualmesh*>());// an alias of meshdual (the name of the transition to the generic 2D mesh)
     // priority 1: before the plot of FreeFEM, which accepts all the types
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 1 >, 1 >);// plot(Thstar)
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 2 >, 1 >);// plot(Thstar, u[])
@@ -1583,38 +1499,16 @@ void Load_Init_fvdualmesh () {
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 4 >, 1 >);// plot(Thstar, Th)
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 5 >, 1 >);// plot(Th, Thstar, u[])
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 6 >, 1 >);// plot(Thstar, u[], Th)
-    // the same with a mesh2 Th (the primal mesh of a meshdual built on a mesh2), and for a meshdual2
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 3, dualmesh, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 4, dualmesh, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 5, dualmesh, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 6, dualmesh, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 1, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 2, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 3, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 4, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 5, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 6, dualmesh2, pmesh2 >, 1 >);
-    Global.Add("dualmeshfan", "(", new OneOperator1s_< pmesh2, dualmesh2 * const >(Dual_Mesh_fan21));
-    Global.Add("dualmeshfan", "(", new OneOperator2s_< pmesh2, dualmesh2 * const, long >(Dual_Mesh_fan2));
-    Global.Add("dualmeshfan", "(", new OneOperator1s_< pmesh, dualmesh * const >(Dual_Mesh_fan1));
-    Global.Add("dualmeshfan", "(", new OneOperator2s_< pmesh, dualmesh * const, long >(Dual_Mesh_fan));
+    Global.Add("dualmeshfan", "(", new OneOperator1s_< pmesh2, dualmesh * const >(Dual_Mesh_fan1));
+    Global.Add("dualmeshfan", "(", new OneOperator2s_< pmesh2, dualmesh * const, long >(Dual_Mesh_fan));
     Global.Add("dualmeshfanvalues", "(", new OneOperator3_< double, KN< double > * const, dualmesh * const, KN_< double > >(Dual_Mesh_fanvalues1));
     Global.Add("dualmeshfanvalues", "(", new OneOperator4_< double, KN< double > * const, dualmesh * const, KN_< double >, long >(Dual_Mesh_fanvalues));
     Global.Add("dualmeshprimallabel", "(", new OneOperator1_< long, dualmesh * const >(Dual_Mesh_primallabel));
-    Global.Add("builddualmesh", "(", new OneOperator2_<double, dualmesh * const, const Mesh * const>  (Build_Dual_Mesh< Mesh >));
-    Dcl_Type< DualMeshOf< Mesh > >();
-    Global.Add("builddualmesh", "(", new OneOperator1_<DualMeshOf< Mesh >, const Mesh * const>  (Dual_Mesh_of< Mesh >));
-    TheOperators->Add("<-", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf< Mesh > >  (Dual_Mesh_init< dualmesh, Mesh >));// meshdual Thstar = builddualmesh(Th);
-    TheOperators->Add("=", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf< Mesh > >  (Dual_Mesh_set< dualmesh, Mesh >));// Thstar = builddualmesh(Th);
-    // the dual mesh of a generic 2D mesh (mesh2), built on the mesh2 itself: in a meshdual (its mesh of the control
-    // volumes is an old 2D mesh) or in a meshdual2 (a mesh2)
-    Global.Add("builddualmesh", "(", new OneOperator2_<double, dualmesh * const, const Mesh2 * const>  (Build_Dual_Mesh< Mesh2 >));
-    Dcl_Type< DualMeshOf< Mesh2 > >();
-    Global.Add("builddualmesh", "(", new OneOperator1_<DualMeshOf< Mesh2 >, const Mesh2 * const>  (Dual_Mesh_of< Mesh2 >));
-    TheOperators->Add("<-", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf< Mesh2 > >  (Dual_Mesh_init< dualmesh, Mesh2 >));
-    TheOperators->Add("=", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf< Mesh2 > >  (Dual_Mesh_set< dualmesh, Mesh2 >));
-    TheOperators->Add("<-", new OneOperator2_<dualmesh2 *, dualmesh2 *, DualMeshOf< Mesh2 > >  (Dual_Mesh_init< dualmesh2, Mesh2 >));// meshdual2 Thstar = builddualmesh(Th2);
-    TheOperators->Add("=", new OneOperator2_<dualmesh2 *, dualmesh2 *, DualMeshOf< Mesh2 > >  (Dual_Mesh_set< dualmesh2, Mesh2 >));
+    Global.Add("builddualmesh", "(", new OneOperator2_<double, dualmesh * const, const Mesh2 * const>  (Build_Dual_Mesh));
+    Dcl_Type< DualMeshOf >();
+    Global.Add("builddualmesh", "(", new OneOperator1_<DualMeshOf, const Mesh2 * const>  (Dual_Mesh_of));
+    TheOperators->Add("<-", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf >  (Dual_Mesh_init));// meshdual Thstar = builddualmesh(Th);
+    TheOperators->Add("=", new OneOperator2_<dualmesh *, dualmesh *, DualMeshOf >  (Dual_Mesh_set));// Thstar = builddualmesh(Th);
     // 1D (meshdualL, of a meshL) and 3D (meshdual3, of a mesh3): the median dual mesh
     Dcl_Type< dualmeshL * >(InitP< dualmeshL >, Destroy< dualmeshL >);
     zzzfff->Add("meshdualL",atype<dualmeshL*>());
@@ -1657,15 +1551,12 @@ void Load_Init_fvdualmesh () {
     Global.Add("dualmeshcvarea", "(", new OneOperator2_<double, KN<double> * const, dualmeshS * const>  (DualN_cvarea<dualmeshS>));
     // the P0 finite element on the dual mesh: the casts of the dual mesh to the mesh of its control volumes
     // (fespace Wstar(Thstar, P0), int2d(Thstar)(w), savevtk(..., Thstar, w), ...), dualtoP0, dualfromP0
-    atype< pmesh * >( )->AddCast(new E_F1_funcT< pmesh *, dualmesh * >(DualCast< pmesh *, dualmesh, Dual_Mesh_sub >));
-    atype< pmesh >( )->AddCast(new E_F1_funcT< pmesh, dualmesh * >(DualCast< pmesh, dualmesh, Dual_Mesh_subv >));
-    atype< pmesh2 * >( )->AddCast(new E_F1_funcT< pmesh2 *, dualmesh2 * >(DualCast< pmesh2 *, dualmesh2, Dual_Mesh_sub2 >));
-    atype< pmesh2 >( )->AddCast(new E_F1_funcT< pmesh2, dualmesh2 * >(DualCast< pmesh2, dualmesh2, Dual_Mesh_sub2v >));
-    // Thstar.sub: the mesh2 of the control volumes of a meshdual2 (the same as the cast), and the finite element P0dual
+    atype< pmesh2 * >( )->AddCast(new E_F1_funcT< pmesh2 *, dualmesh * >(DualCast< pmesh2 *, dualmesh, Dual_Mesh_sub >));
+    atype< pmesh2 >( )->AddCast(new E_F1_funcT< pmesh2, dualmesh * >(DualCast< pmesh2, dualmesh, Dual_Mesh_subv >));
+    // Thstar.sub: the mesh of the control volumes of a meshdual (the same as the cast), and the finite element P0dual
     // by its name (fespace Wstar(Thstar, P0) is fespace Wstar(Thstar.sub, P0dual))
-    Add< dualmesh2 * >("sub", ".", new OneOperator1_< pmesh2 *, dualmesh2 * >(Dual_Mesh_sub2));
-    { static AddNewFE P0dualName("P0dual", &The_P0dual2);
-      static AddNewFEMesh2 P0dualMesh2(&The_P0dual2, &The_P0dual2d); }
+    Add< dualmesh * >("sub", ".", new OneOperator1_< pmesh2 *, dualmesh * >(Dual_Mesh_sub));
+    { static AddNewFE P0dualName("P0dual", &The_P0dual2d); }
     atype< pmeshL * >( )->AddCast(new E_F1_funcT< pmeshL *, dualmeshL * >(DualCast< pmeshL *, dualmeshL, DualL_sub >));
     atype< pmeshL >( )->AddCast(new E_F1_funcT< pmeshL, dualmeshL * >(DualCast< pmeshL, dualmeshL, DualL_subv >));
     atype< pmesh3 * >( )->AddCast(new E_F1_funcT< pmesh3 *, dualmesh3 * >(DualCast< pmesh3 *, dualmesh3, Dual3_sub >));
@@ -1673,8 +1564,6 @@ void Load_Init_fvdualmesh () {
     atype< pmeshS * >( )->AddCast(new E_F1_funcT< pmeshS *, dualmeshS * >(DualCast< pmeshS *, dualmeshS, DualS_sub >));
     atype< pmeshS >( )->AddCast(new E_F1_funcT< pmeshS, dualmeshS * >(DualCast< pmeshS, dualmeshS, DualS_subv >));
     Global.Add("dualtoP0", "(", new OneOperator3_< double, KN< double > * const, dualmesh * const, KN_< double > >(Dual_toP0));
-    Global.Add("dualtoP0", "(", new OneOperator3_< double, KN< double > * const, dualmesh2 * const, KN_< double > >(Dual2_toP0));
-    Global.Add("dualfromP0", "(", new OneOperator3_< double, KN< double > * const, dualmesh2 * const, KN_< double > >(Dual2_fromP0));
     Global.Add("dualtoP0", "(", new OneOperator3_< double, KN< double > * const, dualmeshL * const, KN_< double > >(DualL_toP0));
     Global.Add("dualtoP0", "(", new OneOperator3_< double, KN< double > * const, dualmesh3 * const, KN_< double > >(Dual3_toP0));
     Global.Add("dualfromP0", "(", new OneOperator3_< double, KN< double > * const, dualmesh * const, KN_< double > >(Dual_fromP0));
@@ -1701,14 +1590,6 @@ void Load_Init_fvdualmesh () {
     Add< dualmesh * >("cvarea", ".", new OneOperator1<KN_<double>, dualmesh * const>  (Dual_Mesh_cvareaM));
     Add< dualmesh * >("ndbe", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_ndbe));
     Add< dualmesh * >("maxinterf", ".", new OneOperator1<long, dualmesh * const>  (Dual_Mesh_maxinterf));
-    // the same attributes for a meshdual2
-    Add< dualmesh2 * >("npe", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_npe >));
-    Add< dualmesh2 * >("nde", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_nde >));
-    Add< dualmesh2 * >("ndv", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_ndv >));
-    Add< dualmesh2 * >("ncv", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_ncv >));
-    Add< dualmesh2 * >("cvarea", ".", new OneOperator1<KN_<double>, dualmesh2 * const>  (DualUp1< KN_<double>, Dual_Mesh_cvareaM >));
-    Add< dualmesh2 * >("ndbe", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_ndbe >));
-    Add< dualmesh2 * >("maxinterf", ".", new OneOperator1<long, dualmesh2 * const>  (DualUp1< long, Dual_Mesh_maxinterf >));
     Global.Add("dualmeshdvxy", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_dvxy));
     Global.Add("dualmeshninterf", "(", new OneOperator2_<double, KN<long> * const, dualmesh * const>  (Dual_Mesh_ninterf));
     Global.Add("dualmeshdvcv", "(", new OneOperator2_<double, KNM<long> * const, dualmesh * const>  (Dual_Mesh_dvcv));
@@ -1737,3 +1618,10 @@ void Load_Init_fvdualmesh () {
     Global.Add("dualmeshNbdryvert", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_Nbdryvert));
     Global.Add("dualmeshmidedge", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_Midedge));
 }
+
+// OLD-KERNEL (transition): link stubs, to delete together with the lines of lgfem.cpp which still declare and use
+// these three symbols for the old 2D mesh (extern P0dualFE2 and DualP0(const TypeOfFE *), IsDualSubP0(const Mesh *, ...),
+// DualPlotP0(..., const Mesh *, ...)).  No dual mesh is on an old 2D mesh any more: P0 stays P0, nothing is plotted.
+const Fem2D::TypeOfFE *P0dualFE2 = &Fem2D::P0Lagrange;
+bool IsDualSubP0(const Fem2D::Mesh *, long) { return false; }
+bool DualPlotP0(PlotStream &, const Fem2D::Mesh *, const KN_< double > &) { return false; }

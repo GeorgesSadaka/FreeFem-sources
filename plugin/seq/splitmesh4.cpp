@@ -44,11 +44,7 @@ using namespace Fem2D;
 Mesh3 const *SplitMesh4(Stack stack, Fem2D::Mesh3 const *const &pTh) {
   assert(pTh);
   const Mesh3 &Th(*pTh);    // le maillage d'origne a decoupe
-  using Fem2D::BoundaryEdge;
-  using Fem2D::Mesh;
   using Fem2D::R2;
-  using Fem2D::Triangle;
-  using Fem2D::Vertex;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
   int nbe = Th.nbe;    // nombre d'aretes fontiere

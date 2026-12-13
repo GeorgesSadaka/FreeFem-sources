@@ -32,7 +32,6 @@
 #include <string>
 #include <vector>
 
-typedef const Fem2D::Mesh *pMesh;
 typedef double R;
 
 namespace Fem2D {// the Delaunay triangulation of buildmesh (src/femlib/mshptg.cpp)
@@ -43,9 +42,7 @@ int mshptg8_(double *cr, double *h, long *c, long *nu, long *nbs, long nbsmx, lo
 // P out of Th: Th.Find first (fast), but its answer "outside" is not sure on a mesh which is not convex (a mesh with
 // a hole, the frame of cells along the periodic sides of a process: the walk stops on a border), so "outside" is
 // checked on all the triangles of Th (as PointInMesh3 in 3d)
-// (TM: the class of the 2D mesh, the old 2D mesh Mesh or the generic 2D mesh Mesh2: the same code, the same result)
-template<class TM>
-static bool OutOfMesh2(const TM &Th, const R2 &P)
+static bool OutOfMesh2(const Mesh2 &Th, const R2 &P)
 {
     R2 Phat;
     bool outside;
@@ -74,12 +71,9 @@ static bool OutOfMesh2(const TM &Th, const R2 &P)
 // A barycenter in no triangle of Th1 (a triangle of Th with 2 edges on the border, a mesh after adaptmesh): the
 // vertices of the border of its Delaunay triangles are removed from the points and the triangulation is done again;
 // error if it is still in no triangle
-static void BarycenterMeshEnd(Mesh *pTh1) { pTh1->MakeQuadTree(); }// for the interpolation of the functions on Th1
-static void BarycenterMeshEnd(Mesh2 *) {}// (a mesh2 is built with its search tree)
-template<class TM>
-static const TM *BarycenterMesh(const TM *const &pTh)
+static const Mesh2 *BarycenterMesh(const Mesh2 *const &pTh)
 {
-    const TM &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     const int Thneb = Mesh2dNbe(Th);
     const int nt = Th.nt;
     // the edges of the border of Th: not the internal border edges (an edge of 2 triangles: an interface between 2
@@ -195,7 +189,7 @@ static const TM *BarycenterMesh(const TM *const &pTh)
             int a = oriented[e->first].first, b = oriented[e->first].second;
             R2 M = (v[a] + v[b])/2., Phat;// the middle of the edge
             bool outside;
-            const typename TM::Element *K = Th.Find(M, Phat, outside);
+            const Mesh2::Element *K = Th.Find(M, Phat, outside);
             long lab = labelP0[Th(K)];
             if (lab == nolabel)// the label of the nearest edge of the border of Th
             {
@@ -212,8 +206,7 @@ static const TM *BarycenterMesh(const TM *const &pTh)
             be.push_back(a); be.push_back(b); belab.push_back(lab);
             nbe1++;
         }
-    TM *pTh1 = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
-    BarycenterMeshEnd(pTh1);
+    Mesh2 *pTh1 = Mesh2dNew((const Mesh2 *) 0, v, vlab, t, tlab, be, belab);
     if (verbosity > 1) cout << "  barycentermesh: " << nt << " vertices, " << nt1 << " triangles, " << nbe1 << " border edges" << endl;
     return pTh1;
 }
@@ -225,10 +218,9 @@ static const TM *BarycenterMesh(const TM *const &pTh)
 //   Th not convex), so Th1 covers Th and its border is the border of Th, with its labels. For the finite elements
 //   with conditions on the true border (a wall: u = 0 at the vertices of the wall, not at the barycenters of the
 //   cells of the border); the vertices of the border belong to no cell (no mass in a lumped mass matrix of the cells).
-template<class TM>
-static const TM *BarycenterMeshBorder(const TM *const &pTh)
+static const Mesh2 *BarycenterMeshBorder(const Mesh2 *const &pTh)
 {
-    const TM &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     const int Thneb = Mesh2dNbe(Th);
     const int nt = Th.nt;
     vector<int> tb;// the edges of the border of Th (not the internal border edges)
@@ -318,8 +310,7 @@ static const TM *BarycenterMeshBorder(const TM *const &pTh)
              << " triangles kept of " << nbt << endl;
         ExecError("barycentermesh (addborder=1): Th1 does not cover Th (edges in one triangle which are not on the border)");
     }
-    TM *pTh1 = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
-    BarycenterMeshEnd(pTh1);
+    Mesh2 *pTh1 = Mesh2dNew((const Mesh2 *) 0, v, vlab, t, tlab, be, belab);
     if (verbosity > 1) cout << "  barycentermesh (addborder=1): " << nbs << " vertices (" << nt << " barycenters), " << nt1 << " triangles, " << nbe1 << " border edges" << endl;
     return pTh1;
 }
@@ -1611,10 +1602,9 @@ const Mesh3 *BarycenterMesh3(const Mesh3 *const &pTh) { return BarycenterMesh3(p
 //   their vertices (renumbered: no longer the vertex i = the cell i), the border elements of Th1 on them with their
 //   labels and the new border (between an element kept and one which is not) with the label -111111, as
 //   trunc(Th1, keep > 0.5, label=-111111).
-template<class TM>
-static const TM *OwnedPart2d(const TM *pTh1, const KN<double> &owned, const TM *pTh)
+static const Mesh2 *OwnedPart2d(const Mesh2 *pTh1, const KN<double> &owned, const Mesh2 *pTh)
 {
-    const TM &Th1 = *pTh1;
+    const Mesh2 &Th1 = *pTh1;
     const int nc = owned.N();// the vertices 0..nc-1: the cells of Th; the other ones (addborder=1): the border of Th
     if (nc != pTh->nt || nc > Th1.nv) ExecError("barycentermesh: owned= must have one value by cell of Th (P0 on Th)");
     R2 Pn, Px;
@@ -1636,7 +1626,7 @@ static const TM *OwnedPart2d(const TM *pTh1, const KN<double> &owned, const TM *
         {
             R2 G = (R2(Th1[k][0]) + R2(Th1[k][1]) + R2(Th1[k][2]))/3., Phat;
             bool outside;
-            const typename TM::Element *K = pTh->Find(G, Phat, outside);
+            const Mesh2::Element *K = pTh->Find(G, Phat, outside);
             im = (*pTh)(K);
         }
         if (owned[im] > 0.5) kept.push_back(k);
@@ -1677,11 +1667,9 @@ static const TM *OwnedPart2d(const TM *pTh1, const KN<double> &owned, const TM *
             const long lab = l != blab.end() ? l->second : -111111;// the border of Th1, or a new border
             be.push_back(nn[oriented[e->first].first]); be.push_back(nn[oriented[e->first].second]); belab.push_back(lab);
         }
-    TM *p = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
-    BarycenterMeshEnd(p);
+    Mesh2 *p = Mesh2dNew((const Mesh2 *) 0, v, vlab, t, tlab, be, belab);
     return p;
 }
-static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Mesh *pTh) { return OwnedPart2d(pTh1, owned, pTh); }
 static const Mesh2 *OwnedPart(const Mesh2 *pTh1, const KN<double> &owned, const Mesh2 *pTh) { return OwnedPart2d(pTh1, owned, pTh); }
 
 static const MeshL *OwnedPart(const MeshL *, const KN<double> &, const MeshL *)
@@ -1868,7 +1856,6 @@ const MeshL *BarycenterMeshL(const MeshL *const &pTh);
 static const MeshL *BarycenterMeshLBorder(const MeshL *const &pTh);
 static const MeshS *BarycenterMeshSB(const MeshS *const &pTh, bool border);
 static const MeshS *BarycenterMeshMethod(const MeshS *const &pTh, long, bool border) { return BarycenterMeshSB(pTh, border); }
-static const Mesh *BarycenterMeshMethod(const Mesh *const &pTh, long, bool border) { return border ? BarycenterMeshBorder(pTh) : BarycenterMesh(pTh); }
 static const Mesh2 *BarycenterMeshMethod(const Mesh2 *const &pTh, long, bool border) { return border ? BarycenterMeshBorder(pTh) : BarycenterMesh(pTh); }
 static const MeshL *BarycenterMeshMethod(const MeshL *const &pTh, long, bool border) { return border ? BarycenterMeshLBorder(pTh) : BarycenterMeshL(pTh); }
 static const Mesh3 *BarycenterMeshMethod(const Mesh3 *const &pTh, long method, bool border)
@@ -2196,8 +2183,7 @@ const MeshS *BarycenterMeshS(const MeshS *const &pTh) { return BarycenterMeshSB(
 // in the kernel of FreeFEM: called at the start by msh3_Load_Init (msh3.cpp)
 void Load_Init_barycentermesh() {
     // barycentermesh(Th [, owned=D[]]) (mesh), barycentermesh(Th [, method] [, owned=D[]]) (mesh3)
-    Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh>);
-    Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh2>);// the same on a generic 2D mesh (mesh2)
+    Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh2>);
     Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh3>);
     Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh3>(1));
     Global.Add("splitpbface", "(", new OneOperator1_<pmesh3, pmesh3, E_F_F0_Add2RC<pmesh3, pmesh3> >(SplitPbFace));

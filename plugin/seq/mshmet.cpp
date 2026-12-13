@@ -39,20 +39,16 @@
 
 #include "ff++.hpp"
 #include "msh3.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
 #include "mshmetS.hpp"// the metric on a meshS (shared with mmgs)
 #include "mshmet3.hpp"// the conversions for the mshmet library (shared with mmg3d, parmmg3d)
 
 using namespace Fem2D;
 using namespace mshmet;
-typedef const Mesh *pmesh;
 typedef const Mesh3 *pmesh3;
 // 2d mesh function
 // Add FH thank to I. Bajc.  (iztok.bajc@fmf.uni-lj.si) 03/14
 //
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
-MSHMET_pMesh mesh_to_MSHMET_pMesh(const MMesh2 &Th) {
+MSHMET_pMesh mesh_to_MSHMET_pMesh(const Mesh2 &Th) {
   MSHMET_pMesh meshMSHMET;
 
   meshMSHMET = (MSHMET_pMesh)M_calloc(1, sizeof(MSHMET_Mesh), "mesh2");
@@ -82,7 +78,7 @@ MSHMET_pMesh mesh_to_MSHMET_pMesh(const MMesh2 &Th) {
   int i;
 
   for (k = 1; k <= meshMSHMET->nt; k++) {
-    const typename MMesh2::Element &K(Th[k - 1]);
+    const Mesh2::Element &K(Th[k - 1]);
     ptriangle = &meshMSHMET->tria[k];
     ptriangle->v[0] = Th.operator( )(K[0]) + 1;
     ptriangle->v[1] = Th.operator( )(K[1]) + 1;
@@ -478,7 +474,6 @@ AnyType mshmet3d_Op< MeshS >::operator( )(Stack stack) const {
 }
 
 // mshmet2d
-template< class MMesh2 >
 class mshmet2d_Op : public E_F0mps {
  public:
   typedef KN_< double > Result;
@@ -513,7 +508,7 @@ class mshmet2d_Op : public E_F0mps {
   mshmet2d_Op(const basicAC_F0 &args) : sol(args.size( ) - 1) {
     cout << "mshmet2d" << endl;
     args.SetNameParam(n_name_param, name_param, nargs);
-    eTh = to< const MMesh2 * >(args[0]);
+    eTh = to< const Mesh2 * >(args[0]);
     dim = 3;
     nbsol = args.size( ) - 1;
     int ksol = 0;
@@ -572,29 +567,27 @@ class mshmet2d_Op : public E_F0mps {
     }
   }
 
-  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const MMesh2 * >( ), true); }    // all type
+  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const Mesh2 * >( ), true); }    // all type
 
-  static E_F0 *f(const basicAC_F0 &args) { return new mshmet2d_Op< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new mshmet2d_Op(args); }
 
   AnyType operator( )(Stack stack) const;
   operator aType( ) const { return atype< KN_< double > >( ); }
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type mshmet2d_Op< MMesh2 >::name_param[] = {{"loptions", &typeid(KN_< long >)},
+basicAC_F0::name_and_type mshmet2d_Op::name_param[] = {{"loptions", &typeid(KN_< long >)},
                                                        {"doptions", &typeid(KN_< double >)},
                                                        {"metric", &typeid(KN_< double >)}};
-template< class MMesh2 >
-AnyType mshmet2d_Op< MMesh2 >::operator( )(Stack stack) const {
+AnyType mshmet2d_Op::operator( )(Stack stack) const {
   // initialisation
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nv = Th.nv;
   int nt = Th.nt;
-  int nbe = NbBE2d(Th);
+  int nbe = Th.nbe;
 
   KN< double > defaultfopt(4);
   /*
@@ -723,8 +716,7 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "mshmet"
     cout << " load: mshmet  " << endl;
   }
 
-  Global.Add("mshmet", "(", new OneOperatorCode< mshmet2d_Op< Mesh > >);
-  Global.Add("mshmet", "(", new OneOperatorCode< mshmet2d_Op< Mesh2 > >);    // generic 2D mesh (mesh2)
+  Global.Add("mshmet", "(", new OneOperatorCode< mshmet2d_Op >);
   Global.Add("mshmet", "(", new OneOperatorCode< mshmet3d_Op< Mesh3 > >);
   Global.Add("mshmet", "(", new OneOperatorCode< mshmet3d_Op< MeshS > >);// surface meshes
 }

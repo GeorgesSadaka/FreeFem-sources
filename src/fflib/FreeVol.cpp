@@ -39,7 +39,6 @@
 #include "FreeVol.hpp"
 #include <functional>
 
-typedef const Fem2D::Mesh *pMesh;
 typedef double R;
 
 // ============================================================================
@@ -52,20 +51,15 @@ public:
     int order;
 };
 
-// the 2D meshes: the old mesh (Fem2D::Mesh) and the generic one (Fem2D::Mesh2, language type mesh2), with the same
-// numbering of the vertices, of the triangles and of their edges (the edge e opposite to the vertex e): the 2D code
-// is the same for both (templates on the mesh), with these 2 differences of interface
-static inline double FreeVol_Area(const Triangle &K) { return K.area; }
+// the 2D mesh (Fem2D::Mesh2): the edge e of a triangle is opposite to its vertex e
 static inline double FreeVol_Area(const Triangle2 &K) { return K.mesure(); }
-static inline long FreeVol_Nbe(const Mesh &Th) { return Th.neb; }
 static inline long FreeVol_Nbe(const Mesh2 &Th) { return Th.nbe; }
-// the point of the triangle K of coordinates P in the reference triangle, with the formula of the old triangle
-// (K(P) of the generic triangle is (1-(P.x+P.y))*A+..., not the same rounding: the centroids would differ in the last bit)
-template< class TriangleT >
-static inline R2 FreeVol_Pt(const TriangleT &K, const R2 &P) { return (R2)K[0]*(1 - P.x - P.y) + (R2)K[1]*(P.x) + (R2)K[2]*(P.y); }
+// the point of the triangle K of coordinates P in the reference triangle, with this formula (K(P) of the triangle is
+// (1-(P.x+P.y))*A+..., not the same rounding: the centroids would differ in the last bit from the results recorded
+// with this formula)
+static inline R2 FreeVol_Pt(const Triangle2 &K, const R2 &P) { return (R2)K[0]*(1 - P.x - P.y) + (R2)K[1]*(P.x) + (R2)K[2]*(P.y); }
 
-template< class MeshT >
-void ComputeCoefs (const MeshT &Th,KN<LeastSq2> &geom,long order)
+void ComputeCoefs (const Mesh2 &Th,KN<LeastSq2> &geom,long order)
 {
     // order : 1 => order 1
     // order : 2 => order 2
@@ -90,7 +84,7 @@ void ComputeCoefs (const MeshT &Th,KN<LeastSq2> &geom,long order)
     }
     for (long k=0; k<Th.nt; k++)
     {
-        const typename MeshT::Element &K = Th[k];
+        const Mesh2::Element &K = Th[k];
         R2  G=FreeVol_Pt(K,GH);
         int edgeonbdy=0;
         R sum=0;
@@ -107,7 +101,7 @@ void ComputeCoefs (const MeshT &Th,KN<LeastSq2> &geom,long order)
                 di[e]=0;
             }
             else {
-                const typename MeshT::Element &Ke=Th[ke];// adjacent triangle ...
+                const Mesh2::Element &Ke=Th[ke];// adjacent triangle ...
                 Pi[e]=FreeVol_Pt(Ke,GH)-G;
                 di[e] = 1./Pi[e].norme();
                 sum += di[e];
@@ -180,8 +174,7 @@ void ComputeCoefs (const MeshT &Th,KN<LeastSq2> &geom,long order)
 // ============================================================================
 // ================== UTILITY FUNCTIONS ===========================
 // ============================================================================
-template< class MeshT >
-MatriceMorse<R> *MatVFM01 (const MeshT *pTh, const KN<long> *pvper = 0 )
+MatriceMorse<R> *MatVFM01 (const Mesh2 *pTh, const KN<long> *pvper = 0 )
 {
     // U0   input P0
     // u1 sortie P1
@@ -189,7 +182,7 @@ MatriceMorse<R> *MatVFM01 (const MeshT *pTh, const KN<long> *pvper = 0 )
     // periodic (pvper: the representative of the periodic class of each vertex): the triangles around all the
     // vertices of the class of the vertex, translated next to it
     ffassert(pTh);
-    const MeshT &Th=*pTh;
+    const Mesh2 &Th=*pTh;
     const bool per = pvper && pvper->N() == Th.nv;
     MatriceMorse<R> &A = *new MatriceMorse<R>(Th.nv,Th.nt,0,0);
     vector<vector<int> > lst(Th.nv), lsv(Th.nv);// the triangles around the class, and their vertex in the class
@@ -254,12 +247,11 @@ MatriceMorse<R> *MatVFM01 (const MeshT *pTh, const KN<long> *pvper = 0 )
     delete [] sumW;
     return  &A;
 }
-template< class MeshT >
-MatriceMorse<R> *Matgrads (const MeshT *pTh,long order, const KN<long> *pvper = 0 )
+MatriceMorse<R> *Matgrads (const Mesh2 *pTh,long order, const KN<long> *pvper = 0 )
 {
     // periodic (pvper): the vertices of a periodic class are the same vertex (the neighbours on the other side)
     ffassert(pTh);
-    const MeshT &Th=*pTh;
+    const Mesh2 &Th=*pTh;
     const bool per = pvper && pvper->N() == Th.nv;
 #define FREEVOL_REPV(v) (per ? (*pvper)[v] : (v))
     R2 GH(1./3.,1/3.);
@@ -302,7 +294,7 @@ MatriceMorse<R> *Matgrads (const MeshT *pTh,long order, const KN<long> *pvper = 
     for(long k=0; k<Th.nt; ++k)
     {
         LeastSq2 &gk = geom[k];
-        const typename MeshT::Element &K = Th[k];
+        const Mesh2::Element &K = Th[k];
         R2  G=FreeVol_Pt(K,GH);
         R2  P1[]= { (R2) K[0]-G, (R2) K[1]-G, (R2) K[2]-G};
         int lk[3];
@@ -319,7 +311,7 @@ MatriceMorse<R> *Matgrads (const MeshT *pTh,long order, const KN<long> *pvper = 
             }
             else {
                 lk[e]= ke;
-                const typename MeshT::Element &Ke=Th[ke];// adjacent triangle ...
+                const Mesh2::Element &Ke=Th[ke];// adjacent triangle ...
                 Pi[e]=FreeVol_Pt(Ke,GH)-G;
             }
         }
@@ -409,27 +401,23 @@ MatriceMorse<R> *Matgrads (const MeshT *pTh,long order, const KN<long> *pvper = 
 #undef FREEVOL_REPV
 }
 
-template< class MeshT >
-newpMatrice_Creuse<R> Mat_VFD(Stack stack,const MeshT *const &pTh ,const long &order)
+newpMatrice_Creuse<R> Mat_VFD(Stack stack,const Mesh2 *const &pTh ,const long &order)
 {
     return newpMatrice_Creuse<R>(stack,Matgrads(pTh,order));
 }
-template< class MeshT >
-newpMatrice_Creuse<R> Mat_VFD(Stack stack,const MeshT *const &pTh )
+newpMatrice_Creuse<R> Mat_VFD(Stack stack,const Mesh2 *const &pTh )
 {
     return newpMatrice_Creuse<R>(stack,Matgrads(pTh,3));
 }
-template< class MeshT >
-newpMatrice_Creuse<R> Mat_VFM01(Stack stack,const MeshT *const &pTh )
+newpMatrice_Creuse<R> Mat_VFM01(Stack stack,const Mesh2 *const &pTh )
 {
     return newpMatrice_Creuse<R>(stack,MatVFM01(pTh));
 }
 
-template< class MeshT >
-KN<double>*OrderVF(const MeshT *const &pTh, KN<double>*const &pkb , const long &order)
+KN<double>*OrderVF(const Mesh2 *const &pTh, KN<double>*const &pkb , const long &order)
 {
     KN<double> &kb = *pkb;
-    const MeshT &Th = *pTh;
+    const Mesh2 &Th = *pTh;
     //   double *pkb= Add2StackOfPtr2Free(stack, new double(Th.nt));
     //   KN_<double> kb(pkb,Th.nt);
     ffassert(kb.N()==Th.nt);// check size
@@ -454,8 +442,7 @@ KN<double>*OrderVF(const MeshT *const &pTh, KN<double>*const &pkb , const long &
     }
     return pkb;
 }
-template< class MeshT >
-KN<double> *OrderVF(const MeshT *const &pTh, KN<double>*const &pkb  )
+KN<double> *OrderVF(const Mesh2 *const &pTh, KN<double>*const &pkb  )
 { return OrderVF(pTh,pkb, 3L);}
 
 double sumwtabprod(const KN<double> &aa,const KN<long> &bb,const KN<double> &ww,const long &normalize,KN<double> &cc) {
@@ -603,19 +590,19 @@ double numfluxgd(const double &gamma,const double* statele,const double* stateri
 // ============================================================================
 // ===== FE functions of FreeFEM in 1D (meshL), 2D (mesh), 3D (mesh3)  ========
 // ============================================================================
-// the fespace of a FE function (FEbase<double,v_fes>, FEbase<double,v_fes3>, FEbase<double,v_fesL>)
+// the fespace of a FE function (FEbase<double,v_fes2d>, FEbase<double,v_fes3>, FEbase<double,v_fesL>)
 template< class FEB > static typename FEB::FESpace &FreeVol_Vh(FEB *b) { return *b; }
 // the same code for the FEbase of the dimension of the function
 #define FREEVOL_FE_CASE(EXPR) \
     switch (dim) { \
-        case 2: if (m2) { pf2rbase b = g2.first; EXPR; } else { pferbase b = f2.first; EXPR; } \
+        case 2: { pf2rbase b = f2.first; EXPR; } \
         case 3: { pf3rbase b = f3.first; EXPR; } \
         case 1: { pfLrbase b = fL.first; EXPR; } \
         case 4: { pfSrbase b = fS.first; EXPR; } \
     }
 
 KN<double> *FreeVol_FE::x() const { FREEVOL_FE_CASE(return b ? b->x() : 0) return 0; }
-int FreeVol_FE::comp() const { return dim == 2 ? (m2 ? g2.second : f2.second) : (dim == 3 ? f3.second : (dim == 4 ? fS.second : fL.second)); }
+int FreeVol_FE::comp() const { return dim == 2 ? f2.second : (dim == 3 ? f3.second : (dim == 4 ? fS.second : fL.second)); }
 int FreeVol_FE::N() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).N) return 0; }
 long FreeVol_FE::NbOfDF() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).NbOfDF) return 0; }
 long FreeVol_FE::NbOfNodes() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).NbOfNodes) return 0; }
@@ -641,7 +628,6 @@ static void FreeVol_GeomAlloc(FreeVol_Geom &g)
     g.flab.resize(nkf); g.fvert.resize(nkf * g.nvf);
     g.flab = 0L;
     g.nper = 0; g.pshift.resize(0); g.vper.resize(0); g.plab.resize(0);    // no periodic (SetPeriodic)
-    g.m2 = false;    // (mesh2: set after, build(const Mesh2 &))
 }
 
 static void FreeVol_GeomCount(FreeVol_Geom &g)
@@ -651,16 +637,14 @@ static void FreeVol_GeomCount(FreeVol_Geom &g)
     g.nfaces = (g.nt * g.nf - g.nbdry) / 2 + g.nbdry;
 }
 
-// 2D: the mesh of FreeFEM, the old one (mesh) or the generic one (mesh2) (the computations as before the generic
-// version of 1D, 3D: same results)
-template< class MeshT >
-static void FreeVol_GeomBuild2(FreeVol_Geom &g, const MeshT &Th)
+// 2D: the mesh of FreeFEM (the computations as before the generic version of 1D, 3D: same results)
+static void FreeVol_GeomBuild2(FreeVol_Geom &g, const Mesh2 &Th)
 {
     static const R2 GH(1./3.,1/3.),PE[3]={R2(0.5,0.5),R2(0.,0.5),R2(0.5,0.)};
     g.dim = 2; g.tdim = 2; g.fedim = 2; g.surf = false; g.nf = 3; g.nvf = 2; g.nt = Th.nt; g.nv = Th.nv; g.pTh = &Th;
     FreeVol_GeomAlloc(g);
     for (long k = 0; k < g.nt; ++k) {
-        const typename MeshT::Element &K = Th[k];
+        const Mesh2::Element &K = Th[k];
         R2 Gk = FreeVol_Pt(K,GH);
         g.G[k] = R3(Gk.x, Gk.y, 0.);
         g.meas[k] = FreeVol_Area(K);
@@ -688,8 +672,7 @@ static void FreeVol_GeomBuild2(FreeVol_Geom &g, const MeshT &Th)
     }
     FreeVol_GeomCount(g);
 }
-void FreeVol_Geom::build(const Mesh &Th) { FreeVol_GeomBuild2(*this, Th); }
-void FreeVol_Geom::build(const Mesh2 &Th) { FreeVol_GeomBuild2(*this, Th); m2 = true; }
+void FreeVol_Geom::build(const Mesh2 &Th) { FreeVol_GeomBuild2(*this, Th); }
 
 // 1D (meshL) and 3D (mesh3): the generic meshes of FreeFEM
 template< class MeshT >
@@ -775,8 +758,7 @@ void FreeVol_Geom::build(const MeshS &Th)
 }
 void FreeVol_Geom::build(const FreeVol_FE &fe)
 {
-    if (fe.dim == 2 && fe.m2) build(*(const Mesh2 *)fe.mesh());
-    else if (fe.dim == 2) build(*(const Mesh *)fe.mesh());
+    if (fe.dim == 2) build(*(const Mesh2 *)fe.mesh());
     else if (fe.dim == 3) build(*(const Mesh3 *)fe.mesh());
     else if (fe.dim == 1) build(*(const MeshL *)fe.mesh());
     else if (fe.dim == 4) build(*(const MeshS *)fe.mesh());
@@ -1060,8 +1042,7 @@ void FreeVol_model::set(long n,long ordd,long numfluxa,const FreeVol_FE &fe, KN<
     labelBC=labelBCC;
     matgrad=0;
     if(ord>1) {
-        if(geom.fedim==2 && geom.m2) matgrad=Matgrads((const Mesh2 *)geom.pTh,2);// 2D: the gradients of FreeVol (vertices)
-        else if(geom.fedim==2) matgrad=Matgrads((const Mesh *)geom.pTh,2);
+        if(geom.fedim==2) matgrad=Matgrads((const Mesh2 *)geom.pTh,2);// 2D: the gradients of FreeVol (vertices)
         else matgrad=FreeVol_MatgradsLSQ(geom);// 1D, 3D, surface: least squares on the neighbours
     }
     if(verbosity>4)
@@ -1104,8 +1085,7 @@ void FreeVol_model::SetPeriodic(int nbc, Expression *per, Stack s)
     struct UF { static long find(KN<long> &u, long i) { while (u[i] != i) { u[i] = u[u[i]]; i = u[i]; } return i; } };
     // the coordinates of the vertex i
     auto vcoord = [&](long i) -> R3 {
-        if (d == 2 && g.m2) { const R2 &P = (*(const Mesh2 *)g.pTh)(i); return R3(P.x, P.y, 0.); }
-        if (d == 2) { const R2 &P = (*(const Mesh *)g.pTh)(i); return R3(P.x, P.y, 0.); }
+        if (d == 2) { const R2 &P = (*(const Mesh2 *)g.pTh)(i); return R3(P.x, P.y, 0.); }
         if (d == 4) return (*(const MeshS *)g.pTh)(i);
         if (d == 1) return (*(const MeshL *)g.pTh)(i);
         return (*(const Mesh3 *)g.pTh)(i);
@@ -1239,8 +1219,7 @@ void FreeVol_model::SetPeriodic(int nbc, Expression *per, Stack s)
     FreeVol_GeomCount(g);
     if (ord > 1) {    // the gradients with the neighbours on the other side
         if (matgrad) delete matgrad;
-        if (d == 2 && g.m2) matgrad = Matgrads((const Mesh2 *)g.pTh, 2, &g.vper);
-        else if (d == 2) matgrad = Matgrads((const Mesh *)g.pTh, 2, &g.vper);
+        if (d == 2) matgrad = Matgrads((const Mesh2 *)g.pTh, 2, &g.vper);
         else matgrad = FreeVol_MatgradsLSQ(g);    // 1D, 3D, surface: least squares, the neighbours translated (pshift)
     }
 }
@@ -1258,13 +1237,10 @@ void FreeVol_model::SetPeriodic(int nbc, Expression *per, Stack s)
 // ============================================================================
 // the arrays of the scripts: FE functions in 1D, 2D or 3D
 // ============================================================================
-// the dimension of an expression of the script: 2 (FE on a mesh), 3 (mesh3), 1 (meshL), 4 (meshS), 0 otherwise;
-// 5: FE on a mesh2 (the generic 2D mesh: dimension 2, FreeVol_FE::m2)
-static inline int FreeVol_Dim(int kind) { return kind == 5 ? 2 : kind; }
+// the dimension of an expression of the script: 2 (FE on a mesh), 3 (mesh3), 1 (meshL), 4 (meshS), 0 otherwise
 static int FreeVol_DimOf(const C_F0 &e)
 {
-    if (BCastTo< pfer >(e)) return 2;
-    if (BCastTo< pf2r >(e)) return 5;
+    if (BCastTo< pf2r >(e)) return 2;
     if (BCastTo< pf3r >(e)) return 3;
     if (BCastTo< pfLr >(e)) return 1;
     if (BCastTo< pfSr >(e)) return 4;
@@ -1272,8 +1248,7 @@ static int FreeVol_DimOf(const C_F0 &e)
 }
 static Expression FreeVol_CastFE(const C_F0 &e, int dim)
 {
-    if (dim == 2) return atype< pfer >()->CastTo(e);
-    if (dim == 5) return atype< pf2r >()->CastTo(e);
+    if (dim == 2) return atype< pf2r >()->CastTo(e);
     if (dim == 3) return atype< pf3r >()->CastTo(e);
     if (dim == 4) return atype< pfSr >()->CastTo(e);
     return atype< pfLr >()->CastTo(e);
@@ -1281,10 +1256,8 @@ static Expression FreeVol_CastFE(const C_F0 &e, int dim)
 static FreeVol_FE FreeVol_EvalFE(Expression e, int dim, Stack s)
 {
     FreeVol_FE fe;
-    fe.dim = FreeVol_Dim(dim);
-    fe.m2 = dim == 5;
-    if (dim == 5) fe.g2 = GetAny< pf2r >((*e)(s));
-    else if (dim == 2) fe.f2 = GetAny< pfer >((*e)(s));
+    fe.dim = dim;
+    if (dim == 2) fe.f2 = GetAny< pf2r >((*e)(s));
     else if (dim == 3) fe.f3 = GetAny< pf3r >((*e)(s));
     else if (dim == 4) fe.fS = GetAny< pfSr >((*e)(s));
     else fe.fL = GetAny< pfLr >((*e)(s));
@@ -1330,7 +1303,7 @@ class  OneOperatorFVMOp : public OneOperator {
         : cas(kas),nargs(nnargs),eFVM(FVM),peaU(eaU){
             int Neq = peaU[0]->size();
             dim = FreeVol_DimOf((*peaU[0])[0]);
-            if (!dim) CompileError("fluxupdate: the arrays must be FE functions on a meshL, a mesh, a mesh2, a mesh3 or a meshS");
+            if (!dim) CompileError("fluxupdate: the arrays must be FE functions on a meshL, a mesh, a mesh3 or a meshS");
             for(int i=0;i<Neq;++i){
                 for(int j=0; j<NU;++j){
                     if (FreeVol_DimOf((*peaU[j])[i]) != dim)
@@ -1344,8 +1317,8 @@ class  OneOperatorFVMOp : public OneOperator {
             // a fvscheme declared without definition: fvscheme FV; then fluxupdate(FV, ...)
             if (!pVF || !pVF->FVM)
                 ExecError("fluxupdate: fvscheme not initialized, use fvscheme FV([V1,V2], eq=...) or resetfvscheme");
-            if (pVF->FVM->geom.fedim != FreeVol_Dim(dim) || (pVF->FVM->geom.fedim == 2 && pVF->FVM->geom.m2 != (dim == 5)))
-                ExecError("fluxupdate: the arrays are not of the dimension of the fvscheme (meshL 1D, mesh or mesh2 2D, mesh3 3D, meshS surface)");
+            if (pVF->FVM->geom.fedim != dim)
+                ExecError("fluxupdate: the arrays are not of the dimension of the fvscheme (meshL 1D, mesh 2D, mesh3 3D, meshS surface)");
             {   // the mesh of the unknowns: a new mesh since the definition (adaptmesh, ...)
                 FreeVol_FE u0 = FreeVol_EvalFE(eU[0][0], dim, s);
                 if (u0.x() && u0.mesh() != pVF->FVM->geom.pTh)
@@ -1476,10 +1449,9 @@ public:
     public:
         static const int NMax = 100;
         int N ;
-        int dim;    // the dimension, given by the FE functions: 1 (meshL), 2 (mesh), 3 (mesh3), 4 (meshS), 5 (mesh2)
+        int dim;    // the dimension, given by the FE functions: 1 (meshL), 2 (mesh), 3 (mesh3), 4 (meshS)
         Expression a0,pfers[NMax];
         Expression edual;    // the dual mesh, fvscheme FV(Thstar, [V1,V2], ...), 0 if not given
-        bool dual2;          // the dual mesh is a meshdual2 (a meshdual with a mesh2 for its control volumes)
         Expression *nargs;
         int nbcperiodic;     // periodic=[[l1,f1],[l2,f2], ...]: the number of pairs, and their expressions
         Expression *periodic;
@@ -1488,10 +1460,9 @@ public:
         string * arg(int i,Stack stack,string * a) const{ return nargs[i] ? GetAny<string *>( (*nargs[i])(stack) ): a;}
         KN<long>* arg(int i,Stack stack,KN<long>* a) const{ return nargs[i] ? GetAny<KN<long>*>( (*nargs[i])(stack) ): a;}
 
-        CODE(Expression* nnargs,Expression aa0, const B* ppfers, Expression eedual=0, bool ddual2=false) {
+        CODE(Expression* nnargs,Expression aa0, const B* ppfers, Expression eedual=0) {
             nargs=nnargs;
             edual=eedual;
-            dual2=ddual2;
             N =ppfers->nbitem();
             a0=aa0;
             ffassert(N<100);// less the 100 equation!!!
@@ -1523,7 +1494,7 @@ public:
             if((verbosity)&&(!mpirank)){
                 cout << "FreeVol ";
                 cout << "eq : " << *eq;
-                cout << ", order " << order << ", dimension " << FreeVol_Dim(dim) <<endl;
+                cout << ", order " << order << ", dimension " << dim <<endl;
             }
             // the FE functions given to fvscheme (the velocity for the advection)
             vector< FreeVol_FE > V(N);
@@ -1532,8 +1503,7 @@ public:
             const void *dual = 0;
             if (edual) {
                 if (dim == 1) dual = GetAny<dualmeshL *>((*edual)(s));
-                else if (FreeVol_Dim(dim) == 2 && dual2) dual = GetAny<dualmesh2 *>((*edual)(s));// a dualmesh (its base class)
-                else if (FreeVol_Dim(dim) == 2) dual = GetAny<dualmesh *>((*edual)(s));
+                else if (dim == 2) dual = GetAny<dualmesh *>((*edual)(s));
                 else if (dim == 4) dual = GetAny<dualmeshS *>((*edual)(s));
                 else dual = GetAny<dualmesh3 *>((*edual)(s));
                 if (!dual) ExecError("fvscheme: the dual mesh is not defined");
@@ -1553,7 +1523,7 @@ public:
         const B* b= dynamic_cast<const B*>(args[1].LeftValue());// Array of FE functions
         int N = b->nbitem();
         int dim = N ? FreeVol_DimOf((*b)[0]) : 0;
-        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh or a mesh2 (2D), a mesh3 (3D) or a meshS (surface)");
+        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface)");
         for(int i=0; i< N;++i)
             if (FreeVol_DimOf((*b)[i]) != dim)
                 CompileError("fvscheme: all the FE functions of [V1, ...] must be on meshes of the same dimension");
@@ -1588,11 +1558,10 @@ public:
     typedef E_Array  B;
     aType t0;
     // the dimension of the dual mesh of the type t (1 meshdualL, 2 meshdual, 3 meshdual3, 4 meshdualS: as
-    // FreeVol_DimOf; 5 meshdual2, 2D), 0 otherwise
+    // FreeVol_DimOf), 0 otherwise
     static int DualDim(aType t) {
-        const char *nm[5] = {typeid(dualmeshL *).name(), typeid(dualmesh *).name(), typeid(dualmesh3 *).name(), typeid(dualmeshS *).name(),
-                             typeid(dualmesh2 *).name()};
-        for (int d = 0; d < 5; ++d) {
+        const char *nm[4] = {typeid(dualmeshL *).name(), typeid(dualmesh *).name(), typeid(dualmesh3 *).name(), typeid(dualmeshS *).name()};
+        for (int d = 0; d < 4; ++d) {
             map<const string, basicForEachType *>::const_iterator i = map_type.find(nm[d]);
             if (i != map_type.end() && i->second == t) return d+1;
         }
@@ -1603,20 +1572,17 @@ public:
         const B* b = args.size()==3 ? dynamic_cast<const B*>(args[2].LeftValue()) : 0;// Array of FE functions
         if (!b) CompileError("fvscheme: fvscheme FV([V1, ...], ...) or fvscheme FV(Thstar, [V1, ...], ...)");
         int ddim = DualDim(args[1].left());
-        if (!ddim) CompileError("fvscheme FV(Thstar, [V1, ...], ...): Thstar must be a dual mesh (meshdualL, meshdual, meshdual2, meshdual3 or meshdualS, builddualmesh)");
-        const bool dual2 = ddim == 5;    // a meshdual2: with FE functions on a mesh2
-        if (dual2) ddim = 2;
+        if (!ddim) CompileError("fvscheme FV(Thstar, [V1, ...], ...): Thstar must be a dual mesh (meshdualL, meshdual, meshdual3 or meshdualS, builddualmesh)");
         int N = b->nbitem();
         int dim = N ? FreeVol_DimOf((*b)[0]) : 0;
-        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh or a mesh2 (2D), a mesh3 (3D) or a meshS (surface)");
+        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface)");
         for(int i=0; i< N;++i)
             if (FreeVol_DimOf((*b)[i]) != dim)
                 CompileError("fvscheme: all the FE functions of [V1, ...] must be on meshes of the same dimension");
-        if (dual2 && dim != 5) CompileError("fvscheme FV(Thstar, [V1, ...], ...): a meshdual2 Thstar is the dual mesh of a mesh2, [V1, ...] must be on this mesh2");
-        if (ddim != FreeVol_Dim(dim)) CompileError("fvscheme FV(Thstar, [V1, ...], ...): the dual mesh is not of the dimension of [V1, ...] (meshdualL 1D, meshdual 2D, meshdual3 3D, meshdualS surface)");
+        if (ddim != dim) CompileError("fvscheme FV(Thstar, [V1, ...], ...): the dual mesh is not of the dimension of [V1, ...] (meshdualL 1D, meshdual 2D, meshdual3 3D, meshdualS surface)");
         Expression *nargs = new Expression[OneOperatorFreeVol::n_name_param];   // an array by instruction
         args.SetNameParam(OneOperatorFreeVol::n_name_param,OneOperatorFreeVol::name_param,nargs);
-        return new OneOperatorFreeVol::CODE(nargs,t0->CastTo(args[0]),b,args[1].left()->CastTo(args[1]),dual2);
+        return new OneOperatorFreeVol::CODE(nargs,t0->CastTo(args[0]),b,args[1].left()->CastTo(args[1]));
     }
     OneOperatorFreeVolDual():
       OneOperator(map_type[typeid(R).name()],ArrayOfaType(map_type[typeid(A).name()],true)),
@@ -1633,12 +1599,6 @@ void Load_Init_FreeVol() {
     if (verbosity && !mpirank) cout << "FreeVol ";// a kernel module: its name in the line " Load: lg_fem ..." (lg.ypp)
 
     // 1. utility functions: MatVFD, MatVFM01, OrderVF (2D)
-    Global.Add("MatVFD", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh *>  (Mat_VFD));
-    Global.Add("MatVFD", "(", new OneOperator2s_<newpMatrice_Creuse<R> , const Mesh *,long>  (Mat_VFD));
-    Global.Add("MatVFM01", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh *>  (Mat_VFM01));
-    Global.Add("OrderVF", "(", new OneOperator3_<KN<double>* , const Mesh *,KN<double> *,long >  (OrderVF));
-    Global.Add("OrderVF", "(", new OneOperator2_<KN<double>* , const Mesh *,KN<double> *>  (OrderVF));// order 3
-    // the same on the generic 2D mesh (mesh2)
     Global.Add("MatVFD", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh2 *>  (Mat_VFD));
     Global.Add("MatVFD", "(", new OneOperator2s_<newpMatrice_Creuse<R> , const Mesh2 *,long>  (Mat_VFD));
     Global.Add("MatVFM01", "(", new OneOperator1s_<newpMatrice_Creuse<R> , const Mesh2 *>  (Mat_VFM01));

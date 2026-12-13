@@ -3,6 +3,6 @@ meshdual Thstar = builddualmesh(Th); : the dual mesh (the control volumes of
   meshdualL (1D), meshdual3 (3D), meshdualS (surface): median dual meshes.
   Thstar = builddualmesh(Th2); builds it again (after adaptmesh).
   Thstar.cvarea: the measures of the control volumes ([i]: the vertex i).
-  meshdual2 Thstar = builddualmesh(Th); for a mesh2 Th (generic 2D mesh): the
-  mesh of the control volumes (fespace, int2d, dualmeshfan) is a mesh2.
+  The mesh of the control volumes of a meshdual (fespace, int2d,
+  dualmeshfan) is a mesh.
   See also dualmeshcvarea, dualtoP0, dualfromP0, plot(Thstar, u[]).

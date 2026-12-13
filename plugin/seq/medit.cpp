@@ -32,7 +32,7 @@
 
 #include "mode_open.hpp"
 #include "ff++.hpp"
-#include "mesh2d_generic.hpp"    // the two 2D meshes: Mesh and Mesh2
+#include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 #define WrdSiz 4
 
 #ifdef _WIN32
@@ -257,8 +257,6 @@ AnyType readsol_Op::operator( )(Stack stack) const {
 // *************************
 // datasolMesh2
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
 class datasolMesh2_Op : public E_F0mps {
  public:
   typedef long Result;
@@ -305,8 +303,8 @@ class datasolMesh2_Op : public E_F0mps {
       filename = CastTo< string * >(args[0]);
     }
 
-    if (BCastTo< const MMesh2 * >(args[1])) {
-      eTh = CastTo< const MMesh2 * >(args[1]);
+    if (BCastTo< const Mesh2 * >(args[1])) {
+      eTh = CastTo< const Mesh2 * >(args[1]);
     }
 
     for (size_t i = 2; i < args.size( ); i++) {
@@ -348,24 +346,22 @@ class datasolMesh2_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< const MMesh2 * >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }    // all type
 
-  static E_F0 *f(const basicAC_F0 &args) { return new datasolMesh2_Op< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new datasolMesh2_Op(args); }
 
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type datasolMesh2_Op< MMesh2 >::name_param[] = {{"order", &typeid(long)}};
-template< class MMesh2 >
-AnyType datasolMesh2_Op< MMesh2 >::operator( )(Stack stack) const {
+basicAC_F0::name_and_type datasolMesh2_Op::name_param[] = {{"order", &typeid(long)}};
+AnyType datasolMesh2_Op::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack));
-  const MMesh2 *pTh = GetAny< const MMesh2 * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
   string *ffname = GetAny< string * >((*filename)(stack));
 
   ffassert(pTh);
-  const MMesh2 &Th = *pTh;
+  const Mesh2 &Th = *pTh;
   int nt = Th.nt;
   int nv = Th.nv;
   int nbtype = l.size( );
@@ -406,7 +402,7 @@ AnyType datasolMesh2_Op< MMesh2 >::operator( )(Stack stack) const {
 
     for (int it = 0; it < nt; it++) {
       int h = 0;
-      const typename MMesh2::Element &K(Th[it]);
+      const Mesh2::Element &K(Th[it]);
       mp3->set(Th, K(Cdg_hat), Cdg_hat, K, K.lab);
 
       for (size_t i = 0; i < l.size( ); i++) {
@@ -1322,8 +1318,6 @@ struct MeditBB {
   }
 };
 
-// MMesh2: the old 2D mesh (Fem2D::Mesh) or the generic one (Fem2D::Mesh2)
-template< class MMesh2 >
 class PopenMeditMesh_Op : public E_F0mps {
  public:
   typedef long Result;
@@ -1352,9 +1346,9 @@ class PopenMeditMesh_Op : public E_F0mps {
       }
     }
 
-    const MMesh2 &evalm(int i, Stack stack) const {
+    const Mesh2 &evalm(int i, Stack stack) const {
       throwassert(e[i]);
-      return *GetAny< const MMesh2 * >((*e[i])(stack));
+      return *GetAny< const Mesh2 * >((*e[i])(stack));
     }
   };
   vector< Expression2 > l;
@@ -1418,10 +1412,10 @@ class PopenMeditMesh_Op : public E_F0mps {
             l[jj][j] = to< double >((*a0)[j]);
           }
         }
-      } else if (BCastTo< const MMesh2 * >(args[i])) {
+      } else if (BCastTo< const Mesh2 * >(args[i])) {
         l[jj].what = 0;
         l[jj].nbfloat = 0;
-        l[jj][0] = CastTo< const MMesh2 * >(args[i]);
+        l[jj][0] = CastTo< const Mesh2 * >(args[i]);
       } else if (BCastTo< Complex >(args[i])) {
         // complex solution: the vector (real part, imaginary part, 0)
         if (cplx.size( ) < l.size( )) cplx.resize(l.size( ), 0);
@@ -1484,28 +1478,26 @@ class PopenMeditMesh_Op : public E_F0mps {
   }
 
   static ArrayOfaType typeargs( ) {
-    return ArrayOfaType(atype< string * >( ), atype< const MMesh2 * >( ), true);
+    return ArrayOfaType(atype< string * >( ), atype< const Mesh2 * >( ), true);
   }    // all type
 
-  static E_F0 *f(const basicAC_F0 &args) { return new PopenMeditMesh_Op< MMesh2 >(args); }
+  static E_F0 *f(const basicAC_F0 &args) { return new PopenMeditMesh_Op(args); }
 
   AnyType operator( )(Stack stack) const;
 };
 
-template< class MMesh2 >
-basicAC_F0::name_and_type PopenMeditMesh_Op< MMesh2 >::name_param[] = {{"order", &typeid(long)},
+basicAC_F0::name_and_type PopenMeditMesh_Op::name_param[] = {{"order", &typeid(long)},
                                                              {"meditff", &typeid(string *)},
                                                              {"save", &typeid(string *)},
                                                              {"wait", &typeid(bool)},
                                                              {"bin", &typeid(long)},
                                                              {"bb", &typeid(E_Array)},
                                                              {"comm", &typeid(void *)}};
-template< class MMesh2 >
-AnyType PopenMeditMesh_Op< MMesh2 >::operator( )(Stack stack) const {
-  typedef Mesh2dTools< MMesh2 > Tools;
-  typedef typename MMesh2::Vertex MVertex;
-  typedef typename MMesh2::Element MTriangle;
-  typedef typename MMesh2::BorderElement MBorderElement;
+AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
+  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2::Vertex MVertex;
+  typedef Mesh2::Element MTriangle;
+  typedef Mesh2::BorderElement MBorderElement;
   if (NoGraphicWindow) {
     return Nothing;
   }
@@ -1543,10 +1535,10 @@ AnyType PopenMeditMesh_Op< MMesh2 >::operator( )(Stack stack) const {
       cerr << "this element is not a mesh" << i << endl;
     }
 
-    const MMesh2 &Thtmp = l[i].evalm(0, stack);
+    const Mesh2 &Thtmp = l[i].evalm(0, stack);
     nv += Thtmp.nv;
     nt += Thtmp.nt;
-    nbe += Tools::nbe(Thtmp);
+    nbe += Thtmp.nbe;
   }
 
   MVertex *v = new MVertex[nv];
@@ -1564,7 +1556,7 @@ AnyType PopenMeditMesh_Op< MMesh2 >::operator( )(Stack stack) const {
 
   for (size_t i = 0; i < l.size( ); i = i + offset) {
     int nvtmp = iv;
-    const MMesh2 &Thtmp = l[i].evalm(0, stack);
+    const Mesh2 &Thtmp = l[i].evalm(0, stack);
 
     for (int ii = 0; ii < Thtmp.nv; ii++) {
       const MVertex &vi(Thtmp(ii));
@@ -1584,7 +1576,7 @@ AnyType PopenMeditMesh_Op< MMesh2 >::operator( )(Stack stack) const {
       it++;
     }
 
-    for (int ii = 0; ii < Tools::nbe(Thtmp); ii++) {
+    for (int ii = 0; ii < Thtmp.nbe; ii++) {
       const MBorderElement &vi(Thtmp.be(ii));    // const BoundaryEdge &vi(Thtmp(ii));
       int i0 = nvtmp + Thtmp.operator( )(vi[0]);
       int i1 = nvtmp + Thtmp.operator( )(vi[1]);
@@ -1602,8 +1594,8 @@ AnyType PopenMeditMesh_Op< MMesh2 >::operator( )(Stack stack) const {
     cout << "Popen medit : vertex " << nv << " triangle " << nt << " edge " << nbe << endl;
   }
 
-  MMesh2 *pTh = new MMesh2(nv, nt, nbe, v, t, b);
-  MMesh2 &Th = *pTh;
+  Mesh2 *pTh = new Mesh2(nv, nt, nbe, v, t, b);
+  Mesh2 &Th = *pTh;
 
   // a P0 vector field without order=: sent at the elements (order 0), so ffmedit draws one arrow
   // at the barycenter of each element; the other solutions keep their order
@@ -3730,7 +3722,6 @@ AnyType PopenMeditMeshT_Op< MMesh, v_fes >::operator( )(Stack stack) const {
 // <<dynamic_loading>>
 
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
-  typedef Mesh *pmesh;
   typedef Mesh3 *pmesh3;
   // typedef MeshS *pmeshS;
   // typedef MeshL *pmeshL;
@@ -3740,10 +3731,8 @@ static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitme
   }
 
   // 2D
-  Global.Add("medit", "(", new OneOperatorCode< PopenMeditMesh_Op< Mesh > >);
-  Global.Add("medit", "(", new OneOperatorCode< PopenMeditMesh_Op< Mesh2 > >);    // generic 2D mesh (mesh2)
-  Global.Add("savesol", "(", new OneOperatorCode< datasolMesh2_Op< Mesh > >);
-  Global.Add("savesol", "(", new OneOperatorCode< datasolMesh2_Op< Mesh2 > >);    // generic 2D mesh (mesh2)
+  Global.Add("medit", "(", new OneOperatorCode< PopenMeditMesh_Op >);
+  Global.Add("savesol", "(", new OneOperatorCode< datasolMesh2_Op >);
 
   // 3D curve
   Global.Add("medit", "(", new OneOperatorCode< PopenMeditMeshT_Op< MeshL, v_fesL > >);

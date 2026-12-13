@@ -1463,12 +1463,12 @@ bool DualPlotVec_S(PlotStream &theplot, const MeshS *th, const KN_< double > &w1
 // the P0 finite element of the dual mesh (fvdualmesh.cpp): in fespace Wstar(Thstar, P0) with Thstar a meshdual,
 // meshdualL, meshdual3 or meshdualS (cast to the mesh of its control volumes), P0 is replaced by P0dual, interpolated at the
 // vertex of the control volume (the vertex 0 of its elements): a function constant on each control volume
-extern const TypeOfFE *P0dualFE2;
+extern const TypeOfFE *P0dualFE2;    // OLD-KERNEL: to delete with the old 2D kernel
 extern const TypeOfFE2d *P0dualFE2d;
 extern const TypeOfFE3 *P0dualFE3;
 extern const TypeOfFEL *P0dualFEL;
 extern const TypeOfFES *P0dualFES;
-static const TypeOfFE *DualP0(const TypeOfFE *t) { return t == &P0Lagrange ? P0dualFE2 : t; }
+static const TypeOfFE *DualP0(const TypeOfFE *t) { return t == &P0Lagrange ? P0dualFE2 : t; }    // OLD-KERNEL: to delete with the old 2D kernel
 static const TypeOfFE3 *DualP0(const TypeOfFE3 *t) { return t == &DataFE< Mesh3 >::P0 ? P0dualFE3 : t; }
 static const TypeOfFEL *DualP0(const TypeOfFEL *t) { return t == &DataFE< MeshL >::P0 ? P0dualFEL : t; }
 static const TypeOfFES *DualP0(const TypeOfFES *t) { return t == &DataFE< MeshS >::P0 ? P0dualFES : t; }
@@ -1481,14 +1481,28 @@ struct OpMake_pfes_np {
 
 basicAC_F0::name_and_type OpMake_pfes_np::name_param[] = {"periodic", &typeid(E_Array)};
 
-// by default, in DSL a FE is 2D, in the building of fespace, if mesh3-S used them associate the
-// corresponding FE mapping between TypeOfFE2 and TypeOfFES
-map< TypeOfFE *, TypeOfFE3 * > TEF2dto3d;
+// In the language a finite element NAME (P1, P2, RT0, ...) is a constant of type TypeOfFE2d* (the element of
+// the 2D mesh). A fespace on a 2D mesh takes it directly; a fespace on a mesh3 / meshS / meshL takes the
+// element registered for the same name (AddNewFE3 / AddNewFES / AddNewFEL(name, tfe, "2D name")).
+static multimap< const TypeOfFE2d *, string > &FE2dNames( ) {    // the name(s) of a 2D element
+  static multimap< const TypeOfFE2d *, string > m;
+  return m;
+}
+template< class TFE >
+static TFE *FindFEOf2dName(const map< string, TFE * > &m, const TypeOfFE2d *t2) {
+  typedef multimap< const TypeOfFE2d *, string >::const_iterator It;
+  pair< It, It > r = FE2dNames( ).equal_range(t2);
+  for (It i = r.first; i != r.second; ++i) {
+    typename map< string, TFE * >::const_iterator j = m.find(i->second);
+    if (j != m.end( )) return j->second;
+  }
+  return 0;
+}
+
+// mapping between the 2D names and the elements of the mesh3
+map< string, TypeOfFE3 * > FEName2dto3d;
 AnyType TypeOfFE3to2(Stack, const AnyType &b) {
-  TypeOfFE3 *t3 = 0;
-  TypeOfFE *t2 = GetAny< TypeOfFE * >(b);
-  map< TypeOfFE *, TypeOfFE3 * >::const_iterator i = TEF2dto3d.find(t2);
-  if (i != TEF2dto3d.end( )) t3 = i->second;
+  TypeOfFE3 *t3 = FindFEOf2dName(FEName2dto3d, GetAny< TypeOfFE2d * >(b));
 
   if (t3 == 0) {
     cerr << " sorry no cast to this 3d finite element " << endl;
@@ -1497,30 +1511,23 @@ AnyType TypeOfFE3to2(Stack, const AnyType &b) {
   return t3;
 }
 
-// mapping between TypeOfFE2 and TypeOfFES
-map< TypeOfFE *, TypeOfFES * > TEF2dtoS;
+// mapping between the 2D names and the elements of the meshS
+map< string, TypeOfFES * > FEName2dtoS;
 AnyType TypeOfFESto2(Stack, const AnyType &b) {
-  TypeOfFES *tS = 0;
-  TypeOfFE *t2 = GetAny< TypeOfFE * >(b);
-  map< TypeOfFE *, TypeOfFES * >::const_iterator i = TEF2dtoS.find(t2);
-  if (i != TEF2dtoS.end( )) tS = i->second;
+  TypeOfFE2d *t2 = GetAny< TypeOfFE2d * >(b);
+  TypeOfFES *tS = FindFEOf2dName(FEName2dtoS, t2);
 
   if (tS == 0) {
     cerr << " sorry no cast to this surface finite element " << t2 << endl;
- //     for( map< TypeOfFE *, TypeOfFES * >::const_iterator i=TEF2dtoS.begin(); i != TEF2dtoS.end(); ++i )
- //     {  cout << i->first << " -> " << i->second <<endl; }
     ExecError(" sorry no cast to this surface finite element ");
   }
   return tS;
 }
 
-// mapping between TypeOfFE2 and TypeOfFEL
-map< TypeOfFE *, TypeOfFEL * > TEF2dtoL;
+// mapping between the 2D names and the elements of the meshL
+map< string, TypeOfFEL * > FEName2dtoL;
 AnyType TypeOfFELto2(Stack, const AnyType &b) {
-  TypeOfFEL *tL = 0;
-  TypeOfFE *t2 = GetAny< TypeOfFE * >(b);
-  map< TypeOfFE *, TypeOfFEL * >::const_iterator i = TEF2dtoL.find(t2);
-  if (i != TEF2dtoL.end( )) tL = i->second;
+  TypeOfFEL *tL = FindFEOf2dName(FEName2dtoL, GetAny< TypeOfFE2d * >(b));
 
   if (tL == 0) {
     cerr << " sorry no cast to this curve finite element " << endl;
@@ -1529,51 +1536,64 @@ AnyType TypeOfFELto2(Stack, const AnyType &b) {
   return tL;
 }
 
-// mapping between the old 2D finite elements (TypeOfFE) and the ones of the generic 2D mesh (TypeOfFE2d)
-map< TypeOfFE *, TypeOfFE2d * > TEF2dto2d;
-AnyType TypeOfFE2dto2(Stack, const AnyType &b) {
-  TypeOfFE2d *t2d = 0;
-  TypeOfFE *t2 = GetAny< TypeOfFE * >(b);
-  map< TypeOfFE *, TypeOfFE2d * >::const_iterator i = TEF2dto2d.find(t2);
-  if (i != TEF2dto2d.end( )) t2d = i->second;
+// registration of the name of a 2D finite element
+static void NewFE2dName(const char *FEname, TypeOfFE2d *tfe) {
+  ffassert(FEname && tfe);
+  Global.New(FEname, Type_Expr(atype< TypeOfFE2d * >( ), new EConstantTypeOfFE2d(tfe)));
+  FE2dNames( ).insert(make_pair((const TypeOfFE2d *)tfe, string(FEname)));
+}
 
-  if (t2d == 0) {
-    cerr << " sorry no cast to a finite element of the generic 2D mesh (mesh2) " << endl;
-    ExecError(" sorry no cast to a finite element of the generic 2D mesh (mesh2) ");
+// OLD-KERNEL: to delete with the old 2D kernel (begin) ------------------------------------------------------
+// The elements of the old 2D mesh (meshold): reverse map 2D element -> old element, filled where the old
+// elements are registered, used ONLY to build a fespace on a meshold (OP_MakePtr2, OpMake_pfes< pfes, Mesh, .. >)
+static map< const TypeOfFE2d *, Fem2D::TypeOfFE * > &OldKernelFEMap( ) {    // OLD-KERNEL
+  static map< const TypeOfFE2d *, Fem2D::TypeOfFE * > m;
+  return m;
+}
+static map< string, Fem2D::TypeOfFE * > &OldKernelFEByName( ) {    // OLD-KERNEL
+  static map< string, Fem2D::TypeOfFE * > m;
+  return m;
+}
+Fem2D::TypeOfFE *OldKernelFE(const TypeOfFE2d *tfe) {    // OLD-KERNEL
+  map< const TypeOfFE2d *, Fem2D::TypeOfFE * >::const_iterator i = OldKernelFEMap( ).find(tfe);
+  return i != OldKernelFEMap( ).end( ) ? i->second : 0;
+}
+AnyType TypeOfFE2dtoOldKernel(Stack, const AnyType &b) {    // OLD-KERNEL
+  Fem2D::TypeOfFE *told = OldKernelFE(GetAny< TypeOfFE2d * >(b));
+  if (told == 0) {
+    cerr << " sorry no cast to a finite element of the old 2D mesh (meshold) " << endl;
+    ExecError(" sorry no cast to a finite element of the old 2D mesh (meshold) ");
   }
-  return t2d;
+  return told;
 }
+AddNewFE::AddNewFE(const char *FEname, Fem2D::TypeOfFE *tfeold) {    // OLD-KERNEL
+  ffassert(FEname && tfeold);
+  OldKernelFEByName( )[FEname] = tfeold;
+  for (multimap< const TypeOfFE2d *, string >::const_iterator i = FE2dNames( ).begin( ); i != FE2dNames( ).end( ); ++i)
+    if (i->second == FEname) OldKernelFEMap( )[i->first] = tfeold;    // the name exists already
+}
+AddNewFEMesh2::AddNewFEMesh2(Fem2D::TypeOfFE *tfeold, TypeOfFE2d *tfe) {    // OLD-KERNEL
+  ffassert(tfeold && tfe);
+  OldKernelFEMap( )[tfe] = tfeold;
+  // the name(s) under which the old element was registered become the name(s) of the 2D element
+  for (map< string, Fem2D::TypeOfFE * >::const_iterator i = OldKernelFEByName( ).begin( ); i != OldKernelFEByName( ).end( ); ++i)
+    if (i->second == tfeold) {
+      bool done = false;
+      for (multimap< const TypeOfFE2d *, string >::const_iterator j = FE2dNames( ).begin( ); j != FE2dNames( ).end( ); ++j)
+        if (j->second == i->first) done = true;
+      if (!done) NewFE2dName(i->first.c_str( ), tfe);
+    }
+}
+// OLD-KERNEL: to delete with the old 2D kernel (end) --------------------------------------------------------
 
-TypeOfFE *FindFE2(const char *s) {
-  for (ListOfTFE *i = ListOfTFE::all; i; i = i->next)
-    if (strcmp(i->name, s) == 0) return i->tfe;
-  cout << " s =" << s << endl;
-  lgerror("FindFE2 ");
-  return 0;
+AddNewFE::AddNewFE(const char *FEname, TypeOfFE2d *tfe) {
+  NewFE2dName(FEname, tfe);
+  // OLD-KERNEL: to delete with the old 2D kernel (the old element registered before under the same name)
+  if (OldKernelFEByName( ).find(FEname) != OldKernelFEByName( ).end( )) OldKernelFEMap( )[tfe] = OldKernelFEByName( )[FEname];
 }
+AddNewFEMesh2::AddNewFEMesh2(const char *FEname, TypeOfFE2d *tfe) { AddNewFE(FEname, tfe); }
 
-// registration of a finite element of the generic 2D mesh under the name (or the object) of a 2D finite element
-AddNewFEMesh2::AddNewFEMesh2(const char *FEname2d, Fem2D::GTypeOfFE< Fem2D::Mesh2 > *tfe2) {
-  ffassert(tfe2);
-  Fem2D::TypeOfFE *t2d = 0;
-  for (ListOfTFE *i = ListOfTFE::all; i; i = i->next)    // the 2D elements of the kernel
-    if (strcmp(i->name, FEname2d) == 0) t2d = i->tfe;
-  if (!t2d) {    // a 2D element defined by a plugin (AddNewFE): a global constant of type TypeOfFE*
-    C_F0 c = Global.Find(FEname2d);
-    if (c.NotNull( ) && c.left( ) == atype< Fem2D::TypeOfFE * >( )) t2d = GetAny< Fem2D::TypeOfFE * >(c.eval(0));
-  }
-  if (!t2d) {
-    cerr << " AddNewFEMesh2: the 2D finite element " << FEname2d << " does not exist (load its plugin before)" << endl;
-    ffassert(0);
-  }
-  TEF2dto2d[t2d] = tfe2;
-}
-AddNewFEMesh2::AddNewFEMesh2(Fem2D::TypeOfFE *tfe2d, Fem2D::GTypeOfFE< Fem2D::Mesh2 > *tfe2) {
-  ffassert(tfe2d && tfe2);
-  TEF2dto2d[tfe2d] = tfe2;
-}
-
-typedef TypeOfFE TypeOfFE2;
+typedef TypeOfFE2d TypeOfFEName;    // the type of the finite element names of the language
 template< class pfes, class Mesh, class TypeOfFE, class pfes_tefk >
 struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
   struct Op : public E_F0mps {
@@ -1595,7 +1615,7 @@ struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
     AnyType operator( )(Stack s) const {
         aType pt_tfe = atype0< TypeOfFE ** >( );//
         aType t_tfe = atype< TypeOfFE * >( );// 
-        aType t_tfe2 = atype< TypeOfFE2 * >( );
+        aType t_tfe2 = atype< TypeOfFEName * >( );    // a finite element name
 
       const int d = Mesh::Rd::d;
       const int dHat = Mesh::RdHat::d;
@@ -1610,7 +1630,7 @@ struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
         {
          // verif  type atef[i]  coorection mars 2022 ..
          aType  ttfe =atef[i].left();
-         aType pt_tfe2 = atype0< TypeOfFE2 ** >( );    // a FiniteElement2d variable (pointer on an old 2D element)
+         aType pt_tfe2 = atype0< TypeOfFEName ** >( );    // a FiniteElement2d variable (pointer on a 2D element)
          ffassert( ttfe == t_tfe ||ttfe == t_tfe2 || ttfe == pt_tfe || ttfe == pt_tfe2) ;
          if(verbosity>9) cout << "OpMake_pfes_np :: " << i << " " << (tedim[i] == dHat && d==dfe) << " " << tedim[i]
                                                                         << dHat << d << dfe
@@ -1626,12 +1646,14 @@ struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
           tef[i] = GetAny< TypeOfFE * >(TypeOfFESto2(s, atef[i].eval(s)));
         else if (tedim[i] == 2 && d==3 && dHat == 1)
           tef[i] = GetAny< TypeOfFE * >(TypeOfFELto2(s, atef[i].eval(s)));
-        else if (ttfe == pt_tfe2 && d==2 && dHat == 2) {    // FiniteElement2d variable on a mesh2
-          TypeOfFE2 *told = *GetAny< TypeOfFE2 ** >(atef[i].eval(s));
-          tef[i] = GetAny< TypeOfFE * >(TypeOfFE2dto2(s, SetAny< TypeOfFE2 * >(told)));
+        // OLD-KERNEL: to delete with the old 2D kernel (the two branches: fespace on a meshold, the 2D
+        // names and the FiniteElement2d variables are of the good type on a 2D mesh)
+        else if (ttfe == pt_tfe2 && d==2 && dHat == 2) {    // OLD-KERNEL: FiniteElement2d variable on a meshold
+          TypeOfFEName *tname = *GetAny< TypeOfFEName ** >(atef[i].eval(s));
+          tef[i] = GetAny< TypeOfFE * >(TypeOfFE2dtoOldKernel(s, SetAny< TypeOfFEName * >(tname)));
         }
-        else if (tedim[i] == 2 && d==2 && dHat == 2)    // generic 2D mesh (mesh2)
-          tef[i] = GetAny< TypeOfFE * >(TypeOfFE2dto2(s, atef[i].eval(s)));
+        else if (tedim[i] == 2 && d==2 && dHat == 2)    // OLD-KERNEL: 2D name on a meshold
+          tef[i] = GetAny< TypeOfFE * >(TypeOfFE2dtoOldKernel(s, atef[i].eval(s)));
         else
           ffassert(0);
         }
@@ -1656,7 +1678,7 @@ struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
     GetPeriodic(Mesh::RdHat::d, nargs[0], nbcperiodic, periodic);
     aType t_tfe = atype< TypeOfFE * >( );
     aType pt_tfe = atype0< TypeOfFE ** >( );
-    aType t_tfe2 = atype< TypeOfFE2 * >( );
+    aType t_tfe2 = atype< TypeOfFEName * >( );    // a finite element name
     ffassert(d>0 && d < 4);
     char  cdim[10];
       snprintf(cdim,10,"%dd",d);
@@ -1672,8 +1694,8 @@ struct OpMake_pfes : public OneOperator, public OpMake_pfes_np {
         tedim[i] = d;
       else if ((*a2)[i].left( ) == t_tfe2)
         tedim[i] = 2;
-      else if ((*a2)[i].left( ) == atype0< TypeOfFE2 ** >( ) && d == 2 && Mesh::RdHat::d == 2)
-        tedim[i] = 2;    // FiniteElement2d variable in a fespace on a mesh2
+      else if ((*a2)[i].left( ) == atype0< TypeOfFEName ** >( ) && d == 2 && Mesh::RdHat::d == 2)
+        tedim[i] = 2;    // OLD-KERNEL: FiniteElement2d variable in a fespace on a meshold
       else
         CompileError(sdim + " We wait an array of  Type of Element ");
     //    ffassert(0);
@@ -1705,7 +1727,7 @@ struct OpMake_Dpfes : public OneOperator, public OpMake_pfes_np {
     AnyType operator( )(Stack s) const {
       aType pt_tfe = atype0< TypeOfFE ** >( );
       aType t_tfe = atype< TypeOfFE * >( );
-      aType t_tfe2 = atype< TypeOfFE2 * >( );
+      aType t_tfe2 = atype< TypeOfFEName * >( );    // a finite element name
 
       const int d = Mesh::Rd::d;
       const int dHat = Mesh::RdHat::d;
@@ -1755,7 +1777,7 @@ struct OpMake_Dpfes : public OneOperator, public OpMake_pfes_np {
     GetPeriodic(Mesh::RdHat::d, nargs[0], nbcperiodic, periodic);
     aType t_tfe = atype< TypeOfFE * >( );
     aType pt_tfe = atype0< TypeOfFE ** >( );
-    aType t_tfe2 = atype< TypeOfFE2 * >( );
+    aType t_tfe2 = atype< TypeOfFEName * >( );    // a finite element name
     ffassert(d>0 && d < 4);
     char  cdim[10];
       snprintf(cdim,10,"%dd",d);
@@ -1814,7 +1836,7 @@ struct OpMake_pvectgenericfes : public OneOperator {
 };
 
 
-inline pfes *MakePtr2(pfes *const &p, pmesh *const &a, TypeOfFE *const &tef) {
+inline pfes *MakePtr2(pfes *const &p, pmesh *const &a, TypeOfFE *const &tef) {    // OLD-KERNEL: to delete with the old 2D kernel
   *p = new pfes_tef(a, tef);
   return p;
 }
@@ -1845,7 +1867,7 @@ inline pfes2d *MakePtr2dP1(pfes2d *const &p, pmesh2 *const &a) {
   return p;
 }
 
-class OP_MakePtr2 {
+class OP_MakePtr2 {    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
  public:
   class Op : public E_F0mps {
    public:
@@ -1856,7 +1878,7 @@ class OP_MakePtr2 {
     typedef pfes *R;
     typedef pfes *A;
     typedef pmesh *B;
-    typedef TypeOfFE *C;
+    typedef TypeOfFE *C;    // OLD-KERNEL: the element of the old 2D mesh, cast from the name (TypeOfFE2dtoOldKernel)
     Expression a, b, c;
     int nbcperiodic;
     Expression *periodic;
@@ -8058,19 +8080,20 @@ void init_lgfem( ) {
                             new E_F1_funcT< long, lgElement >(Cast< long, lgElement >),
                             new E_F1_funcT< long, lgBoundaryEdge >(Cast< long, lgBoundaryEdge >));
 
-  Dcl_Type< TypeOfFE * >( );
+  Dcl_Type< TypeOfFE * >( );     // OLD-KERNEL: to delete with the old 2D kernel (element of a fespace on a meshold)
   Dcl_Type< TypeOfFE3 * >( );    // 3D volume
   Dcl_Type< TypeOfFES * >( );    // 3D surface
   Dcl_Type< TypeOfFEL * >( );    // 3D curve
   Dcl_Type< TypeOfFE2d * >( );   // generic 2D mesh
+  // a finite element name (TypeOfFE2d*) gives the element of the same name on a mesh3 / meshS / meshL
   map_type[typeid(TypeOfFE3 *).name( )]->AddCast(
-    new E_F1_funcT< TypeOfFE3 *, TypeOfFE * >(TypeOfFE3to2));
+    new E_F1_funcT< TypeOfFE3 *, TypeOfFE2d * >(TypeOfFE3to2));
   map_type[typeid(TypeOfFES *).name( )]->AddCast(
-    new E_F1_funcT< TypeOfFES *, TypeOfFE * >(TypeOfFESto2));
+    new E_F1_funcT< TypeOfFES *, TypeOfFE2d * >(TypeOfFESto2));
   map_type[typeid(TypeOfFEL *).name( )]->AddCast(
-    new E_F1_funcT< TypeOfFEL *, TypeOfFE * >(TypeOfFELto2));
-  map_type[typeid(TypeOfFE2d *).name( )]->AddCast(
-    new E_F1_funcT< TypeOfFE2d *, TypeOfFE * >(TypeOfFE2dto2));
+    new E_F1_funcT< TypeOfFEL *, TypeOfFE2d * >(TypeOfFELto2));
+  map_type[typeid(TypeOfFE *).name( )]->AddCast(    // OLD-KERNEL: to delete with the old 2D kernel (fespace on a meshold)
+    new E_F1_funcT< TypeOfFE *, TypeOfFE2d * >(TypeOfFE2dtoOldKernel));
 
   DclTypeMatrix< R >( );
   DclTypeMatrix< Complex >( );
@@ -8420,10 +8443,25 @@ void init_lgfem( ) {
   atype< Matrice_Creuse< R > * >( )->AddCast(new OneOperatorCode< pb2mat< R > >);
   atype< Matrice_Creuse< Complex > * >( )->AddCast(new OneOperatorCode< pb2mat< Complex > >);
 
-  //   Add all Finite Element "P0","P1","P2","RT0", ...
-  for (ListOfTFE *i = ListOfTFE::all; i; i = i->next) {
+  //   Add all Finite Element "P0","P1","P2","RT0", ...: the names of the 2D finite elements of the kernel
+  AddNewFE("P0", &DataFE< Mesh2 >::P0);
+  AddNewFE("P1", &DataFE< Mesh2 >::P1);
+  AddNewFE("P2", &DataFE< Mesh2 >::P2);
+  AddNewFE("P1dc", &G_P1dc_2d);
+  AddNewFE("P1b", &G_P1b_2d);
+  AddNewFE("P1nc", &G_P1nc_2d);
+  AddNewFE("P2b", &G_P2b_2d);
+  AddNewFE("P2h", &G_P2h_2d);
+  AddNewFE("RT0", &G_RT0_2d);
+  AddNewFE("RT0Ortho", &G_RT0Ortho_2d);
+  AddNewFE("RTmodif", &G_RTmodif_2d);
+  AddNewFE("P2dc", &G_P2dc_2d);
+  AddNewFE("P0edge", &G_P0Edge_2d);
+  AddNewFE("P0VF", &G_P0VF_2d);
+  // OLD-KERNEL: to delete with the old 2D kernel (the elements of the same names on a meshold)
+  for (ListOfTFE *i = ListOfTFE::all; i; i = i->next) {    // OLD-KERNEL
     ffassert(i->tfe);    // check
-    AddNewFE(i->name, i->tfe);
+    AddNewFE(i->name, i->tfe);    // OLD-KERNEL
   }
   static string LU = "LU";
   static string CG = "CG";
@@ -8482,7 +8520,7 @@ void init_lgfem( ) {
     new OneOperatorCode<OP_MakeDPtrS>,
     new OneOperatorCode< OP_MakeDPtr<Mesh3, TypeOfFE3, pdfes3_tef>>,
     new OneOperatorCode< OP_MakeDPtr<MeshL, TypeOfFEL, pdfesL_tef>>,
-    new OpMake_pfes< pfes, Mesh, TypeOfFE, pfes_tefk >,
+    new OpMake_pfes< pfes, Mesh, TypeOfFE, pfes_tefk >,    // OLD-KERNEL: to delete with the old 2D kernel
     new OpMake_pfes< pfes3, Mesh3, TypeOfFE3, pfes3_tefk >,
     new OpMake_pfes< pfesS, MeshS, TypeOfFES, pfesS_tefk >,
     new OpMake_Dpfes< pdfesS, MeshS, TypeOfFES, pdfesS_tefk >,
@@ -9430,38 +9468,22 @@ void init_lgfem( ) {
   Global.New("P1L", CConstantTFEL(&DataFE< MeshL >::P1));
   Global.New("P0L", CConstantTFEL(&DataFE< MeshL >::P0));
 
-  TEF2dtoS[FindFE2("P0")] = &DataFE< MeshS >::P0;
-  TEF2dtoS[FindFE2("P1")] = &DataFE< MeshS >::P1;
-  TEF2dtoS[FindFE2("P2")] = &DataFE< MeshS >::P2;
-  TEF2dtoS[FindFE2("P1b")] = &P1bLagrange_surf;
-  TEF2dtoS[FindFE2("P2b")] = &P2bLagrange_surf;
-  TEF2dtoS[FindFE2("RT0")] = &RT0surf;
+  FEName2dtoS["P0"] = &DataFE< MeshS >::P0;
+  FEName2dtoS["P1"] = &DataFE< MeshS >::P1;
+  FEName2dtoS["P2"] = &DataFE< MeshS >::P2;
+  FEName2dtoS["P1b"] = &P1bLagrange_surf;
+  FEName2dtoS["P2b"] = &P2bLagrange_surf;
+  FEName2dtoS["RT0"] = &RT0surf;
         
-  TEF2dtoL[FindFE2("P0")] = &DataFE< MeshL >::P0;
-  TEF2dtoL[FindFE2("P1")] = &DataFE< MeshL >::P1;
-  TEF2dtoL[FindFE2("P2")] = &DataFE< MeshL >::P2;
+  FEName2dtoL["P0"] = &DataFE< MeshL >::P0;
+  FEName2dtoL["P1"] = &DataFE< MeshL >::P1;
+  FEName2dtoL["P2"] = &DataFE< MeshL >::P2;
 
-  // generic 2D mesh (mesh2): fespace Vh(Th2,P1) with the usual 2D names
-  TEF2dto2d[FindFE2("P0")] = &DataFE< Mesh2 >::P0;
-  TEF2dto2d[FindFE2("P1")] = &DataFE< Mesh2 >::P1;
-  TEF2dto2d[FindFE2("P2")] = &DataFE< Mesh2 >::P2;
-  TEF2dto2d[FindFE2("P1dc")] = &G_P1dc_2d;
-  TEF2dto2d[FindFE2("P1b")] = &G_P1b_2d;
-  TEF2dto2d[FindFE2("P1nc")] = &G_P1nc_2d;
-  TEF2dto2d[FindFE2("P2b")] = &G_P2b_2d;
-  TEF2dto2d[FindFE2("P2h")] = &G_P2h_2d;
-  TEF2dto2d[FindFE2("RT0")] = &G_RT0_2d;
-  TEF2dto2d[FindFE2("RT0Ortho")] = &G_RT0Ortho_2d;
-  TEF2dto2d[FindFE2("RTmodif")] = &G_RTmodif_2d;
-  TEF2dto2d[FindFE2("P2dc")] = &G_P2dc_2d;
-  TEF2dto2d[FindFE2("P0edge")] = &G_P0Edge_2d;
-  TEF2dto2d[FindFE2("P0VF")] = &G_P0VF_2d;
-
-  TEF2dto3d[FindFE2("P1")] = &DataFE< Mesh3 >::P1;
-  TEF2dto3d[FindFE2("P2")] = &DataFE< Mesh3 >::P2;
-  TEF2dto3d[FindFE2("P0")] = &DataFE< Mesh3 >::P0;
-  TEF2dto3d[FindFE2("P1b")] = &P1bLagrange3d;
-  TEF2dto3d[FindFE2("RT0")] = &RT03d;
+  FEName2dto3d["P1"] = &DataFE< Mesh3 >::P1;
+  FEName2dto3d["P2"] = &DataFE< Mesh3 >::P2;
+  FEName2dto3d["P0"] = &DataFE< Mesh3 >::P0;
+  FEName2dto3d["P1b"] = &P1bLagrange3d;
+  FEName2dto3d["RT0"] = &RT03d;
 }
 
 void clean_lgfem( ) {
@@ -9702,11 +9724,11 @@ KN<size_t> dimFESpaceImage(const basicAC_F0 &args) {
   //
   // For a compositeFESpace Wh=<Uh1,....Uhn> , return the different dimension of each FESpace Uhi and the result is of size n;
   // 
-  aType t_tfe = atype< TypeOfFE * >( );
+  aType t_tfe = atype< TypeOfFE2d * >( );    // a finite element name
   aType t_tfe3 = atype< TypeOfFE3 * >( );
   aType t_tfeS = atype< TypeOfFES * >( );
   aType t_tfeL = atype< TypeOfFEL * >( );
-  aType pt_tfe = atype0< TypeOfFE ** >( );// no verif because def in plugin !!!!
+  aType pt_tfe = atype0< TypeOfFE2d ** >( );// no verif because def in plugin !!!!
   aType pt_tfe3 = atype0< TypeOfFE3 ** >( );
   aType pt_tfeS = atype0< TypeOfFES ** >( );
   aType pt_tfeL = atype0< TypeOfFEL ** >( );
@@ -9812,7 +9834,7 @@ aType typeFESpace(const basicAC_F0 &args) {
   aType t_mD3 = atype< const DistributedMesh<Mesh3>* * >( );
   aType t_mDL = atype<const DistributedMesh<MeshL>* *>();
 
-  aType t_tfe = atype< TypeOfFE * >( );
+  aType t_tfe = atype< TypeOfFE2d * >( );    // a finite element name
   aType t_tfe3 = atype< TypeOfFE3 * >( );
   aType t_tfeS = atype< TypeOfFES * >( );
   aType t_tfeL = atype< TypeOfFEL * >( );

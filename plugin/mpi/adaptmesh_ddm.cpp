@@ -59,33 +59,24 @@
 #include <climits>
 #include <algorithm>
 
-using Fem2D::Mesh;
 using Fem2D::Mesh2;
 using Fem2D::MeshPoint;
-typedef Mesh const *pmesh;
 typedef void *pcommworld;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The 2D functions of this plugin (adaptmeshddm, remapP0ddm, remapP1ddm, interpP1ddm, interpP2ddm and their Build
-// versions) are templates on the 2D mesh type MeshT: the old 2D mesh (Fem2D::Mesh) or the generic 2D mesh
-// (Fem2D::Mesh2, language type mesh2), one code for both.  The few differences between the two classes are
-// gathered here (NbBE, BEdge, SetElem, MeshOps, BEdgeLabel): when the old class is deleted, only the Fem2D::Mesh
-// versions below have to be removed.
+// versions) work on the 2D mesh Fem2D::Mesh2 (language type mesh).  The helpers on the mesh class are gathered
+// here (NbBE, BEdge, Area, SetElem, MeshOps, BEdgeLabel).
 // ---------------------------------------------------------------------------------------------------------------
-// the kernel functions on a mesh2 used here (bamg2mesh2, BuildPeriodic2, GibbsRenumbering2d, SplitMesh2d) are
+// the kernel functions on the 2D mesh used here (bamg2mesh2, BuildPeriodic2, GibbsRenumbering2d, SplitMesh2d) are
 // declared in src/fflib/lgmesh3.hpp
 
 // the boundary edges
-inline int NbBE(const Mesh &Th) { return Th.neb; }
 inline int NbBE(const Mesh2 &Th) { return Th.nbe; }
-inline Fem2D::BoundaryEdge &BEdge(const Mesh &Th, int i) { return Th.bedges[i]; }
 inline Mesh2::BorderElement &BEdge(const Mesh2 &Th, int i) { return const_cast< Mesh2 & >(Th).be(i); }
 // the area of a triangle
-inline double Area(const Fem2D::Triangle &K) { return K.area; }
 inline double Area(const Mesh2::Element &K) { return K.mesure( ); }
 // a triangle / a boundary edge from the numbers of its vertices
-inline void SetElem(Fem2D::Triangle &t, Fem2D::Vertex *v, int i0, int i1, int i2, int lab) { t.set(v, i0, i1, i2, lab); }
-inline void SetElem(Fem2D::BoundaryEdge &b, Fem2D::Vertex *v, int i0, int i1, int lab) { b.set(v, i0, i1, lab); }
 inline void SetElem(Mesh2::Element &t, Mesh2::Vertex *v, int i0, int i1, int i2, int lab) {
   int iv[3] = {i0, i1, i2};
   t.set(v, iv, lab);
@@ -95,32 +86,14 @@ inline void SetElem(Mesh2::BorderElement &b, Mesh2::Vertex *v, int i0, int i1, i
   b.set(v, iv, lab);
 }
 
-// the operations which are not written the same way on the two mesh classes
-template< class MeshT >
-struct MeshOps;
-template<>
-struct MeshOps< Mesh > {
-  typedef Fem2D::Vertex V;
-  typedef Fem2D::Triangle T;
-  typedef Fem2D::BoundaryEdge B;
-  static void QuadTree(const Mesh *p) { const_cast< Mesh * >(p)->MakeQuadTree( ); }
-  static const Mesh *FromBamg(bamg::Triangles *t) { return bamg2msh(t, true); }
-  // Gibbs renumbering of the vertices
-  static Mesh *Renum(Mesh *p) {
-    p->renum( );
-    return p;
-  }
-  // split of the triangles (splitin2)
-  static Mesh *Split(const Mesh &Th, int *split) { return new Mesh(Th, split, false, 0); }
-};
-template<>
-struct MeshOps< Mesh2 > {
+// operations on the mesh class
+struct MeshOps {
   typedef Mesh2::Vertex V;
   typedef Mesh2::Element T;
   typedef Mesh2::BorderElement B;
-  static void QuadTree(const Mesh2 *) {}    // the search data of a mesh2 are built at the first Find
+  static void QuadTree(const Mesh2 *) {}    // the search data of the mesh are built at the first Find
   static const Mesh2 *FromBamg(bamg::Triangles *t) { return bamg2mesh2(t, true); }
-  // Gibbs renumbering of the vertices, as Mesh::renum: a new mesh (p is deleted) if the numbering changes
+  // Gibbs renumbering of the vertices: a new mesh (p is deleted) if the numbering changes
   static Mesh2 *Renum(Mesh2 *p) {
     const Mesh2 &Th = *p;
     const int nv = Th.nv, nt = Th.nt, nbe = Th.nbe;
@@ -147,22 +120,8 @@ struct MeshOps< Mesh2 > {
   static Mesh2 *Split(const Mesh2 &Th, int *split) { return SplitMesh2d(Th, split); }
 };
 
-// the label of the boundary edge of vertices (i0, i1) if it exists (the last one if it is given several times, as
-// Mesh::TheBoundaryEdge)
-template< class MeshT >
-struct BEdgeLabel;
-template<>
-struct BEdgeLabel< Mesh > {
-  const Mesh &Th;
-  BEdgeLabel(const Mesh &T) : Th(T) {}
-  bool operator( )(int i0, int i1, int &lab) const {
-    const Fem2D::BoundaryEdge *p = Th.TheBoundaryEdge(i0, i1);
-    if (p) lab = p->lab;
-    return p != 0;
-  }
-};
-template<>
-struct BEdgeLabel< Mesh2 > {
+// the label of the boundary edge of vertices (i0, i1) if it exists (the last one if it is given several times)
+struct BEdgeLabel {
   std::map< std::pair< int, int >, int > labs;
   BEdgeLabel(const Mesh2 &Th) {
     for (int i = 0; i < Th.nbe; ++i) {
@@ -176,11 +135,10 @@ struct BEdgeLabel< Mesh2 > {
     return it != labs.end( );
   }
 };
-// adaptmeshddm on the old 2D mesh (MeshT = Fem2D::Mesh) or on a mesh2 (MeshT = Fem2D::Mesh2)
-template< class MeshT >
+// adaptmeshddm on the 2D mesh
 class AdaptationDDM : public E_F0mps {
  public:
-  typedef const MeshT *Result;
+  typedef const Mesh2 *Result;
 
   static basicAC_F0::name_and_type name_param[];
   static const int n_name_param = 32;
@@ -249,8 +207,7 @@ class AdaptationDDM : public E_F0mps {
   AnyType Distributed(Stack s) const;    // owned=: distributed mode
   operator aType() const { return atype<Result>(); }
 };
-template<class MeshT>
-basicAC_F0::name_and_type AdaptationDDM<MeshT>::name_param[AdaptationDDM<MeshT>::n_name_param] = {
+basicAC_F0::name_and_type AdaptationDDM::name_param[AdaptationDDM::n_name_param] = {
   {"hmin", &typeid(double)},
   {"hmax", &typeid(double)},
   {"err", &typeid(double)},
@@ -307,8 +264,7 @@ static void RCB(const vector<double> &u, const vector<double> &v, int *idx, int 
 }
 
 // The triangles outside act (if act is given) have part = -1 (frozen).
-template<class MeshT>
-static void Partition(const MeshT &Th, int np, double theta, vector<int> &part, const vector<char> *act = 0) {
+static void Partition(const Mesh2 &Th, int np, double theta, vector<int> &part, const vector<char> *act = 0) {
   int nt = Th.nt;
   vector<double> u(nt), v(nt);
   vector<int> idx;
@@ -326,8 +282,7 @@ static void Partition(const MeshT &Th, int np, double theta, vector<int> &part, 
 
 // Connected components (through the vertices) of the triangles of act, given
 // entirely to the processes, the largest first to the least loaded.
-template<class MeshT>
-static void PartitionComponents(const MeshT &Th, int np, const vector<char> &act, vector<int> &part) {
+static void PartitionComponents(const Mesh2 &Th, int np, const vector<char> &act, vector<int> &part) {
   int nt = Th.nt;
   part.assign(nt, -1);
   vector<vector<int> > vt(Th.nv);    // active triangles of each vertex
@@ -395,9 +350,8 @@ struct PointHash {
 // Thg, l2g: global mesh and global numbers of the vertices of Th. Where an
 // interface meets the boundary of the domain, the tangent of the boundary is the one
 // bamg would compute on the global mesh (curved boundaries, thetamax).
-template<class MeshT>
-static bamg::Triangles *msh2bamgDDM(const MeshT &Th, double cutoffradian, long *reqedgeslab, int nreqedgeslab,
-                                    long labi, const MeshT *Thg, const vector<int> *l2g, int nbdfe = 0,
+static bamg::Triangles *msh2bamgDDM(const Mesh2 &Th, double cutoffradian, long *reqedgeslab, int nreqedgeslab,
+                                    long labi, const Mesh2 *Thg, const vector<int> *l2g, int nbdfe = 0,
                                     int *ndfv = 0, int *ndfe = 0) {
   using namespace bamg;
   KN<int> equiedges(NbBE(Th));
@@ -474,7 +428,7 @@ static bamg::Triangles *msh2bamgDDM(const MeshT &Th, double cutoffradian, long *
     std::map<std::pair<double, double>, int> num;
     for (i = 0; i < NbBE(Th); i++)
       for (int j = 0; j < 2; j++) {
-        const typename MeshOps<MeshT>::V &v = BEdge(Th, i)[j];
+        const MeshOps::V &v = BEdge(Th, i)[j];
         num[std::make_pair(v.x, v.y)] = (*l2g)[Th(v)];
       }
     // global boundary edges of each vertex
@@ -512,8 +466,7 @@ static bamg::Triangles *msh2bamgDDM(const MeshT &Th, double cutoffradian, long *
 
 // Submesh of the triangles of in (vertices in the global order); the edges
 // towards the outside of in have the label labi.
-template<class MeshT>
-static MeshT *SubMesh(const MeshT &Th, const vector<char> &in, long labi, vector<int> &l2g) {
+static Mesh2 *SubMesh(const Mesh2 &Th, const vector<char> &in, long labi, vector<int> &l2g) {
   vector<int> g2l(Th.nv, -1);
   int nt = 0;
   l2g.clear();
@@ -540,14 +493,14 @@ static MeshT *SubMesh(const MeshT &Th, const vector<char> &in, long labi, vector
         be.push_back(g2l[Th(k, (e + 1) % 3)]), be.push_back(g2l[Th(k, (e + 2) % 3)]), belab.push_back(labi);
       }
   int nv = l2g.size(), nbe = belab.size();
-  typename MeshOps<MeshT>::V *v = new typename MeshOps<MeshT>::V[nv];
-  typename MeshOps<MeshT>::T *t = new typename MeshOps<MeshT>::T[nt];
-  typename MeshOps<MeshT>::B *b = new typename MeshOps<MeshT>::B[nbe];
+  MeshOps::V *v = new MeshOps::V[nv];
+  MeshOps::T *t = new MeshOps::T[nt];
+  MeshOps::B *b = new MeshOps::B[nbe];
   for (int i = 0; i < nv; i++) v[i].x = Th(l2g[i]).x, v[i].y = Th(l2g[i]).y, v[i].lab = Th(l2g[i]).lab;
   for (int k = 0, kl = 0; k < Th.nt; k++)
     if (in[k]) SetElem(t[kl++], v, g2l[Th(k, 0)], g2l[Th(k, 1)], g2l[Th(k, 2)], Th[k].lab);
   for (int i = 0; i < nbe; i++) SetElem(b[i], v, be[2 * i], be[2 * i + 1], belab[i]);
-  return new MeshT(nv, nt, nbe, v, t, b);
+  return new Mesh2(nv, nt, nbe, v, t, b);
 }
 
 // Adapted submesh of a process, as arrays.
@@ -622,8 +575,7 @@ static bamg::Triangles *NewAdapted(long cap, bamg::Triangles &BTh, int kbv) {
   }
 }
 
-template<class MeshT>
-AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
+AnyType AdaptationDDM::operator()(Stack stack) const {
   if (nargs[31]) return Distributed(stack);
   using namespace bamg;
   using bamg::Abs;
@@ -672,7 +624,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
   KN<long> reqedges0;
   KN<long> reqedges(nargs[26] ? GetAny<KN_<long> >((*nargs[26])(stack)) : (KN_<long>)reqedges0);
 
-  const MeshT *Thh = GetAny<const MeshT *>((*getmesh)(stack));
+  const Mesh2 *Thh = GetAny<const Mesh2 *>((*getmesh)(stack));
   ffassert(Thh);
 
   // label of the interface edges: largest boundary label + 1
@@ -749,18 +701,18 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
 
   MeshPoint *mp(Fem2D::MeshPointStack(stack)), mps = *mp;
   const long verb0 = verbosity;
-  const MeshT *cur = Thh;
+  const Mesh2 *cur = Thh;
   long lwarn = 0;
   vector<char> ifacev;    // vertices of cur on the interfaces of the previous pass
   // metric computed in pass 1 at the vertices of the input mesh: the next
   // passes interpolate it (as bamg with its background mesh), instead of
   // computing again a Hessian on an intermediate mesh already finer
   vector<double> gmet0;
-  if (nbpass > 1 || perextra) MeshOps<MeshT>::QuadTree(Thh);
+  if (nbpass > 1 || perextra) MeshOps::QuadTree(Thh);
   const int npasses = nbpass + (perextra ? 1 : 0);
 
   for (int pass = 0; pass < npasses; ++pass) {
-    const MeshT &Th(*cur);
+    const Mesh2 &Th(*cur);
     const bool ppass = perextra && pass == nbpass;    // pass of the periodic boundaries
     const KN<long> &rq = (perextra && !ppass) ? reqlabP : reqlab;
     double tm[6];    // timings of the phases (verbosity > 1)
@@ -842,7 +794,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
         be.push_back(g2l[Th(BEdge(Th, i)[0])]), be.push_back(g2l[Th(BEdge(Th, i)[1])]),
           belab.push_back(BEdge(Th, i).lab);
     }
-    BEdgeLabel<MeshT> belabel(Th);
+    BEdgeLabel belabel(Th);
     for (int k = 0; k < Th.nt; k++)
       if (part[k] == mpirank)
         for (int e = 0; e < 3; e++) {
@@ -860,7 +812,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
 
     tm[1] = MPI_Wtime();
     // ---- phase 1: bamg conversion and values of the solutions at the vertices
-    MeshT *loc = 0, *gloc = 0;
+    Mesh2 *loc = 0, *gloc = 0;
     Triangles *oTh = 0, *gTh = 0;
     double *lessol = 0;
     int nvl = l2g.size();
@@ -878,9 +830,9 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
     string msg;
     if (ntl) try {
         int nbel = belab.size();
-        typename MeshOps<MeshT>::V *vl = new typename MeshOps<MeshT>::V[nvl];
-        typename MeshOps<MeshT>::T *tl = new typename MeshOps<MeshT>::T[ntl];
-        typename MeshOps<MeshT>::B *bl = new typename MeshOps<MeshT>::B[nbel];
+        MeshOps::V *vl = new MeshOps::V[nvl];
+        MeshOps::T *tl = new MeshOps::T[ntl];
+        MeshOps::B *bl = new MeshOps::B[nbel];
         for (int i = 0; i < nvl; i++) {
           vl[i].x = Th(l2g[i]).x;
           vl[i].y = Th(l2g[i]).y;
@@ -890,7 +842,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
           if (part[k] == mpirank) SetElem(tl[kl++], vl, g2l[Th(k, 0)], g2l[Th(k, 1)], g2l[Th(k, 2)], Th[k].lab);
         for (int i = 0; i < nbel; i++) SetElem(bl[i], vl, be[2 * i], be[2 * i + 1], belab[i]);
         if (mpirank) verbosity = 0;    // only process 0 talks
-        loc = new MeshT(nvl, ntl, nbel, vl, tl, bl);
+        loc = new Mesh2(nvl, ntl, nbel, vl, tl, bl);
         if (nbcperiodic && (mpisize == 1 || ppass)) {    // equivalent periodic edges
           KN<int> ndfv(loc->nv), ndfe(NbBE(*loc));
           for (int i = 0; i < ndfv.N(); ++i) ndfv[i] = i;
@@ -982,7 +934,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
           for (int iv = 0; iv < BTh.nbv; iv++) {
             Fem2D::R2 Pv(BTh[iv].r.x, BTh[iv].r.y), Phat;
             bool outside;
-            const typename MeshOps<MeshT>::T *K = Thh->Find(Pv, Phat, outside);
+            const MeshOps::T *K = Thh->Find(Pv, Phat, outside);
             int k = (*Thh)(K);
             Real8 l[3] = {1 - Phat.x - Phat.y, Phat.x, Phat.y};
             MetricAnIso M[3];
@@ -1096,7 +1048,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
         delete oTh;
         delete loc;
         delete gloc;
-        return SetAny<const MeshT *>(Thh);
+        return SetAny<const Mesh2 *>(Thh);
       }
     }
 
@@ -1115,7 +1067,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
         if (verbosity > 2 && nbsmooth) nTh->ShowHistogram();
         if (verbosity > 0) nTh->ShowRegulaty();
         lwarn += nTh->warning;
-        const MeshT *a = MeshOps<MeshT>::FromBamg(nTh);
+        const Mesh2 *a = MeshOps::FromBamg(nTh);
         delete nTh;
 
         // flattening of the adapted submesh
@@ -1257,9 +1209,9 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
       ov += nv, ot += nt, ob += nbe;
     }
     int nv = P.size(), nt = tlab.size(), nbe = blab.size();
-    typename MeshOps<MeshT>::V *v = new typename MeshOps<MeshT>::V[nv];
-    typename MeshOps<MeshT>::T *t = new typename MeshOps<MeshT>::T[nt];
-    typename MeshOps<MeshT>::B *b = new typename MeshOps<MeshT>::B[nbe];
+    MeshOps::V *v = new MeshOps::V[nv];
+    MeshOps::T *t = new MeshOps::T[nt];
+    MeshOps::B *b = new MeshOps::B[nbe];
     for (int i = 0; i < nv; i++) {
       v[i].x = P[i].x;
       v[i].y = P[i].y;
@@ -1268,7 +1220,7 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
     for (int k = 0; k < nt; k++) SetElem(t[k], v, tri[3 * k], tri[3 * k + 1], tri[3 * k + 2], tlab[k]);
     for (int i = 0; i < nbe; i++) SetElem(b[i], v, bed[2 * i], bed[2 * i + 1], blab[i]);
     if (mpirank) verbosity = 0;
-    MeshT *g = new MeshT(nv, nt, nbe, v, t, b);
+    Mesh2 *g = new Mesh2(nv, nt, nbe, v, t, b);
     verbosity = verb0;
     tm[5] = MPI_Wtime();
     nifacev.resize(nv, 0);
@@ -1282,24 +1234,24 @@ AnyType AdaptationDDM<MeshT>::operator()(Stack stack) const {
     cur = g;
   }
 
-  MeshT *res = const_cast<MeshT *>(cur);
+  Mesh2 *res = const_cast<Mesh2 *>(cur);
   if (split && !splitbamg) {    // split of each triangle into 4, on the global mesh
     KN<int> s(res->nt);
     s = 2;
-    MeshT *r2 = MeshOps<MeshT>::Split(*res, (int *)s);
+    Mesh2 *r2 = MeshOps::Split(*res, (int *)s);
     if (res != Thh) delete res;
     res = r2;
   }
-  if (res == Thh) return SetAny<const MeshT *>(Thh);
+  if (res == Thh) return SetAny<const Mesh2 *>(Thh);
   double tr = MPI_Wtime();
-  if (mpisize > 1) res = MeshOps<MeshT>::Renum(res);
-  MeshOps<MeshT>::QuadTree(res);
+  if (mpisize > 1) res = MeshOps::Renum(res);
+  MeshOps::QuadTree(res);
   if (verbosity > 1 && mpirank == 0) cout << "     time: renum + quadtree " << MPI_Wtime() - tr << " s" << endl;
   long gwarn = lwarn;
   if (mpisize > 1) MPI_Allreduce(&lwarn, &gwarn, 1, MPI_LONG, MPI_SUM, comm);
   warning = gwarn;
   Add2StackOfPtr2FreeRC(stack, res);
-  return SetAny<const MeshT *>(res);
+  return SetAny<const Mesh2 *>(res);
 }
 
 // =====================================================================
@@ -1346,8 +1298,7 @@ static inline DSeg Sg(double x0, double y0, double x1, double y1) {
 // internal edges (label in intlabs) on the boundary of the piece, which get labb (frozen)
 // and are recorded in keep to recover their label; the other boundary edges
 // get labb.
-template<class MeshT>
-static MeshT *PieceMesh(const DPiece &P, long labb, const std::set<long> &intlabs, std::map<DSeg, int> *keep) {
+static Mesh2 *PieceMesh(const DPiece &P, long labb, const std::set<long> &intlabs, std::map<DSeg, int> *keep) {
   std::map<EKey, int> cnt;
   std::map<EKey, int> first;    // edge -> its first vertex in the counterclockwise order of its triangle
   for (int k = 0; k < P.nt(); k++)
@@ -1378,13 +1329,13 @@ static MeshT *PieceMesh(const DPiece &P, long labb, const std::set<long> &intlab
       if (cnt[Ek(a, b)] == 1 && !ub.count(Ek(a, b))) be.push_back(a), be.push_back(b), belab.push_back(labb);
     }
   int nv = P.nv(), nt = P.nt(), nbe = belab.size();
-  typename MeshOps<MeshT>::V *v = new typename MeshOps<MeshT>::V[nv];
-  typename MeshOps<MeshT>::T *t = new typename MeshOps<MeshT>::T[nt];
-  typename MeshOps<MeshT>::B *b = new typename MeshOps<MeshT>::B[nbe];
+  MeshOps::V *v = new MeshOps::V[nv];
+  MeshOps::T *t = new MeshOps::T[nt];
+  MeshOps::B *b = new MeshOps::B[nbe];
   for (int i = 0; i < nv; i++) v[i].x = P.xy[2 * i], v[i].y = P.xy[2 * i + 1], v[i].lab = P.vlab[i];
   for (int k = 0; k < nt; k++) SetElem(t[k], v, P.tri[3 * k], P.tri[3 * k + 1], P.tri[3 * k + 2], P.tlab[k]);
   for (int i = 0; i < nbe; i++) SetElem(b[i], v, be[2 * i], be[2 * i + 1], belab[i]);
-  return new MeshT(nv, nt, nbe, v, t, b);
+  return new Mesh2(nv, nt, nbe, v, t, b);
 }
 
 struct GenParams {
@@ -1396,8 +1347,7 @@ struct GenParams {
 // Adapted mesh of a piece: background loc / oTh (same vertex numbers, metric
 // already in oTh). Output: piece with the metric interpolated at the new vertices
 // in the background; onLabi = vertices on a frozen edge (label labi).
-template<class MeshT>
-static void GenerateDPiece(MeshT *loc, bamg::Triangles *oTh, long cap, const GenParams &g, long labi,
+static void GenerateDPiece(Mesh2 *loc, bamg::Triangles *oTh, long cap, const GenParams &g, long labi,
                            const std::map<DSeg, int> &keep, DPiece &out, vector<char> &onLabi, long &lwarn) {
   using namespace bamg;
   vector<MetricAnIso> m0(oTh->nbv);
@@ -1406,14 +1356,14 @@ static void GenerateDPiece(MeshT *loc, bamg::Triangles *oTh, long cap, const Gen
   if (g.splitpbedge) nTh->SplitInternalEdgeWithBorderVertices();
   if (g.nbsmooth) nTh->SmoothingVertex(g.nbsmooth, g.omega);
   lwarn += nTh->warning;
-  const MeshT *a = MeshOps<MeshT>::FromBamg(nTh);
+  const Mesh2 *a = MeshOps::FromBamg(nTh);
   delete nTh;
-  MeshOps<MeshT>::QuadTree(loc);
+  MeshOps::QuadTree(loc);
   out = DPiece();
   for (int i = 0; i < a->nv; i++) {
     Fem2D::R2 P((*a)(i).x, (*a)(i).y), Phat;
     bool outside;
-    const typename MeshOps<MeshT>::T *K = loc->Find(P, Phat, outside);
+    const MeshOps::T *K = loc->Find(P, Phat, outside);
     int k = (*loc)(K);
     Real8 l[3] = {1 - Phat.x - Phat.y, Phat.x, Phat.y};
     MetricAnIso M = MetricAnIso(l, m0[(*loc)(k, 0)], m0[(*loc)(k, 1)], m0[(*loc)(k, 2)]);
@@ -1789,8 +1739,7 @@ static void DistributedRCB(const DPiece &P, MPI_Comm comm, int size, vector<int>
   tgt = lo;
 }
 
-template<class MeshT>
-AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
+AnyType AdaptationDDM::Distributed(Stack stack) const {
   using namespace bamg;
   using bamg::Abs;
   using bamg::Max;
@@ -1834,9 +1783,9 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
 
   KN<long> reqedges0;
   KN<long> reqedges(nargs[26] ? GetAny<KN_<long> >((*nargs[26])(stack)) : (KN_<long>)reqedges0);
-  const MeshT *Thh = GetAny<const MeshT *>((*getmesh)(stack));
+  const Mesh2 *Thh = GetAny<const Mesh2 *>((*getmesh)(stack));
   ffassert(Thh);
-  const MeshT &Th(*Thh);
+  const Mesh2 &Th(*Thh);
   KN<double> *pown = GetAny<KN<double> *>((*nargs[31])(stack));
   if (!pown || (pown->N() != Th.nt && pown->N() != Th.nv))
     ExecError("adaptmeshddm : owned= must have one element per triangle (P0) or per vertex (P1)");
@@ -1939,7 +1888,7 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
   DPiece P;
   vector<char> seeds;
   vector<int> l2g, gl2g;
-  MeshT *loc = 0, *gloc = 0;
+  Mesh2 *loc = 0, *gloc = 0;
   Triangles *oTh = 0, *gTh = 0;
   double *lessol = 0;
   vector<double> smin(nbsol, 1e300), smax(nbsol, -1e300), sabs(nbsol, 0.);
@@ -1961,7 +1910,7 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
     // own triangles: edges towards the other processes -> labi
     if (ntl) {
       loc = SubMesh(Th, own, labi, l2g);
-      BEdgeLabel<MeshT> belabel(Th);
+      BEdgeLabel belabel(Th);
       for (int k = 0; k < Th.nt; k++)
         if (own[k])
           for (int e = 0; e < 3; e++) {
@@ -2104,7 +2053,7 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
   if (nomeshgeneration) {
     delete oTh;
     delete loc;
-    return SetAny<const MeshT *>(Thh);
+    return SetAny<const Mesh2 *>(Thh);
   }
 
   long cap = AutoCap(lmass, ntl ? l2g.size() + 10. : 0.);// the size from the metric
@@ -2135,7 +2084,7 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
       if (mpirank) verbosity = 0;
       if (B.nt()) {
         std::map<DSeg, int> keepB;
-        MeshT *bl = PieceMesh<MeshT>(B, labi, intlabs, &keepB);
+        Mesh2 *bl = PieceMesh(B, labi, intlabs, &keepB);
         Triangles *bTh = 0;
         if (per) {
           KN<int> ndfv(bl->nv), ndfe(NbBE(*bl));
@@ -2143,9 +2092,9 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
           int nbdfv = 0, nbdfe = 0;
           BuildPeriodic2(nbcperiodic, periodic, *bl, stack, nbdfv, ndfv, nbdfe, ndfe);
           *mp = mps;
-          bTh = msh2bamgDDM(*bl, cutoffradian, (long *)reqlab, reqlab.N(), labi, (const MeshT *)0, 0, nbdfe, (int *)ndfv, (int *)ndfe);
+          bTh = msh2bamgDDM(*bl, cutoffradian, (long *)reqlab, reqlab.N(), labi, (const Mesh2 *)0, 0, nbdfe, (int *)ndfv, (int *)ndfe);
         } else
-          bTh = msh2bamgDDM(*bl, cutoffradian, (long *)rqP, rqP.N(), labi, (const MeshT *)0, 0);
+          bTh = msh2bamgDDM(*bl, cutoffradian, (long *)rqP, rqP.N(), labi, (const Mesh2 *)0, 0);
         bTh->ReMakeTriangleContainingTheVertex();
         for (int iv = 0; iv < bTh->nbv; iv++)
           (*bTh)[iv].m = MetricAnIso(B.met[3 * iv], B.met[3 * iv + 1], B.met[3 * iv + 2]);
@@ -2281,20 +2230,20 @@ AnyType AdaptationDDM<MeshT>::Distributed(Stack stack) const {
     if (gvide) ExecError("adaptmeshddm : a process has no triangle (mesh too small for mpisize)");
   }
   std::set<long> none;
-  MeshT *res = PieceMesh<MeshT>(P, fake, none, 0);
+  Mesh2 *res = PieceMesh(P, fake, none, 0);
   if (split) {
     KN<int> s(res->nt);
     s = 2;
-    MeshT *r2 = MeshOps<MeshT>::Split(*res, (int *)s);
+    Mesh2 *r2 = MeshOps::Split(*res, (int *)s);
     delete res;
     res = r2;
   }
-  MeshOps<MeshT>::QuadTree(res);
+  MeshOps::QuadTree(res);
   long gwarn = lwarn;
   MPI_Allreduce(&lwarn, &gwarn, 1, MPI_LONG, MPI_SUM, comm);
   warning = gwarn;
   Add2StackOfPtr2FreeRC(stack, res);
-  return SetAny<const MeshT *>(res);
+  return SetAny<const Mesh2 *>(res);
 }
 
 // ============================================================================================================
@@ -2362,8 +2311,7 @@ struct Op {
   std::vector< R2 > dKT;// the vectors C_KT - G_T
 };
 
-template<class MeshT>
-static Op *Build(const MeshT &Tho, const KN_< double > &Do, const MeshT &Th) {
+static Op *Build(const Mesh2 &Tho, const KN_< double > &Do, const Mesh2 &Th) {
   int mpisize = 1;
   MPI_Comm comm = MPI_COMM_WORLD;
   MPI_Comm_size(comm, &mpisize);
@@ -2590,8 +2538,7 @@ static void Apply(const Op &op, const KN_< double > &uo, KN< double > &u, const 
 }// namespace RemapDDM2
 
 // remapP0ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes: the operator built, applied once (all the components together)
-template<class MeshT>
-static double RemapP0DDM(const MeshT *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const MeshT *const &pTh, KN< double > *const &pu) {
+static double RemapP0DDM(const Mesh2 *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const Mesh2 *const &pTh, KN< double > *const &pu) {
   if (!pTho || !pTh) ExecError("remapP0ddm: a mesh is not defined");
   RemapDDM2::Op *op = RemapDDM2::Build(*pTho, Do, *pTh);
   RemapDDM2::Apply(*op, uo, *pu, std::vector< int >( ));
@@ -2621,8 +2568,7 @@ namespace RemapP1DDM2 {
 using namespace RemapDDM;
 // the dual of F. Bouchut (as RemapP1Bouchut of msh3.cpp): the centers I[k] of the inscribed circles, the points
 // cut[3k+e] of the edges (e the edge opposite to the vertex e of k)
-template<class MeshT>
-static void Bouchut(const MeshT &Th, KN< R2 > &I, KN< R2 > &cut) {
+static void Bouchut(const Mesh2 &Th, KN< R2 > &I, KN< R2 > &cut) {
   I.resize(Th.nt); cut.resize(3*Th.nt);
   for (int k = 0; k < Th.nt; ++k) {
     R2 P[3] = {Th[k][0], Th[k][1], Th[k][2]};
@@ -2642,8 +2588,7 @@ static void Bouchut(const MeshT &Th, KN< R2 > &I, KN< R2 > &cut) {
 }
 // the 6 pieces of the control volumes in the triangle k: the piece 2*l+q (q = 0, 1) belongs to the vertex l of k,
 // the triangle (P_l, cut of the edge (l+1+q)%3, I_k), counterclockwise
-template<class MeshT>
-static void Piece(const MeshT &Th, const KN< R2 > &I, const KN< R2 > &cut, int k, int p, R2 *S) {
+static void Piece(const Mesh2 &Th, const KN< R2 > &I, const KN< R2 > &cut, int k, int p, R2 *S) {
   int l = p/2, e = (l + 1 + p%2)%3;
   S[0] = Th[k][l]; S[1] = cut[3*k + e]; S[2] = I[k];
   if (Det(S[0], S[1], S[2]) < 0) swap(S[1], S[2]);
@@ -2669,8 +2614,7 @@ static void Piece(const MeshT &Th, const KN< R2 > &I, const KN< R2 > &cut, int k
 // ============================================================================================================
 namespace InterpP1DDM2 {
 using namespace RemapDDM;
-template<class MeshT>
-static void Interp(const MeshT &Tho, const KN_< double > &uo, const KN_< double > &Do, const MeshT &Th, KN< double > &u) {
+static void Interp(const Mesh2 &Tho, const KN_< double > &uo, const KN_< double > &Do, const Mesh2 &Th, KN< double > &u) {
   int mpisize = 1;
   MPI_Comm comm = MPI_COMM_WORLD;
   MPI_Comm_size(comm, &mpisize);
@@ -2795,8 +2739,7 @@ static void Interp(const MeshT &Tho, const KN_< double > &uo, const KN_< double 
 }// namespace InterpP1DDM2
 
 // interpP1ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes: all the components together
-template<class MeshT>
-static double InterpP1DDM(const MeshT *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const MeshT *const &pTh, KN< double > *const &pu) {
+static double InterpP1DDM(const Mesh2 *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const Mesh2 *const &pTh, KN< double > *const &pu) {
   if (!pTho || !pTh) ExecError("interpP1ddm: a mesh is not defined");
   InterpP1DDM2::Interp(*pTho, uo, Do, *pTh, *pu);
   return 0.;
@@ -2821,15 +2764,7 @@ static double InterpP1DDM(const MeshT *const &pTho, KN_< double > const &uo, KN_
 namespace InterpP2DDM2 {
 using namespace RemapDDM;
 // the interpolation data of an element: the triples (local dof, point, component) in ipj and the reference
-// points in P; the old fespace (Fem2D::FESpace) and the generic one (FESpace2 on a mesh2) store them differently
-static void IPJ(const Fem2D::FElement &K, std::vector< int > &ipj, std::vector< R2 > &P) {
-  auto a = K.Pi_h_ipj( );
-  auto Q = K.Pi_h_R2( );
-  ipj.clear( );
-  P.resize(Q.N( ));
-  for (int p = 0; p < Q.N( ); ++p) P[p] = Q[p];
-  for (int i = 0; i < a.N( ); ++i) { ipj.push_back(a[i].i); ipj.push_back(a[i].p); ipj.push_back(a[i].j); }
-}
+// points in P
 static void IPJ(const Fem2D::FESpace2::FElement &K, std::vector< int > &ipj, std::vector< R2 > &P) {
   const auto &t = *K.tfe;
   ipj.clear( );
@@ -3027,7 +2962,7 @@ static void Interp(const FES &Vho, const KN_< double > &uo, const KN_< double > 
 }
 }// namespace InterpP2DDM2
 
-// interpP2ddm(Vho, uo[], Do[], Vhn, u[]) for 2d fespaces (P1 and P2 Lagrange components), PFES = pfes or pfes2d
+// interpP2ddm(Vho, uo[], Do[], Vhn, u[]) for 2d fespaces (P1 and P2 Lagrange components), PFES = pfes2d
 template<class PFES, class FES>
 static double InterpP2DDM(PFES *const &pVho, KN_< double > const &uo, KN_< double > const &Do, PFES *const &pVhn, KN< double > *const &pu) {
   if (!pVho || !pVhn || !*pVho || !*pVhn) ExecError("interpP2ddm: a fespace is not defined");
@@ -3666,8 +3601,7 @@ static void RemapOpFree(long R) {
   remapOps.erase(it);
 }
 // remapP0ddmBuild(Tho, Do[], Th, R): the operator number R (a former operator R is freed)
-template<class MeshT>
-static long RemapP0DDMBuild2(const MeshT *const &pTho, KN_< double > const &Do, const MeshT *const &pTh, long *const &pR) {
+static long RemapP0DDMBuild2(const Mesh2 *const &pTho, KN_< double > const &Do, const Mesh2 *const &pTh, long *const &pR) {
   if (!pTho || !pTh) ExecError("remapP0ddmBuild: a mesh is not defined");
   RemapOpFree(*pR);
   long R = ++remapOpCount;
@@ -4096,8 +4030,7 @@ static void Neighbours(const M &Th, int nvk, int v, const KN< int > &vbeg, const
 }
 
 // ---- mesh: the dual of F. Bouchut
-template<class MeshT>
-static Op *Build2(const MeshT &Tho, const KN_< double > &Do, const MeshT &Th) {
+static Op *Build2(const Mesh2 &Tho, const KN_< double > &Do, const Mesh2 &Th) {
   using namespace RemapP1DDM2;
   const int nvo = Tho.nv, nto = Tho.nt, nvn = Th.nv;
   CheckDo(nvo, Do, nvn, 0);
@@ -4660,8 +4593,7 @@ static long RemapP1OpSet(long *pR, RemapP1DDMOp::Op *op) {
   return R;
 }
 // remapP1ddmBuild(Tho, Do[], Th, R): the operator number R (a former operator R is freed)
-template<class MeshT>
-static long RemapP1DDMBuild2(const MeshT *const &pTho, KN_< double > const &Do, const MeshT *const &pTh, long *const &pR) {
+static long RemapP1DDMBuild2(const Mesh2 *const &pTho, KN_< double > const &Do, const Mesh2 *const &pTh, long *const &pR) {
   if (!pTho || !pTh) ExecError("remapP1ddmBuild: a mesh is not defined");
   RemapP1OpFree(*pR);
   return RemapP1OpSet(pR, RemapP1DDMOp::Build2(*pTho, Do, *pTh));
@@ -4705,8 +4637,7 @@ static long RemapP1DDMFree(long *const &pR) {
 }
 
 // remapP1ddm(Tho, uo[], Do[], Th, u[]) for 2d meshes (the dual of F. Bouchut): the operator built, applied once, freed
-template<class MeshT>
-static double RemapP1DDM(const MeshT *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const MeshT *const &pTh, KN< double > *const &pu) {
+static double RemapP1DDM(const Mesh2 *const &pTho, KN_< double > const &uo, KN_< double > const &Do, const Mesh2 *const &pTh, KN< double > *const &pu) {
   if (!pTho || !pTh) ExecError("remapP1ddm: a mesh is not defined");
   RemapP1DDMOp::Op *op = RemapP1DDMOp::Build2(*pTho, Do, *pTh);
   RemapP1DDMOp::Apply(*op, uo, *pu, std::vector< int >( ));
@@ -5467,35 +5398,28 @@ static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const 
 }
 
 static void Load_Init() {
-  Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDM< Mesh > >);
-  // the same functions on a mesh2 (generic 2D mesh)
-  Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDM< Mesh2 > >);
-  Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(RemapP0DDM< Mesh2 >));
-  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmesh2, KN_< double >, pmesh2, long * >(RemapP0DDMBuild2< Mesh2 >));
-  Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(RemapP1DDM< Mesh2 >));
-  Global.Add("interpP1ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(InterpP1DDM< Mesh2 >));
+  // the 2D mesh
+  Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDM >);
+  Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(RemapP0DDM));
+  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmesh2, KN_< double >, pmesh2, long * >(RemapP0DDMBuild2));
+  Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(RemapP1DDM));
+  Global.Add("interpP1ddm", "(", new OneOperator5_< double, pmesh2, KN_< double >, KN_< double >, pmesh2, KN< double > * >(InterpP1DDM));
   Global.Add("interpP2ddm", "(", new OneOperator5_< double, pfes2d *, KN_< double >, KN_< double >, pfes2d *, KN< double > * >(InterpP2DDM< pfes2d, Fem2D::FESpace2 >));
-  Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmesh2, KN_< double >, pmesh2, long * >(RemapP1DDMBuild2< Mesh2 >));
+  Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmesh2, KN_< double >, pmesh2, long * >(RemapP1DDMBuild2));
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDML>);// meshL (1D, distributed)
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP0DDML));// meshL
   Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP0DDMBuildL));// meshL
   Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP1DDML));// meshL (the median dual)
   Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP1DDMBuildL));// meshL
-  Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP0DDM< Mesh >));
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, const Fem2D::Mesh3 *, KN_< double >, KN_< double >, const Fem2D::Mesh3 *, KN< double > * >(RemapP0DDM3));// 3d meshes
-  Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmesh, KN_< double >, pmesh, long * >(RemapP0DDMBuild2< Mesh >));
   Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, const Fem2D::Mesh3 *, KN_< double >, const Fem2D::Mesh3 *, long * >(RemapP0DDMBuild3));
   Global.Add("remapP0ddm", "(", new OneOperator6_< double, const Fem2D::MeshS *, KN_< double >, KN_< double >, const Fem2D::MeshS *, KN_< double >, KN< double > * >(RemapP0DDMS));// meshS
   Global.Add("remapP0ddmBuild", "(", new OneOperator5_< long, const Fem2D::MeshS *, KN_< double >, const Fem2D::MeshS *, KN_< double >, long * >(RemapP0DDMBuildS));// meshS
   Global.Add("remapP0ddmApply", "(", new OneOperator3_< long, long, KN_< double >, KN< double > * >(RemapP0DDMApply));
   Global.Add("remapP0ddmApply", "(", new OneOperator4_< long, long, KN_< double >, KN< double > *, KN_< long > >(RemapP0DDMApplyG));
   Global.Add("remapP0ddmFree", "(", new OneOperator1_< long, long * >(RemapP0DDMFree));
-  Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(RemapP1DDM< Mesh >));// the dual mesh (2d)
-  Global.Add("interpP1ddm", "(", new OneOperator5_< double, pmesh, KN_< double >, KN_< double >, pmesh, KN< double > * >(InterpP1DDM< Mesh >));// P1 interpolation (2d)
-  Global.Add("interpP2ddm", "(", new OneOperator5_< double, pfes *, KN_< double >, KN_< double >, pfes *, KN< double > * >(InterpP2DDM< pfes, Fem2D::FESpace >));// P1/P2 interpolation of fespaces (2d)
   Global.Add("remapP1ddm", "(", new OneOperator5_< double, const Fem2D::Mesh3 *, KN_< double >, KN_< double >, const Fem2D::Mesh3 *, KN< double > * >(RemapP1DDM3d));// the median dual (3d)
   Global.Add("remapP1ddm", "(", new OneOperator6_< double, const Fem2D::MeshS *, KN_< double >, KN_< double >, const Fem2D::MeshS *, KN_< double >, KN< double > * >(RemapP1DDMS));// the median dual (meshS)
-  Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmesh, KN_< double >, pmesh, long * >(RemapP1DDMBuild2< Mesh >));
   Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, const Fem2D::Mesh3 *, KN_< double >, const Fem2D::Mesh3 *, long * >(RemapP1DDMBuild3));
   Global.Add("remapP1ddmBuild", "(", new OneOperator5_< long, const Fem2D::MeshS *, KN_< double >, const Fem2D::MeshS *, KN_< double >, long * >(RemapP1DDMBuildS));// meshS
   Global.Add("remapP1ddmApply", "(", new OneOperator3_< long, long, KN_< double >, KN< double > * >(RemapP1DDMApply));

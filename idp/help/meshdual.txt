@@ -5,6 +5,7 @@ meshdual, meshdualL, meshdual3, meshdualS : the dual meshes of a mesh, meshL,
   Example: meshdual Thstar = builddualmesh(Th); plot(Thstar, u[]);
   Members: Thstar.ncv (the number of control volumes), Thstar.cvarea (their
   measures, [i]: the control volume of the vertex i).
-  On a mesh2 Th (the generic 2D mesh): meshdual2 Thstar = builddualmesh(Th);
-  the same dual mesh, its mesh of control volumes is a mesh2 (help(meshdual2)).
+  The mesh of the control volumes of a meshdual (a fan of triangles by control
+  volume) is a mesh: fespace Wstar(Thstar, P0), int2d(Thstar)(w), Thstar.sub,
+  dualmeshfan(Thstar). meshdual2 is an alias of meshdual.
   See help(builddualmesh), help(dualmeshcvarea).

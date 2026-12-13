@@ -101,7 +101,7 @@ public:
         // 2D: the dual mesh of F. Bouchut
         const FreeVol_Geom &g = geom;
         const dualmesh &Thstar = *dmF;
-        struct { long nt, nv; } Th = {Thstar.pnt(), Thstar.pnv()};// the sizes of the primal mesh (an old 2D mesh or a mesh2)
+        struct { long nt, nv; } Th = {Thstar.pnt(), Thstar.pnv()};// the sizes of the primal mesh
         for(int c=0; c<2; ++c){
             const FreeVol_FE &f = Vfe[c];
             long nn  = f.NbOfDF() / f.N();                 // nb dofs per component
@@ -134,8 +134,7 @@ public:
           if (edgenumbering(3*k+e)==m) k3eind(m)=3*k+e;
          }
         }
-        if (g.m2) BoundaryK3e(*(const Mesh2 *)g.pTh, npe);// the primal mesh: a mesh2
-        else BoundaryK3e(*(const Mesh *)g.pTh, npe);// or an old 2D mesh
+        BoundaryK3e(*(const Mesh2 *)g.pTh, npe);// the primal mesh
         // P1 velocity: the parts of the interior interfaces in the triangles
         if (vtype == 1) {
             const KN<double> &dvxy=*((Thstar.normalized)->dvxy);// the dual vertices: the centers of the triangles, then the points of the boundary
@@ -164,9 +163,8 @@ public:
             }
         }
     }//end of init
-    // the boundary pieces: the triangle and the edge of their boundary edge (TM: the class of the primal 2D mesh)
-    template<class TM>
-    void BoundaryK3e(const TM &Th, long npe) {
+    // the boundary pieces: the triangle and the edge of their boundary edge
+    void BoundaryK3e(const Mesh2 &Th, long npe) {
         long countbe=0;
         for (long ib=0;ib<Mesh2dNbe(Th);++ib){//loop on the boundary elements of primal mesh
             int iib;
@@ -182,7 +180,7 @@ public:
     }
     // P1 velocity: its value at the point P of the triangle k (barycentric coordinates)
     R2 VP1(long k, double px, double py) const {
-        const dualmesh &Th = *dmF;// (its primal mesh: an old 2D mesh or a mesh2)
+        const dualmesh &Th = *dmF;
         long i0=Th.pT(k,0), i1=Th.pT(k,1), i2=Th.pT(k,2);
         R2 A=Th.pP(i0), B=Th.pP(i1), C=Th.pP(i2);
         double det=(B.x-A.x)*(C.y-A.y)-(B.y-A.y)*(C.x-A.x);

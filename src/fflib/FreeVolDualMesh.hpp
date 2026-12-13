@@ -31,8 +31,8 @@
 // the reconstructed values on the interfaces, the time step with a domain decomposition)
 // the method is given by the type of the dual mesh, so by the dimension of the mesh:
 //   1D (meshdualL), 3D (meshdual3): the median dual mesh (class dualmeshN of fvdualmesh.hpp)
-//   2D (meshdual, meshdual2): the dual mesh of F. Bouchut (class dualmesh of fvdualmesh.hpp, the centers of the
-//       inscribed circles; its primal mesh is an old 2D mesh or a generic 2D mesh, mesh2: the same code), copied in the format of dualmeshN (FromBouchut), so that the routines and the models are the same
+//   2D (meshdual): the dual mesh of F. Bouchut (class dualmesh of fvdualmesh.hpp, the centers of the
+//       inscribed circles), copied in the format of dualmeshN (FromBouchut), so that the routines and the models are the same
 //       in 1D, 2D, 3D, as FreeVol_Geom for the primal mesh; the 2D method keeps its slopes (Grad: the slopes in the
 //       triangles with the centers of gravity of the control volumes, then their mean, meanslope) and its time step
 //       on the dual edges (DtEdge)
@@ -80,7 +80,7 @@ public:
                                 // limiter); periodic: of the union of the control volumes of the class, seen from i
     // the coordinates of the vertex i of the primal mesh
     R3 PVertex(long i) const {
-        if (geom.fedim == 2) { const R2 P = dmF->pP(i); return R3(P.x, P.y, 0.); }// (an old 2D mesh or a mesh2)
+        if (geom.fedim == 2) { const R2 P = dmF->pP(i); return R3(P.x, P.y, 0.); }
         if (geom.fedim == 3) return (*(const Mesh3 *)geom.pTh)(i);
         if (geom.fedim == 1) return (*(const MeshL *)geom.pTh)(i);
         return (*(const MeshS *)geom.pTh)(i);
@@ -265,10 +265,9 @@ public:
         int d = V.size() ? V[0].dim : 0;
         const void *primal = V.size() ? V[0].mesh() : 0;
         long nv = 0, nt = 0;
-        if (d == 2 && primal && V[0].m2) { nv = ((const Mesh2 *)primal)->nv; nt = ((const Mesh2 *)primal)->nt; }// a mesh2
+        if (d == 2 && primal) { nv = ((const Mesh2 *)primal)->nv; nt = ((const Mesh2 *)primal)->nt; }
         else if (d == 1) { nv = ((const MeshL *)primal)->nv; nt = ((const MeshL *)primal)->nt; }
         else if (d == 4) { nv = ((const MeshS *)primal)->nv; nt = ((const MeshS *)primal)->nt; }
-        else if (d == 2) { nv = ((const Mesh *)primal)->nv; nt = ((const Mesh *)primal)->nt; }
         else if (d == 3) { nv = ((const Mesh3 *)primal)->nv; nt = ((const Mesh3 *)primal)->nt; }
         std::vector< const void * > duals;
         if (primal && d >= 1 && d <= 4) DualsOfPrimal(primal, d, duals);
@@ -360,7 +359,7 @@ public:
             PeriodicInit();
             if (pbeg.N() > 1) {// periodic: the slopes in the triangles as mat_dxygrav, with the centers of gravity of
                                // the unions of the control volumes of the classes (pgrav)
-                const dualmesh &F = *dmF;// (its primal mesh: an old 2D mesh or a mesh2)
+                const dualmesh &F = *dmF;
                 for (long k = 0; k < F.pnt(); ++k) {
                     long v0 = F.pT(k,0), v1 = F.pT(k,1), v2 = F.pT(k,2);
                     double vec1x = pgrav[3*v1]-pgrav[3*v0], vec1y = pgrav[3*v1+1]-pgrav[3*v0+1];
