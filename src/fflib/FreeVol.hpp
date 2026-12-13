@@ -42,15 +42,17 @@ struct KN_d : public KN_<double>  {
     KN_d & operator=(double d) {KN_<double>::operator=(d); return *this;}
 };
 
-// a FE function of FreeFEM (a component), in 1D (meshL), 2D (mesh) or 3D (mesh3):
+// a FE function of FreeFEM (a component), in 1D (meshL), 2D (mesh or mesh2) or 3D (mesh3):
 // the velocity of a model or the unknowns of fluxupdate
 struct FreeVol_FE {
-    int dim;    // 1 meshL, 2 mesh, 3 mesh3, 4 meshS (surface in 3D) (0: unset)
+    int dim;    // 1 meshL, 2 mesh or mesh2 (m2), 3 mesh3, 4 meshS (surface in 3D) (0: unset)
     pfer f2;
     pf3r f3;
     pfLr fL;
     pfSr fS;
-    FreeVol_FE() : dim(0), f2(0,-1), f3(0,-1), fL(0,-1), fS(0,-1) {}
+    pf2r g2;    // dim = 2 on the generic 2D mesh (mesh2): m2 true, f2 unset
+    bool m2;
+    FreeVol_FE() : dim(0), f2(0,-1), f3(0,-1), fL(0,-1), fS(0,-1), g2(0,-1), m2(false) {}
     KN<double> *x() const;           // the values of the FE function (all the components), 0 if unset
     int comp() const;                // the component of this function
     int N() const;                   // number of components of the fespace
@@ -58,7 +60,7 @@ struct FreeVol_FE {
     long NbOfNodes() const;          // number of nodes
     int MaxNbDFPerElement() const;
     long dof(long k, int i) const;   // the node i of the element k
-    const void *mesh() const;        // the mesh of the fespace (Mesh, Mesh3, MeshL or MeshS)
+    const void *mesh() const;        // the mesh of the fespace (Mesh, Mesh2 if m2, Mesh3, MeshL or MeshS)
     const RefCounter *meshrc() const;// the same, with its reference counter
     KN_<double> values() const;      // the values of this component
 };
@@ -71,11 +73,12 @@ struct FreeVol_FE {
 struct FreeVol_Geom {
     int dim, nf, nvf;      // dimension, faces by cell (dim+1), vertices by face (dim)
     int tdim;              // topological dimension: dim, 2 for a surface
-    int fedim;             // the mesh: 1 meshL, 2 mesh, 3 mesh3, 4 meshS (as FreeVol_FE::dim)
+    int fedim;             // the mesh: 1 meshL, 2 mesh or mesh2, 3 mesh3, 4 meshS (as FreeVol_FE::dim)
+    bool m2;               // fedim = 2: pTh is a generic 2D mesh (Mesh2), not the old 2D mesh (Mesh)
     bool surf;             // surface (meshS)
     KN<R3> Nc;             // [k]  surface: unit normal of the triangle (empty otherwise)
     long nt, nv;           // number of cells, of vertices
-    const void *pTh;       // the mesh (Mesh, Mesh3, MeshL or MeshS)
+    const void *pTh;       // the mesh (Mesh, Mesh2 if m2, Mesh3, MeshL or MeshS)
     KN<double> meas;       // [k]  measure of the cell
     KN<R3> G;              // [k]  centroid of the cell
     KN<long> adj;          // [kf] the neighbour cell, -1 on the boundary
@@ -94,6 +97,7 @@ struct FreeVol_Geom {
     KN<long> vper;         // [i] the representative of the periodic class of the vertex i (empty without periodic)
     KN<long> plab;         // the labels of the periodic borders (empty without periodic)
     void build(const Mesh &Th);
+    void build(const Mesh2 &Th);
     void build(const Mesh3 &Th);
     void build(const MeshL &Th);
     void build(const MeshS &Th);
@@ -103,7 +107,7 @@ struct FreeVol_Geom {
 // forward declaration (registry of the models)
 class FreeVol_model;
 // the dual meshes of the plugin fvdualmesh (fvdualmesh.hpp), given to fvscheme FV(Thstar, [V1,V2], ...)
-class dualmesh; class dualmeshN; class dualmeshL; class dualmesh3; class dualmeshS;
+class dualmesh; class dualmesh2; class dualmeshN; class dualmeshL; class dualmesh3; class dualmeshS;
 
 class FreeVol_model  {
 public:

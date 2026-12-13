@@ -42,6 +42,49 @@
 #include "AFunction_ext.hpp"    // Extension of "AFunction.hpp" to deal with more than 3 parameters function
 using namespace Fem2D;
 
+// ---- the two 2D mesh classes, the old 2D mesh (Fem2D::Mesh) and the generic 2D mesh (Fem2D::Mesh2), for the
+// templates written once for both (the dual mesh of F. Bouchut, barycentermesh): the same numbering, the same boundary
+// edges and the same point location in the two classes, so the same results
+inline int Mesh2dNbe(const Mesh &Th) { return Th.neb; }    // the number of boundary edges
+inline int Mesh2dNbe(const Mesh2 &Th) { return Th.nbe; }
+inline const Mesh::BorderElement &Mesh2dBe(const Mesh &Th, int i) { return Th.bedges[i]; }    // the boundary edge i
+inline const Mesh2::BorderElement &Mesh2dBe(const Mesh2 &Th, int i) { return Th.be(i); }
+// the triangle on the other side of the edge e of the triangle k (e: this edge in it), k itself (e not changed) on the
+// boundary: the convention of the old 2D mesh
+template< class M >
+inline int Mesh2dAdj(const M &Th, int k, int &e) {
+  int ee = e, kk = Th.ElementAdj(k, ee);
+  if (kk < 0 || kk == k) return k;
+  e = ee;
+  return kk;
+}
+// a new mesh from arrays: the vertices (xy[i], vlab[i]), the triangles (their vertices tv[3k..3k+2], tlab[k]), the
+// boundary edges (bv[2e], bv[2e+1], blab[e]); the first argument gives the class of the mesh
+inline Mesh *Mesh2dNew(const Mesh *, const std::vector< R2 > &xy, const std::vector< long > &vlab,
+                       const std::vector< long > &tv, const std::vector< long > &tlab,
+                       const std::vector< long > &bv, const std::vector< long > &blab) {
+  const long nv = xy.size( ), nt = tlab.size( ), nbe = blab.size( );
+  Mesh::Vertex *v = new Mesh::Vertex[nv];
+  Mesh::Triangle *t = new Mesh::Triangle[nt];
+  Mesh::BorderElement *b = new Mesh::BorderElement[nbe];
+  for (long i = 0; i < nv; ++i) { v[i].x = xy[i].x; v[i].y = xy[i].y; v[i].lab = vlab[i]; }
+  for (long k = 0; k < nt; ++k) t[k].set(v, tv[3 * k], tv[3 * k + 1], tv[3 * k + 2], tlab[k]);
+  for (long e = 0; e < nbe; ++e) b[e].set(v, bv[2 * e], bv[2 * e + 1], blab[e]);
+  return new Mesh(nv, nt, nbe, v, t, b);
+}
+inline Mesh2 *Mesh2dNew(const Mesh2 *, const std::vector< R2 > &xy, const std::vector< long > &vlab,
+                        const std::vector< long > &tv, const std::vector< long > &tlab,
+                        const std::vector< long > &bv, const std::vector< long > &blab) {
+  const long nv = xy.size( ), nt = tlab.size( ), nbe = blab.size( );
+  Mesh2::Vertex *v = new Mesh2::Vertex[nv];
+  Mesh2::Element *t = new Mesh2::Element[nt];
+  Mesh2::BorderElement *b = new Mesh2::BorderElement[nbe];
+  for (long i = 0; i < nv; ++i) { v[i].x = xy[i].x; v[i].y = xy[i].y; v[i].lab = vlab[i]; }
+  for (long k = 0; k < nt; ++k) { int iv[3] = {(int)tv[3 * k], (int)tv[3 * k + 1], (int)tv[3 * k + 2]}; t[k].set(v, iv, tlab[k]); }
+  for (long e = 0; e < nbe; ++e) { int iv[2] = {(int)bv[2 * e], (int)bv[2 * e + 1]}; b[e].set(v, iv, blab[e]); }
+  return new Mesh2(nv, nt, nbe, v, t, b);    // with its adjacency and its search tree
+}
+
 // normalized part of dualmesh
 class dmnormalized {
 public :
@@ -157,7 +200,10 @@ bool DualIsBuilt(const void *dual);// the dual mesh is built and not destroyed (
 class dualmesh {
 public :
   // attributes (number limited to 10)
-  const Mesh * primal; // pointer to primal mesh
+  // the primal mesh: an old 2D mesh (primal) or a generic 2D mesh (primal2), the other pointer is 0; the dual mesh is
+  // built by the same template for both (buildT)
+  const Mesh * primal; // pointer to primal mesh (old 2D mesh)
+  const Mesh2 * primal2; // pointer to primal mesh (generic 2D mesh, mesh2)
   dmnormalized* normalized;// normalized part of dualmesh
   KN<long>* nbed; // (array of size 3) containing  [0] nedge: number of edges of the primal mesh, ndualedge: number of edges of the dual mesh. [1] ndualedge=nedge+2*nbdrypieces, with nbdrypieces the number of "true boundary" elements of the primal mesh. [2] maximum number sizeneip of interfaces around a control volume
   KN<long>* edgenumbering; // (size 3*Th.nt) index of primal edges, in terms of triangles and their 3 edges (each triangle has 3 adjacent values in array)
@@ -169,17 +215,32 @@ public :
   dmmatrices* matrices; // matrices of dualmesh
   const Mesh *sub; // the control volumes as a mesh of FreeFEM (each one a fan of triangles, label = number + 1):
                    // fespace Wstar(Thstar, P0), built when it is used (fvdualmesh.cpp), 0 before
+  const Mesh2 *sub2; // the same mesh as a generic 2D mesh (the type meshdual2: fespace Wstar(Thstar, P0) on a mesh2)
   // functions
   // constructors
-  dualmesh() : primal(0),normalized(0),nbed(0),edgenumbering(0),cvLR(0)
-               ,dualpiece01(0),cvarea(0),cvgrav(0),extras(0),matrices(0),sub(0) {
+  dualmesh() : primal(0),primal2(0),normalized(0),nbed(0),edgenumbering(0),cvLR(0)
+               ,dualpiece01(0),cvarea(0),cvgrav(0),extras(0),matrices(0),sub(0),sub2(0) {
    if ((!mpirank)&&(verbosity>1)) cout << " dualmesh::init " << this << endl;}
   void init(){
    if ((!mpirank)&&(verbosity>1)) cout << " dualmesh::init " << this << endl;
-   primal=0;normalized=0;nbed=0;edgenumbering=0;cvLR=0;
-   dualpiece01=0;cvarea=0;cvgrav=0;extras=0;matrices=0;sub=0;
+   primal=0;primal2=0;normalized=0;nbed=0;edgenumbering=0;cvLR=0;
+   dualpiece01=0;cvarea=0;cvgrav=0;extras=0;matrices=0;sub=0;sub2=0;
   }
-  void build(const Mesh *const &pTh);
+  void build(const Mesh *const &pTh) { buildT(pTh); }
+  void build(const Mesh2 *const &pTh) { buildT(pTh); }
+  template< class M > void buildT(const M *pTh);    // the same code for the two classes of 2D meshes
+  // the primal mesh, whatever its class: built or not, its address, its sizes, its vertices, its triangles
+  bool built() const { return primal || primal2; }
+  const void *primalptr() const { return primal ? (const void *)primal : (const void *)primal2; }
+  long pnv() const { return primal ? primal->nv : primal2->nv; }
+  long pnt() const { return primal ? primal->nt : primal2->nt; }
+  R2 pP(long i) const { return primal ? R2((*primal)(i)) : R2((*primal2)(i)); }                // the vertex i
+  long pT(long k, int l) const { return primal ? (*primal)(k, l) : (*primal2)(k, l); }        // the vertex l of the triangle k
+  void pBoundingBox(R2 &Pn, R2 &Px) const { if (primal) primal->BoundingBox(Pn, Px); else primal2->BoundingBox(Pn, Px); }
+ private:
+  void setprimal(const Mesh *p) { primal = p; primal2 = 0; }
+  void setprimal(const Mesh2 *p) { primal2 = p; primal = 0; }
+ public:
   // destructors
   ~dualmesh(){destroy();}
   void destroy(){
@@ -194,22 +255,30 @@ public :
    if (extras) {delete extras; extras=0;}
    if (matrices) {delete matrices; matrices=0;}
    if (sub) {DualSubForget(sub); sub->destroy(); sub=0;}// destroyed when it is no more used by a fespace
+   if (sub2) {DualSubForget(sub2); sub2->destroy(); sub2=0;}
    DualOfPrimalForget(this);
    if (primal) {primal->destroy(); primal=0;}// the reference of build
+   if (primal2) {primal2->destroy(); primal2=0;}
   }
 };// end of class dualmesh
+// the type meshdual2: the dual mesh of F. Bouchut of a generic 2D mesh (mesh2), with the mesh of its control volumes
+// as a mesh2 (the same data and the same functions: only the casts to a mesh differ, fvdualmesh.cpp)
+class dualmesh2 : public dualmesh {};
 
 //---------------------------------
 // build attributes of dualmesh
 //---------------------------------
-void dualmesh::build(const Mesh *const &pTh){
+template< class M >
+void dualmesh::buildT(const M *pTh){
  if ((!mpirank)&&(verbosity>1)) cout << " building dualmesh " << endl;
  ffassert(pTh);
  pTh->increment();// the primal mesh kept while the dual mesh is used
  if (primal) primal->destroy();// built again without destroy (builddualmesh(Thstar, Th))
- primal=pTh;
+ if (primal2) primal2->destroy();
+ setprimal(pTh);
  DualOfPrimalAdd(pTh,this,2);
- const Mesh &Th=*pTh;
+ const M &Th=*pTh;
+ const long Thneb=Mesh2dNbe(Th);// the number of boundary edges
  if (!(nbed)) nbed=new KN<long>;
  KN<long> &nbedtab=*(nbed);
  long nedge,ndualedge;
@@ -229,9 +298,9 @@ void dualmesh::build(const Mesh *const &pTh){
  nedge=0;//number of edges of the primal mesh, the true value is computed below
  vxy.resize(2*Th.nt);//array of x,y coordinates of dual vertices : incenters of each triangle of primal mesh, and boundary old+new vertices (x,y components written adjacently, the list is by couple). The size will be increased afterwards
  edgesmesh.resize(3*Th.nt);//index of primal edges, in terms of triangles and their 3 edges (each triangle has 3 adjacent values in array)
- ctLR.resize(2*(3*Th.nt+2*Th.neb));//array of indices of Left and Right control volumes, in terms of dual edge index (Left and Right are written adjacently, the list is by couple). The size will be reduced afterwards
+ ctLR.resize(2*(3*Th.nt+2*Thneb));//array of indices of Left and Right control volumes, in terms of dual edge index (Left and Right are written adjacently, the list is by couple). The size will be reduced afterwards
  ctLR=-1;// initialized to -1, this value means not (yet) defined
- cvbdry.resize(2,3*Th.nt+2*Th.neb);//origin and end of piece of boundary of control volume, in terms of dual edge index (value is dual vertex index, origin and end indexed by the first int (0 or 1)). The size will be reduced afterwards
+ cvbdry.resize(2,3*Th.nt+2*Thneb);//origin and end of piece of boundary of control volume, in terms of dual edge index (value is dual vertex index, origin and end indexed by the first int (0 or 1)). The size will be reduced afterwards
  volcv.resize(Th.nv);// area of control volumes
  volcv=0.;
  gravcv.resize(2*Th.nv);// coordinates of centers of gravity of control volumes (written adjacently, the list is by couple)
@@ -259,7 +328,7 @@ void dualmesh::build(const Mesh *const &pTh){
   int ee;
   for (int j=0;j<3;j++) {
    ee=j;
-   long kee=Th.ElementAdj(k,ee);
+   long kee=Mesh2dAdj(Th,k,ee);
    if (int(kee)>=k) {// other side of edge not yet known
     edgesmesh(3*k+j)=nedge;
     ctLR(2*nedge)=Th(k,(j+1)%3);// associate neighbouring vertex (->left control volume)
@@ -292,7 +361,7 @@ void dualmesh::build(const Mesh *const &pTh){
    }
    else {// the edge has already been visited from the other side
     ee=j;
-    long k0=int(Th.ElementAdj(k,ee));
+    long k0=int(Mesh2dAdj(Th,k,ee));
     double centerkx0=vxy[2*k];
     double centerky0=vxy[2*k+1];
     double centeradjx0=vxy[2*k0];
@@ -346,24 +415,24 @@ void dualmesh::build(const Mesh *const &pTh){
  }
 
  //boundary pieces
- bepiece.resize(nedge+2*Th.neb);//index of boundary piece as primal mesh boundary element (valid if piece is on true boundary). The size will be reduced afterwards
+ bepiece.resize(nedge+2*Thneb);//index of boundary piece as primal mesh boundary element (valid if piece is on true boundary). The size will be reduced afterwards
  bepiece=-1;//-1 means undefined. This will be the value for indices 0:nedge-1
  long nbdrypieces=0;// initialize the number of boundary pieces
- vxy.resize(2*(Th.nt+2*Th.neb));
+ vxy.resize(2*(Th.nt+2*Thneb));
  static const long maxcrossdepth=3L;//max number of crossing boundary components that will be sorted
  KNM<long> primalbdryvert2dualbdryvert(Th.nv,maxcrossdepth);//dual boundary vertex in terms of primal boundary vertex. The second index enables to manage with the case of crossing boundary
  primalbdryvert2dualbdryvert=-1L;
  KN<long> crossdepth(Th.nv);crossdepth=0L;// for each boundary primal vertex, number of crossing boundary components
  KN<long> onddm(Th.nv);onddm=0L;// 1: the vertex is on an interface of a ddm (a boundary edge of label -111111)
- for (long ib=0;ib<Th.neb;ib++) if (Th.bedges[ib].lab==-111111) {onddm(Th(Th.bedges[ib][0]))=1L;onddm(Th(Th.bedges[ib][1]))=1L;}
- for (long ib=0;ib<Th.neb;ib++){// loop on boundary elements
+ for (long ib=0;ib<Thneb;ib++) if (Mesh2dBe(Th,ib).lab==-111111) {onddm(Th(Mesh2dBe(Th,ib)[0]))=1L;onddm(Th(Mesh2dBe(Th,ib)[1]))=1L;}
+ for (long ib=0;ib<Thneb;ib++){// loop on boundary elements
   int iib;
   long kib=Th.BoundaryElement(ib, iib);//neighbouring triangle kib, edge in triangle iib
   int ee=iib;
-  long kee=Th.ElementAdj(kib,ee);
+  long kee=Mesh2dAdj(Th,kib,ee);
   if (int(kee)==kib) {// if edge is really on boundary
-//   ffassert (Th(kib,(iib+1)%3)==Th(Th.bedges[ib][0]));// problem of bug of freefem on the orientation of boundary elements for square()
-//   ffassert (Th(kib,(iib+2)%3)==Th(Th.bedges[ib][1]));// problem of bug of freefem on the orientation of boundary elements for square()
+//   ffassert (Th(kib,(iib+1)%3)==Th(Mesh2dBe(Th,ib)[0]));// problem of bug of freefem on the orientation of boundary elements for square()
+//   ffassert (Th(kib,(iib+2)%3)==Th(Mesh2dBe(Th,ib)[1]));// problem of bug of freefem on the orientation of boundary elements for square()
    ctLR(2*(nedge+2*nbdrypieces))=Th(kib,(iib+1)%3);// associate neighbouring vertex (->left control volume)
 //   trofdof(nedge+2*nbdrypieces,1)=kib;// associate triangle
 //   trofdof(nedge+2*nbdrypieces,2)=(iib+1)%3;// associate vertex
@@ -393,7 +462,7 @@ void dualmesh::build(const Mesh *const &pTh){
    nbdrypieces++;
   }
  }//end of loop on boundary elements
- // nbdrypieces can be less than Th.neb if there are internal boundaries
+ // nbdrypieces can be less than Thneb if there are internal boundaries
  ndualedge=nedge+2*nbdrypieces;//ndualedge and nbdrypieces have now their final value
  ctLR.resize(2*ndualedge);
  cvbdry.resize(2,ndualedge);
@@ -559,7 +628,7 @@ void dualmesh::build(const Mesh *const &pTh){
  KN<long> &belab=*(dmnor.dbelab);
  belab.resize(2*nbdrypieces);
  for (long m=nedge;m<ndualedge;++m) {
-  belab(m-nedge)=Th.bedges[bepiece(m)].lab;
+  belab(m-nedge)=Mesh2dBe(Th,bepiece(m)).lab;
  }
  if (!(dmnor.interf)) dmnor.interf=new KNM<long>;
  KNM<long> &interfa=*(dmnor.interf);
@@ -638,7 +707,7 @@ void dualmesh::build(const Mesh *const &pTh){
 //  MeshPoint mp;
 //  mp.set(gravcv(2*i),gravcv(2*i+1),0.);
 //  const Triangle*K = Th.Find(mp.P.p2(),PHat,outside);
-  const Triangle*K=Th.Find(P,PHat,outside);
+  const typename M::Element*K=Th.Find(P,PHat,outside);
   long k=Th(*K);// long k=Th(gravcvx(i),gravcvy(i)).nuTriangle;
   double xp0=Th(Th(k,0)).x;
   double yp0=Th(Th(k,0)).y;

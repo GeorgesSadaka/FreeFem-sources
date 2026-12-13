@@ -100,8 +100,8 @@ public:
         }
         // 2D: the dual mesh of F. Bouchut
         const FreeVol_Geom &g = geom;
-        const Mesh &Th = *(const Mesh *)g.pTh;
         const dualmesh &Thstar = *dmF;
+        struct { long nt, nv; } Th = {Thstar.pnt(), Thstar.pnv()};// the sizes of the primal mesh (an old 2D mesh or a mesh2)
         for(int c=0; c<2; ++c){
             const FreeVol_FE &f = Vfe[c];
             long nn  = f.NbOfDF() / f.N();                 // nb dofs per component
@@ -134,18 +134,8 @@ public:
           if (edgenumbering(3*k+e)==m) k3eind(m)=3*k+e;
          }
         }
-        long countbe=0;
-        for (long ib=0;ib<Th.neb;++ib){//loop on the boundary elements of primal mesh
-            int iib;
-            long kib = Th.BoundaryElement(ib,iib);
-            int ee=iib;
-            long kee=Th.ElementAdj(kib,ee);
-            if(int(kee)==kib) {//really on boundary
-             k3eind(npe+2*countbe)=3*kib+iib;
-             k3eind(npe+2*countbe+1)=3*kib+iib;
-             countbe++;
-            }
-        }
+        if (g.m2) BoundaryK3e(*(const Mesh2 *)g.pTh, npe);// the primal mesh: a mesh2
+        else BoundaryK3e(*(const Mesh *)g.pTh, npe);// or an old 2D mesh
         // P1 velocity: the parts of the interior interfaces in the triangles
         if (vtype == 1) {
             const KN<double> &dvxy=*((Thstar.normalized)->dvxy);// the dual vertices: the centers of the triangles, then the points of the boundary
@@ -158,7 +148,7 @@ public:
                 long ka = a < Th.nt ? a : -1, kb = b < Th.nt ? b : -1;
                 R2 P[2][2]; long kp[2]; int np=0;
                 if (ka >= 0 && kb >= 0) {// the crossing point C of [A,B] with the edge (cvLR) of the 2 triangles
-                    R2 E0=Th(cvLR[2*m]), E1=Th(cvLR[2*m+1]), d=B-A, e=E1-E0, w=E0-A;
+                    R2 E0=Thstar.pP(cvLR[2*m]), E1=Thstar.pP(cvLR[2*m+1]), d=B-A, e=E1-E0, w=E0-A;
                     double det = -d.x*e.y + e.x*d.y;
                     double sc = fabs(det) > 1e-30 ? (-w.x*e.y + e.x*w.y)/det : 0.5;
                     sc = max(0., min(1., sc));
@@ -174,13 +164,29 @@ public:
             }
         }
     }//end of init
+    // the boundary pieces: the triangle and the edge of their boundary edge (TM: the class of the primal 2D mesh)
+    template<class TM>
+    void BoundaryK3e(const TM &Th, long npe) {
+        long countbe=0;
+        for (long ib=0;ib<Mesh2dNbe(Th);++ib){//loop on the boundary elements of primal mesh
+            int iib;
+            long kib = Th.BoundaryElement(ib,iib);
+            int ee=iib;
+            long kee=Mesh2dAdj(Th,kib,ee);
+            if(int(kee)==kib) {//really on boundary
+             k3eind(npe+2*countbe)=3*kib+iib;
+             k3eind(npe+2*countbe+1)=3*kib+iib;
+             countbe++;
+            }
+        }
+    }
     // P1 velocity: its value at the point P of the triangle k (barycentric coordinates)
     R2 VP1(long k, double px, double py) const {
-        const Mesh &Th = *dmF->primal;
-        R2 A=Th[k][0], B=Th[k][1], C=Th[k][2];
+        const dualmesh &Th = *dmF;// (its primal mesh: an old 2D mesh or a mesh2)
+        long i0=Th.pT(k,0), i1=Th.pT(k,1), i2=Th.pT(k,2);
+        R2 A=Th.pP(i0), B=Th.pP(i1), C=Th.pP(i2);
         double det=(B.x-A.x)*(C.y-A.y)-(B.y-A.y)*(C.x-A.x);
         double l1=((px-A.x)*(C.y-A.y)-(py-A.y)*(C.x-A.x))/det, l2=((B.x-A.x)*(py-A.y)-(B.y-A.y)*(px-A.x))/det, l0=1.-l1-l2;
-        long i0=Th(k,0), i1=Th(k,1), i2=Th(k,2);
         return R2(l0*V[0][i0]+l1*V[0][i1]+l2*V[0][i2], l0*V[1][i0]+l1*V[1][i1]+l2*V[1][i2]);
     }
     // P1 velocity: its mean on each interior interface (the velocity can change at each fluxupdate)
@@ -205,7 +211,7 @@ public:
         }
     }
     double VN2(long m2LR,const R3 &N) const {//2D: normal velocity at each side of edge
-        const Mesh &Th = *dmF->primal;
+        struct { long nt; } Th = {dmF->pnt()};// the number of triangles of the primal mesh
         const long npe=DM().npe;
         const KN<long> &cvLR=*(dmF->cvLR);//(size 2*nde) indices of Left and Right control volumes, in terms of dual edge index (Left and Right are written adjacently, the list is by couple)
         const KNM<long> &dualpiece01=*(dmF->dualpiece01);// (size (2,ndualedge)) origin and end of piece of boundary of control volume, in terms of dual edge index (value is dual vertex index, origin and end indexed by the first int (0 or 1))

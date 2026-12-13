@@ -23,6 +23,7 @@
 #include "AFunction_ext.hpp"
 #include "AFunction.hpp"
 #include "lgmesh3.hpp"
+#include "fvdualmesh.hpp"    // the two classes of 2D meshes in the same templates (Mesh2dNbe, Mesh2dBe, Mesh2dAdj, Mesh2dNew)
 #include <algorithm>
 #include <array>
 #include <functional>
@@ -42,7 +43,9 @@ int mshptg8_(double *cr, double *h, long *c, long *nu, long *nbs, long nbsmx, lo
 // P out of Th: Th.Find first (fast), but its answer "outside" is not sure on a mesh which is not convex (a mesh with
 // a hole, the frame of cells along the periodic sides of a process: the walk stops on a border), so "outside" is
 // checked on all the triangles of Th (as PointInMesh3 in 3d)
-static bool OutOfMesh2(const Mesh &Th, const R2 &P)
+// (TM: the class of the 2D mesh, the old 2D mesh Mesh or the generic 2D mesh Mesh2: the same code, the same result)
+template<class TM>
+static bool OutOfMesh2(const TM &Th, const R2 &P)
 {
     R2 Phat;
     bool outside;
@@ -71,21 +74,25 @@ static bool OutOfMesh2(const Mesh &Th, const R2 &P)
 // A barycenter in no triangle of Th1 (a triangle of Th with 2 edges on the border, a mesh after adaptmesh): the
 // vertices of the border of its Delaunay triangles are removed from the points and the triangulation is done again;
 // error if it is still in no triangle
-const Mesh *BarycenterMesh(const Mesh *const &pTh)
+static void BarycenterMeshEnd(Mesh *pTh1) { pTh1->MakeQuadTree(); }// for the interpolation of the functions on Th1
+static void BarycenterMeshEnd(Mesh2 *) {}// (a mesh2 is built with its search tree)
+template<class TM>
+static const TM *BarycenterMesh(const TM *const &pTh)
 {
-    const Mesh &Th = *pTh;
+    const TM &Th = *pTh;
+    const int Thneb = Mesh2dNbe(Th);
     const int nt = Th.nt;
     // the edges of the border of Th: not the internal border edges (an edge of 2 triangles: an interface between 2
     // regions, an old interface between the processes in a local mesh of a domain decomposition)
     vector<int> tb;
-    for (int i = 0; i < Th.neb; ++i)
+    for (int i = 0; i < Thneb; ++i)
     {
-        int e, k = Th.BoundaryElement(i, e), ee = e, kk = Th.ElementAdj(k, ee);
+        int e, k = Th.BoundaryElement(i, e), ee = e, kk = Mesh2dAdj(Th, k, ee);
         if (kk == k || kk < 0) tb.push_back(i);
     }
     // the points: the barycenters (0..nt-1), then the vertices of the border of Th still in the triangulation
     vector<bool> isb(Th.nv, false), active(Th.nv, true);
-    for (int i : tb) for (int j = 0; j < 2; ++j) isb[Th(Th.bedges[i][j])] = true;
+    for (int i : tb) for (int j = 0; j < 2; ++j) isb[Th(Mesh2dBe(Th, i)[j])] = true;
     long *nu = 0;
     vector<int> kept;
     for (int iter = 0; ; ++iter)
@@ -98,10 +105,10 @@ const Mesh *BarycenterMesh(const Mesh *const &pTh)
         for (int k = 0; k < nt; ++k) { R2 G = (R2(Th[k][0]) + R2(Th[k][1]) + R2(Th[k][2]))/3.; cr[2*k] = G.x; cr[2*k+1] = G.y; }
         for (size_t q = 0; q < bpt.size(); ++q) { cr[2*(nt+q)] = Th(bpt[q]).x; cr[2*(nt+q)+1] = Th(bpt[q]).y; }
         for (long i = 0; i < nbs; ++i) h[i] = 1;
-        long *arete = new long[2*Th.neb + 2];// the edges of the border of Th (kept in the triangulation)
+        long *arete = new long[2*Thneb + 2];// the edges of the border of Th (kept in the triangulation)
         for (int i : tb)
         {
-            const int a = bv[Th(Th.bedges[i][0])], b = bv[Th(Th.bedges[i][1])];
+            const int a = bv[Th(Mesh2dBe(Th, i)[0])], b = bv[Th(Mesh2dBe(Th, i)[1])];
             if (a >= 0 && b >= 0) { arete[2*nba] = a + 1; arete[2*nba+1] = b + 1; nba++; }
         }
         long nbtmax = 2*nbs, nbsd = -1, nbt = 0, err = 0;
@@ -156,22 +163,23 @@ const Mesh *BarycenterMesh(const Mesh *const &pTh)
     for (int i : tb)
     {
         int e, k = Th.BoundaryElement(i, e);
-        for (int j = 0; j < 3; ++j) { int jj = j, kk = Th.ElementAdj(k, jj); if (kk >= 0) labelP0[kk] = Th.bedges[i].lab; }
+        for (int j = 0; j < 3; ++j) { int jj = j, kk = Mesh2dAdj(Th, k, jj); if (kk >= 0) labelP0[kk] = Mesh2dBe(Th, i).lab; }
     }
-    for (int i : tb) { int e, k = Th.BoundaryElement(i, e); labelP0[k] = Th.bedges[i].lab; }
+    for (int i : tb) { int e, k = Th.BoundaryElement(i, e); labelP0[k] = Mesh2dBe(Th, i).lab; }
     // the mesh: the vertices (the barycenters, in the order of the triangles of Th), the triangles, the border (the
     // edges of one triangle, oriented as in the triangle)
-    Mesh::Vertex *v = new Mesh::Vertex[nt];
-    for (int k = 0; k < nt; ++k) { R2 G = (R2(Th[k][0]) + R2(Th[k][1]) + R2(Th[k][2]))/3.; v[k].x = G.x; v[k].y = G.y; v[k].lab = 0; }
+    vector<R2> v(nt);
+    vector<long> vlab(nt, 0L), t, tlab, be, belab;
+    for (int k = 0; k < nt; ++k) v[k] = (R2(Th[k][0]) + R2(Th[k][1]) + R2(Th[k][2]))/3.;
     int nt1 = kept.size();
-    Mesh::Triangle *t = new Mesh::Triangle[nt1];
     map< pair<int,int>, int > edges;// the number of triangles of each edge
     map< pair<int,int>, pair<int,int> > oriented;// the edge oriented as in its (last) triangle
     for (int q = 0; q < nt1; ++q)
     {
         long i = kept[q];
         int iv[3] = {int(nu[3*i] - 1), int(nu[3*i+1] - 1), int(nu[3*i+2] - 1)};
-        t[q].set(v, iv[0], iv[1], iv[2], 0);
+        for (int e = 0; e < 3; ++e) t.push_back(iv[e]);
+        tlab.push_back(0);
         for (int e = 0; e < 3; ++e)
         {
             int a = iv[(e+1)%3], b = iv[(e+2)%3];
@@ -181,33 +189,31 @@ const Mesh *BarycenterMesh(const Mesh *const &pTh)
     }
     delete [] nu;
     int nbe1 = 0;
-    for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end(); ++e) if (e->second == 1) nbe1++;
-    Mesh::BorderElement *be = new Mesh::BorderElement[nbe1];
-    nbe1 = 0;
     for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end(); ++e)
         if (e->second == 1)
         {
             int a = oriented[e->first].first, b = oriented[e->first].second;
-            R2 M = (R2(v[a]) + R2(v[b]))/2., Phat;// the middle of the edge
+            R2 M = (v[a] + v[b])/2., Phat;// the middle of the edge
             bool outside;
-            const Mesh::Triangle *K = Th.Find(M, Phat, outside);
+            const typename TM::Element *K = Th.Find(M, Phat, outside);
             long lab = labelP0[Th(K)];
             if (lab == nolabel)// the label of the nearest edge of the border of Th
             {
                 double dmin = 1e300;
                 for (int i : tb)
                 {
-                    R2 A(Th.bedges[i][0]), AB(A, Th.bedges[i][1]), AM(A, M);
+                    R2 A(Mesh2dBe(Th, i)[0]), AB(A, Mesh2dBe(Th, i)[1]), AM(A, M);
                     double s = max(0., min(1., (AM, AB)/(AB, AB)));
                     R2 D = AM - s*AB;
                     double d = (D, D);
-                    if (d < dmin) { dmin = d; lab = Th.bedges[i].lab; }
+                    if (d < dmin) { dmin = d; lab = Mesh2dBe(Th, i).lab; }
                 }
             }
-            be[nbe1++] = Mesh::BorderElement(v, a, b, lab);
+            be.push_back(a); be.push_back(b); belab.push_back(lab);
+            nbe1++;
         }
-    Mesh *pTh1 = new Mesh(nt, nt1, nbe1, v, t, be);
-    pTh1->MakeQuadTree();// for the interpolation of the functions on Th1
+    TM *pTh1 = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
+    BarycenterMeshEnd(pTh1);
     if (verbosity > 1) cout << "  barycentermesh: " << nt << " vertices, " << nt1 << " triangles, " << nbe1 << " border edges" << endl;
     return pTh1;
 }
@@ -219,18 +225,20 @@ const Mesh *BarycenterMesh(const Mesh *const &pTh)
 //   Th not convex), so Th1 covers Th and its border is the border of Th, with its labels. For the finite elements
 //   with conditions on the true border (a wall: u = 0 at the vertices of the wall, not at the barycenters of the
 //   cells of the border); the vertices of the border belong to no cell (no mass in a lumped mass matrix of the cells).
-static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
+template<class TM>
+static const TM *BarycenterMeshBorder(const TM *const &pTh)
 {
-    const Mesh &Th = *pTh;
+    const TM &Th = *pTh;
+    const int Thneb = Mesh2dNbe(Th);
     const int nt = Th.nt;
     vector<int> tb;// the edges of the border of Th (not the internal border edges)
-    for (int i = 0; i < Th.neb; ++i)
+    for (int i = 0; i < Thneb; ++i)
     {
-        int e, k = Th.BoundaryElement(i, e), ee = e, kk = Th.ElementAdj(k, ee);
+        int e, k = Th.BoundaryElement(i, e), ee = e, kk = Mesh2dAdj(Th, k, ee);
         if (kk == k || kk < 0) tb.push_back(i);
     }
     vector<bool> isb(Th.nv, false);
-    for (int i : tb) for (int j = 0; j < 2; ++j) isb[Th(Th.bedges[i][j])] = true;
+    for (int i : tb) for (int j = 0; j < 2; ++j) isb[Th(Mesh2dBe(Th, i)[j])] = true;
     KN<int> bv(Th.nv); bv = -1;
     vector<int> bpt;
     for (int v = 0; v < Th.nv; ++v) if (isb[v]) { bv[v] = nt + bpt.size(); bpt.push_back(v); }
@@ -240,8 +248,8 @@ static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
     for (size_t q = 0; q < bpt.size(); ++q) P[nt+q] = R2(Th(bpt[q]).x, Th(bpt[q]).y);
     double *cr = new double[2*nbs + 2], *h = new double[nbs];
     for (long i = 0; i < nbs; ++i) { cr[2*i] = P[i].x; cr[2*i+1] = P[i].y; h[i] = 1; }
-    long *arete = new long[2*Th.neb + 2];// the edges of the border of Th (kept in the triangulation)
-    for (int i : tb) { arete[2*nba] = bv[Th(Th.bedges[i][0])] + 1; arete[2*nba+1] = bv[Th(Th.bedges[i][1])] + 1; nba++; }
+    long *arete = new long[2*Thneb + 2];// the edges of the border of Th (kept in the triangulation)
+    for (int i : tb) { arete[2*nba] = bv[Th(Mesh2dBe(Th, i)[0])] + 1; arete[2*nba+1] = bv[Th(Mesh2dBe(Th, i)[1])] + 1; nba++; }
     long nbtmax = 2*nbs, nbsd = -1, nbt = 0, err = 0;
     long *sd = new long[2]; sd[0] = -1; sd[1] = 0;
     long *c = new long[2*nbs], *tri = new long[4*nbs + 2], *reft = new long[nbtmax], *nu = new long[6*nbtmax];
@@ -272,28 +280,29 @@ static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
     }
     for (int k = 0; k < nt; ++k)
         if (used[k] == 0) { delete [] nu; ExecError("barycentermesh (addborder=1): a barycenter in no triangle of Th1"); }
-    Mesh::Vertex *v = new Mesh::Vertex[nbs];
-    for (long i = 0; i < nbs; ++i) { v[i].x = P[i].x; v[i].y = P[i].y; v[i].lab = i < nt ? 0 : Th(bpt[i-nt]).lab; }
+    const vector<R2> &v = P;
+    vector<long> vlab(nbs), t, be, belab;
+    for (long i = 0; i < nbs; ++i) vlab[i] = i < nt ? 0 : Th(bpt[i-nt]).lab;
     const int nt1 = kept.size();
-    Mesh::Triangle *t = new Mesh::Triangle[nt1];
-    for (int q = 0; q < nt1; ++q) t[q].set(v, int(nu[3*kept[q]] - 1), int(nu[3*kept[q]+1] - 1), int(nu[3*kept[q]+2] - 1), 0);
+    vector<long> tlab(nt1, 0L);
+    for (int q = 0; q < nt1; ++q) for (int j = 0; j < 3; ++j) t.push_back(nu[3*kept[q]+j] - 1);
     delete [] nu;
     // the border: the edges of the border of Th (each one in one triangle of Th1), no other edge in one triangle
     int n1 = 0;
     for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end(); ++e) if (e->second == 1) n1++;
-    Mesh::BorderElement *be = new Mesh::BorderElement[tb.size()];
     int nbe1 = 0;
     for (int i : tb)
     {
-        const int a = bv[Th(Th.bedges[i][0])], b = bv[Th(Th.bedges[i][1])];
+        const int a = bv[Th(Mesh2dBe(Th, i)[0])], b = bv[Th(Mesh2dBe(Th, i)[1])];
         map< pair<int,int>, int >::const_iterator e = edges.find(make_pair(min(a,b), max(a,b)));
         if (e == edges.end() || e->second != 1) ExecError("barycentermesh (addborder=1): an edge of the border of Th is not an edge of Th1");
-        be[nbe1++] = Mesh::BorderElement(v, a, b, Th.bedges[i].lab);
+        be.push_back(a); be.push_back(b); belab.push_back(Mesh2dBe(Th, i).lab);
+        nbe1++;
     }
     if (n1 != nbe1)
     {// the edges in one triangle which are not on the border of Th (the first ones), to find the reason
         set< pair<int,int> > sb;
-        for (int i : tb) { const int a = bv[Th(Th.bedges[i][0])], b = bv[Th(Th.bedges[i][1])]; sb.insert(make_pair(min(a,b), max(a,b))); }
+        for (int i : tb) { const int a = bv[Th(Mesh2dBe(Th, i)[0])], b = bv[Th(Mesh2dBe(Th, i)[1])]; sb.insert(make_pair(min(a,b), max(a,b))); }
         int nshown = 0;
         for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end() && nshown < 8; ++e)
             if (e->second == 1 && !sb.count(e->first))
@@ -309,8 +318,8 @@ static const Mesh *BarycenterMeshBorder(const Mesh *const &pTh)
              << " triangles kept of " << nbt << endl;
         ExecError("barycentermesh (addborder=1): Th1 does not cover Th (edges in one triangle which are not on the border)");
     }
-    Mesh *pTh1 = new Mesh(nbs, nt1, nbe1, v, t, be);
-    pTh1->MakeQuadTree();
+    TM *pTh1 = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
+    BarycenterMeshEnd(pTh1);
     if (verbosity > 1) cout << "  barycentermesh (addborder=1): " << nbs << " vertices (" << nt << " barycenters), " << nt1 << " triangles, " << nbe1 << " border edges" << endl;
     return pTh1;
 }
@@ -1602,9 +1611,10 @@ const Mesh3 *BarycenterMesh3(const Mesh3 *const &pTh) { return BarycenterMesh3(p
 //   their vertices (renumbered: no longer the vertex i = the cell i), the border elements of Th1 on them with their
 //   labels and the new border (between an element kept and one which is not) with the label -111111, as
 //   trunc(Th1, keep > 0.5, label=-111111).
-static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Mesh *pTh)
+template<class TM>
+static const TM *OwnedPart2d(const TM *pTh1, const KN<double> &owned, const TM *pTh)
 {
-    const Mesh &Th1 = *pTh1;
+    const TM &Th1 = *pTh1;
     const int nc = owned.N();// the vertices 0..nc-1: the cells of Th; the other ones (addborder=1): the border of Th
     if (nc != pTh->nt || nc > Th1.nv) ExecError("barycentermesh: owned= must have one value by cell of Th (P0 on Th)");
     R2 Pn, Px;
@@ -1626,7 +1636,7 @@ static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Me
         {
             R2 G = (R2(Th1[k][0]) + R2(Th1[k][1]) + R2(Th1[k][2]))/3., Phat;
             bool outside;
-            const Mesh::Triangle *K = pTh->Find(G, Phat, outside);
+            const typename TM::Element *K = pTh->Find(G, Phat, outside);
             im = (*pTh)(K);
         }
         if (owned[im] > 0.5) kept.push_back(k);
@@ -1636,22 +1646,23 @@ static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Me
     for (size_t q = 0; q < kept.size(); ++q) for (int j = 0; j < 3; ++j) nn[Th1(kept[q], j)] = 0;
     int nv = 0;
     for (int i = 0; i < Th1.nv; ++i) if (nn[i] == 0) nn[i] = nv++;
-    Mesh::Vertex *v = new Mesh::Vertex[nv];
-    for (int i = 0; i < Th1.nv; ++i) if (nn[i] >= 0) { v[nn[i]].x = Th1(i).x; v[nn[i]].y = Th1(i).y; v[nn[i]].lab = Th1(i).lab; }
+    vector<R2> v(nv);
+    vector<long> vlab(nv), t, tlab, be, belab;
+    for (int i = 0; i < Th1.nv; ++i) if (nn[i] >= 0) { v[nn[i]] = R2(Th1(i).x, Th1(i).y); vlab[nn[i]] = Th1(i).lab; }
     map< pair<int,int>, long > blab;// the labels of the border edges of Th1
-    for (int i = 0; i < Th1.neb; ++i)
+    for (int i = 0; i < Mesh2dNbe(Th1); ++i)
     {
-        int a = Th1(Th1.bedges[i][0]), b = Th1(Th1.bedges[i][1]);
-        blab[make_pair(min(a,b), max(a,b))] = Th1.bedges[i].lab;
+        int a = Th1(Mesh2dBe(Th1, i)[0]), b = Th1(Mesh2dBe(Th1, i)[1]);
+        blab[make_pair(min(a,b), max(a,b))] = Mesh2dBe(Th1, i).lab;
     }
     const int nt = kept.size();
-    Mesh::Triangle *t = new Mesh::Triangle[nt];
     map< pair<int,int>, int > edges;// the number of kept triangles of each edge (old numbers)
     map< pair<int,int>, pair<int,int> > oriented;// the edge oriented as in its triangle
     for (int q = 0; q < nt; ++q)
     {
         int iv[3] = {(int) Th1(kept[q], 0), (int) Th1(kept[q], 1), (int) Th1(kept[q], 2)};
-        t[q].set(v, nn[iv[0]], nn[iv[1]], nn[iv[2]], Th1[kept[q]].lab);
+        for (int e = 0; e < 3; ++e) t.push_back(nn[iv[e]]);
+        tlab.push_back(Th1[kept[q]].lab);
         for (int e = 0; e < 3; ++e)
         {
             int a = iv[(e+1)%3], b = iv[(e+2)%3];
@@ -1659,21 +1670,19 @@ static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Me
             edges[ab]++; oriented[ab] = make_pair(a, b);
         }
     }
-    int nbe = 0;
-    for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end(); ++e) if (e->second == 1) nbe++;
-    Mesh::BorderElement *be = new Mesh::BorderElement[nbe];
-    nbe = 0;
     for (map< pair<int,int>, int >::const_iterator e = edges.begin(); e != edges.end(); ++e)
         if (e->second == 1)
         {
             map< pair<int,int>, long >::const_iterator l = blab.find(e->first);
             const long lab = l != blab.end() ? l->second : -111111;// the border of Th1, or a new border
-            be[nbe++] = Mesh::BorderElement(v, nn[oriented[e->first].first], nn[oriented[e->first].second], lab);
+            be.push_back(nn[oriented[e->first].first]); be.push_back(nn[oriented[e->first].second]); belab.push_back(lab);
         }
-    Mesh *p = new Mesh(nv, nt, nbe, v, t, be);
-    p->MakeQuadTree();
+    TM *p = Mesh2dNew((const TM *) 0, v, vlab, t, tlab, be, belab);
+    BarycenterMeshEnd(p);
     return p;
 }
+static const Mesh *OwnedPart(const Mesh *pTh1, const KN<double> &owned, const Mesh *pTh) { return OwnedPart2d(pTh1, owned, pTh); }
+static const Mesh2 *OwnedPart(const Mesh2 *pTh1, const KN<double> &owned, const Mesh2 *pTh) { return OwnedPart2d(pTh1, owned, pTh); }
 
 static const MeshL *OwnedPart(const MeshL *, const KN<double> &, const MeshL *)
 {
@@ -1860,6 +1869,7 @@ static const MeshL *BarycenterMeshLBorder(const MeshL *const &pTh);
 static const MeshS *BarycenterMeshSB(const MeshS *const &pTh, bool border);
 static const MeshS *BarycenterMeshMethod(const MeshS *const &pTh, long, bool border) { return BarycenterMeshSB(pTh, border); }
 static const Mesh *BarycenterMeshMethod(const Mesh *const &pTh, long, bool border) { return border ? BarycenterMeshBorder(pTh) : BarycenterMesh(pTh); }
+static const Mesh2 *BarycenterMeshMethod(const Mesh2 *const &pTh, long, bool border) { return border ? BarycenterMeshBorder(pTh) : BarycenterMesh(pTh); }
 static const MeshL *BarycenterMeshMethod(const MeshL *const &pTh, long, bool border) { return border ? BarycenterMeshLBorder(pTh) : BarycenterMeshL(pTh); }
 static const Mesh3 *BarycenterMeshMethod(const Mesh3 *const &pTh, long method, bool border)
 {
@@ -2187,6 +2197,7 @@ const MeshS *BarycenterMeshS(const MeshS *const &pTh) { return BarycenterMeshSB(
 void Load_Init_barycentermesh() {
     // barycentermesh(Th [, owned=D[]]) (mesh), barycentermesh(Th [, method] [, owned=D[]]) (mesh3)
     Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh>);
+    Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh2>);// the same on a generic 2D mesh (mesh2)
     Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh3>);
     Global.Add("barycentermesh", "(", new BarycenterMesh_OneOp<Mesh3>(1));
     Global.Add("splitpbface", "(", new OneOperator1_<pmesh3, pmesh3, E_F_F0_Add2RC<pmesh3, pmesh3> >(SplitPbFace));

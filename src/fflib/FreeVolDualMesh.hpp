@@ -31,8 +31,8 @@
 // the reconstructed values on the interfaces, the time step with a domain decomposition)
 // the method is given by the type of the dual mesh, so by the dimension of the mesh:
 //   1D (meshdualL), 3D (meshdual3): the median dual mesh (class dualmeshN of fvdualmesh.hpp)
-//   2D (meshdual): the dual mesh of F. Bouchut (class dualmesh of fvdualmesh.hpp, the centers of the inscribed
-//       circles), copied in the format of dualmeshN (FromBouchut), so that the routines and the models are the same
+//   2D (meshdual, meshdual2): the dual mesh of F. Bouchut (class dualmesh of fvdualmesh.hpp, the centers of the
+//       inscribed circles; its primal mesh is an old 2D mesh or a generic 2D mesh, mesh2: the same code), copied in the format of dualmeshN (FromBouchut), so that the routines and the models are the same
 //       in 1D, 2D, 3D, as FreeVol_Geom for the primal mesh; the 2D method keeps its slopes (Grad: the slopes in the
 //       triangles with the centers of gravity of the control volumes, then their mean, meanslope) and its time step
 //       on the dual edges (DtEdge)
@@ -80,7 +80,7 @@ public:
                                 // limiter); periodic: of the union of the control volumes of the class, seen from i
     // the coordinates of the vertex i of the primal mesh
     R3 PVertex(long i) const {
-        if (geom.fedim == 2) { const R2 &P = (*(const Mesh *)geom.pTh)(i); return R3(P.x, P.y, 0.); }
+        if (geom.fedim == 2) { const R2 P = dmF->pP(i); return R3(P.x, P.y, 0.); }// (an old 2D mesh or a mesh2)
         if (geom.fedim == 3) return (*(const Mesh3 *)geom.pTh)(i);
         if (geom.fedim == 1) return (*(const MeshL *)geom.pTh)(i);
         return (*(const MeshS *)geom.pTh)(i);
@@ -265,7 +265,8 @@ public:
         int d = V.size() ? V[0].dim : 0;
         const void *primal = V.size() ? V[0].mesh() : 0;
         long nv = 0, nt = 0;
-        if (d == 1) { nv = ((const MeshL *)primal)->nv; nt = ((const MeshL *)primal)->nt; }
+        if (d == 2 && primal && V[0].m2) { nv = ((const Mesh2 *)primal)->nv; nt = ((const Mesh2 *)primal)->nt; }// a mesh2
+        else if (d == 1) { nv = ((const MeshL *)primal)->nv; nt = ((const MeshL *)primal)->nt; }
         else if (d == 4) { nv = ((const MeshS *)primal)->nv; nt = ((const MeshS *)primal)->nt; }
         else if (d == 2) { nv = ((const Mesh *)primal)->nv; nt = ((const Mesh *)primal)->nt; }
         else if (d == 3) { nv = ((const Mesh3 *)primal)->nv; nt = ((const Mesh3 *)primal)->nt; }
@@ -299,7 +300,7 @@ public:
             cout << what << ": the dual mesh of the fvscheme is destroyed (end of the block of meshdual Thstar = builddualmesh(Th)?), it must exist while the fvscheme is used" << endl;
             ExecError("FreeVol: the dual mesh of the fvscheme is destroyed");
         }
-        const void *primal = dmF ? (const void *)dmF->primal : dmN->primal;
+        const void *primal = dmF ? dmF->primalptr() : dmN->primal;
         if (primal != geom.pTh || DM().dim != geom.fedim) {
             cout << what << ": the dual mesh is not the dual mesh of the mesh of the model (meshdual / meshdualL / meshdual3 / meshdualS Thstar = builddualmesh(Th), after a change of mesh too; resetfvscheme)" << endl;
             ExecError("FreeVol: the dual mesh is not the dual mesh of the mesh of the model");
@@ -310,15 +311,14 @@ public:
     // boundary pieces npe <= m < nde (2 by boundary edge: the uBC at the piece of the vertex ivL, the other vertex
     // ivR of the boundary edge, with the weights 0.75, 0.25), the vectors with 3 components (z = 0)
     static void FromBouchut(const dualmesh &F, dualmeshN &D) {
-        const Mesh &Th = *F.primal;
         const KN<long> &nbedtab = *(F.nbed);
-        const long npe = nbedtab[0], nde = nbedtab[1], nv = Th.nv;
+        const long npe = nbedtab[0], nde = nbedtab[1], nv = F.pnv();
         const KN<long> &cvLR = *(F.cvLR);
         const KN<double> &normals = *((F.extras)->dmnormal), &lengths = *((F.extras)->dmlengthedge);
         const KN<double> &midedge = *((F.extras)->dmmidedge), &cvgrav = *(F.cvgrav), &cvarea = *(F.cvarea);
         const KN<double> &Nbdryvert = *((F.extras)->dmNbdryvert);
         const KN<long> &dbelab = *((F.normalized)->dbelab);
-        D.destroy(); D.dim = 2; D.primal = &Th; D.nv = nv; D.nt = Th.nt; D.npe = npe; D.nde = nde;
+        D.destroy(); D.dim = 2; D.primal = F.primalptr(); D.nv = nv; D.nt = F.pnt(); D.npe = npe; D.nde = nde;
         D.cvLR.resize(2*nde); D.normal.resize(3*nde); D.area.resize(nde); D.mid.resize(3*nde);
         D.dbelab.resize(nde-npe); D.bvert.resize(3*(nde-npe)); D.bweight.resize(3*(nde-npe));
         D.cvvol.resize(nv); D.cvgrav.resize(3*nv); D.Nbdryvert.resize(3*nv);
@@ -356,13 +356,13 @@ public:
         const long nv = DM().nv;
         g.resize(3*nv);
         if (dmF) {
-            KN<double> dxyt(2*dmF->primal->nt), g2(2*nv);
+            KN<double> dxyt(2*dmF->pnt()), g2(2*nv);
             PeriodicInit();
             if (pbeg.N() > 1) {// periodic: the slopes in the triangles as mat_dxygrav, with the centers of gravity of
                                // the unions of the control volumes of the classes (pgrav)
-                const Mesh &Th = *dmF->primal;
-                for (long k = 0; k < Th.nt; ++k) {
-                    long v0 = Th(k,0), v1 = Th(k,1), v2 = Th(k,2);
+                const dualmesh &F = *dmF;// (its primal mesh: an old 2D mesh or a mesh2)
+                for (long k = 0; k < F.pnt(); ++k) {
+                    long v0 = F.pT(k,0), v1 = F.pT(k,1), v2 = F.pT(k,2);
                     double vec1x = pgrav[3*v1]-pgrav[3*v0], vec1y = pgrav[3*v1+1]-pgrav[3*v0+1];
                     double vec2x = pgrav[3*v2]-pgrav[3*v0], vec2y = pgrav[3*v2+1]-pgrav[3*v0+1];
                     double vec1sq = vec1x*vec1x+vec1y*vec1y, vec2sq = vec2x*vec2x+vec2y*vec2y, vec1vec2 = vec1x*vec2x+vec1y*vec2y;
@@ -543,15 +543,14 @@ public:
     // computes mean slopes over control volumes from slopes in triangles around
     double meanslope(const KN<double> &aa,KN<double> &cc) const {
         const dualmesh &Thstar = *dmF;
-        const Mesh *pTh = (const Mesh *)dmF->primal;
+     long Thnt=dmF->pnt();
+     long Thnv=dmF->pnv();
      //aa: input=gradient in triangles
      //cc: result=gradient in dualmesh control volumes
-     ffassert((aa.N()==2*(pTh->nt))&&(cc.N()==2*(pTh->nv)));
+     ffassert((aa.N()==2*Thnt)&&(cc.N()==2*Thnv));
      const KN<long> &nbedtab=*(Thstar.nbed);// (size 3)
      const long maxinterf=nbedtab[2];
      const MatriceMorse<double> &mattri2cvprod=*((Thstar.matrices)->mat_tri2cvprod);
-     long Thnt=pTh->nt;
-     long Thnv=pTh->nv;
      KN<double> dxft(Thnt),dyft(Thnt);
      for (long k=0;k<Thnt;k++){
       dxft(k)=aa(2*k);

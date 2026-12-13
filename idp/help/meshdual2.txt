@@ -1,0 +1,9 @@
+meshdual2 : the dual mesh of F. Bouchut of a mesh2 (the generic 2D mesh), as
+  meshdual for a mesh: one control volume around each vertex, the unknowns P1
+  of the schemes eq="...dm" of fvscheme. The mesh of its control volumes (a
+  fan of triangles by control volume) is a mesh2: int2d(Thstar)(w),
+  mesh2 Ts = Thstar, dualmeshfan(Thstar), Thstar.sub; the functions and the
+  members of a meshdual are the ones of a meshdual2.
+  Example: meshdual2 Thstar = builddualmesh(Th); plot(Th, Thstar, u[]);
+           fespace Wstar(Thstar.sub, P0dual); Wstar w = u;
+  See help(meshdual), help(builddualmesh).

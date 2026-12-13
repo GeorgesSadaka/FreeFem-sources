@@ -4,7 +4,8 @@ mshmet(Th, u [, v, ...], ...) : the metric of the solution(s) u, v, ... for
   parmmg3d, mmgs (metric=). u: a P1 function or an expression (a P0
   function is evaluated at the vertices), [ux,uy,uz]: a vector solution.
   Th mesh3: the mshmet library (hessian by least squares, normalized).
-  Th mesh: the mshmet library, options loptions=, doptions=, metric= only.
+  Th mesh or mesh2: the mshmet library, options loptions=, doptions=,
+    metric= only.
   Th meshS (a surface mesh): the hessian computed in the tangent plane of
     each vertex: the unit normal (the mean of the normals of its triangles,
     weighted by their areas), a basis (e1, e2) of the tangent plane, the

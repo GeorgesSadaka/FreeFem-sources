@@ -1,3 +1,5 @@
 mesh Th; : a 2D mesh of triangles (the mesh of fespace Vh(Th, P1), int2d(Th), ...).
   Built by square, buildmesh, readmesh, adaptmesh, movemesh, trunc, ...
+  mesh2 Th2 = Th; : the same mesh as a generic 2D mesh (mesh2, the kernel of
+  mesh3, meshS, meshL), same numbering; taken by the same functions.
   Example: mesh Th = square(10, 10); cout << Th.nt << " triangles" << endl;
