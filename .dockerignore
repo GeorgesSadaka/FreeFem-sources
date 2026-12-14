@@ -11,4 +11,3 @@ autom4te.cache
 **/*.o
 **/*.so
 3rdparty/ff-petsc/petsc-[0-9.]*/
-3rdparty/pkg/

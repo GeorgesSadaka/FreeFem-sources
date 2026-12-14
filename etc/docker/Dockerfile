@@ -16,6 +16,7 @@ RUN apt-get update \
         bison \
         ca-certificates \
         cmake \
+        curl \
         file \
         flex \
         g++ \
@@ -39,6 +40,16 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
+# All the archives of the 3rdparty packages of FreeFEM in 3rdparty/pkg before the build, which then does not use the
+# network: the workflows put them in the build context, the missing ones are downloaded here, with several attempts.
+RUN cd 3rdparty \
+    && for i in 1 2 3 4 5; do \
+        ./getall -a && break; \
+        if [ "$i" -eq 5 ]; then echo "3rdparty packages still missing after 5 attempts" >&2; exit 1; fi; \
+        echo "getall: attempt $i failed, new attempt in 30 s"; \
+        sleep 30; \
+    done
+
 # These legacy bundled packages do not build cleanly on ARM64. PETSc still
 # provides the current Mmg and ParMmg libraries on that architecture.
 RUN set -eux; \
@@ -54,7 +65,15 @@ RUN set -eux; \
         --prefix=/usr/local \
         "$@"
 
-RUN ./3rdparty/getall -a -o PETSc \
+# The external packages of PETSc and SLEPc in ~/.petsc_pkg before the build of PETSc (download-petsc-pkgs.sh, curl),
+# which then does not use the network.
+RUN mkdir -p ~/.petsc_pkg \
+    && for i in 1 2 3 4 5; do \
+        make -C 3rdparty/ff-petsc petsc-pkgs && break; \
+        if [ "$i" -eq 5 ]; then echo "PETSc external packages still missing after 5 attempts" >&2; exit 1; fi; \
+        echo "petsc-pkgs: attempt $i failed, new attempt in 30 s"; \
+        sleep 30; \
+    done \
     && make -C 3rdparty/ff-petsc petsc-slepc \
     && ./reconfigure
 
