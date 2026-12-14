@@ -10117,9 +10117,11 @@ static void InterruptFreeFem()
 // Ctrl-R in the window: resume the script from the debug console (as the command resume): SIGUSR2 to the first
 // FreeFem++ process among the ancestors (in parallel the process 0, which reads the console and sends the line to
 // the others); FreeFEM ignores it out of the console. Not on Windows.
-static void ResumeFreeFem(int sig = SIGUSR2, const char *what = "Ctrl-R (resume)")
-{// sig: SIGUSR2 resume (Ctrl-R), SIGURG kill (Ctrl-K)
+static void ResumeFreeFem(bool killIt = false)
+{// killIt: false SIGUSR2 resume (Ctrl-R), true SIGURG kill (Ctrl-K); these signals do not exist on Windows
 #ifndef _WIN32
+    const int sig = killIt ? SIGURG : SIGUSR2;
+    const char *what = killIt ? "Ctrl-K (kill)" : "Ctrl-R (resume)";
     pid_t p = getppid();
     for (int i = 0; i < 20 && p > 1; ++i)
     {
@@ -10175,7 +10177,7 @@ static void Key( unsigned char key, int x, int y )
             ResumeFreeFem();
             break;
         case 11:// Ctrl-K: end FreeFEM from the debug console (as kill)
-            ResumeFreeFem(SIGURG, "Ctrl-K (kill)");
+            ResumeFreeFem(true);
             break;
         case 27: // esc char
             Fin(0);

@@ -1,5 +1,8 @@
 #include "ff++.hpp"
+
+#ifdef FF_WITH_METIS
 #include "metis.h"
+#endif
 
 #ifdef FF_WITH_SCOTCH
 #include "PartitionScotch.hpp"
@@ -115,6 +118,11 @@ int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &met
     int status = checkPartitionMethod(method);
     if (!status && csize >= nbt) status = DIST_NT_TOO_SMALL;
     if (status) return status;
+#ifndef FF_WITH_METIS
+    // checked here and not in checkPartitionMethod: "metis" is the default method and no partitioner is needed
+    // on one process or with a user partition
+    if (method == "metis") return DIST_METIS_NA;
+#endif
     
     if (method == "parmetis") {
 #if defined(PARALLELE) && defined(FF_WITH_PARMETIS)
@@ -127,6 +135,7 @@ int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &met
 
     if (crank == 0) {
       if (method == "metis") {
+#ifdef FF_WITH_METIS
         idx_t nt = nbt, nv = nbv;
         KN<idx_t> eptr(nt + 1), elmnts(nve * nt), npart(nv), epart(nt, 0);
         for (idx_t k = 0, i = 0; k < nt; ++k) {
@@ -139,6 +148,7 @@ int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &met
         METIS_PartMeshDual(&nt, &nv, eptr, (idx_t *)elmnts, 0, 0, &ncommon, &nparts, 0, 0,
                           &edgecut, (idx_t *)epart, (idx_t *)npart);
         for (int k = 0; k < nbt; ++k) part[k] = (int)epart[k];
+#endif
       }
       else {  // "scotch"
 #ifdef FF_WITH_SCOTCH
@@ -180,6 +190,7 @@ const char* distributeStatusMessage(int status) {
     case DIST_ARG_KEEPGLOBAL : return "distribute: keepGlobal differs between ranks";
     case DIST_ARG_SCATTER : return "distribute: scatter argument does not agree with detected mode";
     case DIST_ARG_PARTWORKERS : return "distribute: partworkers argument differs between ranks";
+    case DIST_METIS_NA : return "distribute: metis partitioner is not available in this build (use another partmethod= or partition=)";
   }
   return "distribute: unknown status";
 }

@@ -193,7 +193,8 @@ enum DistributeStatus {
   DIST_ARG_OVERLAP = 11, // overlap differs between ranks
   DIST_ARG_KEEPGLOBAL = 12, // keepGlobal differs between ranks
   DIST_ARG_SCATTER = 13, // scatter does not agree with detected mode
-  DIST_ARG_PARTWORKERS = 14 // partworkers differs between ranks
+  DIST_ARG_PARTWORKERS = 14, // partworkers differs between ranks
+  DIST_METIS_NA = 15 // build without metis
 };
 const char* distributeStatusMessage(int status);
 // 0 if method known and available in build
