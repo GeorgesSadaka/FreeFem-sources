@@ -43,7 +43,7 @@ namespace Fem2D {
 //   P1bnc   : P1 nonconforming (1 dof per edge, value at the middle) + the cubic bubble (1 dof in the triangle)
 // basis functions: 1 - 2 lambda_i (- lb / 3 with the bubble), lb = 27 lambda_0 lambda_1 lambda_2
 // The second derivatives are computed (zero for P1dcnc, the ones of the bubble for the 2 others).
-  class TypeOfFE_P1nc_Mesh2 : public GTypeOfFE< Mesh2 > {
+  class TypeOfFE_P1ncdc_Mesh2 : public GTypeOfFE< Mesh2 > {
    public:
     typedef Mesh2 Mesh;
     typedef Mesh2::Element Element;
@@ -66,7 +66,7 @@ namespace Fem2D {
     };
 
     // nsub: subdivision for the plot; discon: no dof shared between the triangles
-    TypeOfFE_P1nc_Mesh2(int onedge, int ontria, int nsub, bool discon)
+    TypeOfFE_P1ncdc_Mesh2(int onedge, int ontria, int nsub, bool discon)
       : GTypeOfFE< Mesh2 >(A4(onedge, ontria), 1, nsub, true, discon),
         bubble(3 * onedge + ontria == 4) {
       const R2 Pt[] = {R2(0.5, 0.5), R2(0.0, 0.5), R2(0.5, 0.0), R2(1. / 3., 1. / 3.)};
@@ -247,9 +247,9 @@ namespace Fem2D {
     }
   };
 
-  static TypeOfFE_P1nc_Mesh2 P1dcnc_Mesh2(0, 3, 2, true);
-  static TypeOfFE_P1nc_Mesh2 P1bdcnc_Mesh2(0, 4, 4, true);
-  static TypeOfFE_P1nc_Mesh2 P1bnc_Mesh2(1, 1, 4, false);
+  static TypeOfFE_P1ncdc_Mesh2 P1dcnc_Mesh2(0, 3, 2, true);
+  static TypeOfFE_P1ncdc_Mesh2 P1bdcnc_Mesh2(0, 4, 4, true);
+  static TypeOfFE_P1ncdc_Mesh2 P1bnc_Mesh2(1, 1, 4, false);
   // link with FreeFem++: the names P1dcnc, P1bdcnc, P1bnc
   static AddNewFE Reg_P1dcnc_Mesh2("P1dcnc", &P1dcnc_Mesh2);    // the name P1dcnc and its 2D element
   static AddNewFE Reg_P1bdcnc_Mesh2("P1bdcnc", &P1bdcnc_Mesh2);    // the name P1bdcnc and its 2D element
