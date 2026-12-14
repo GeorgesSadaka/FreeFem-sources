@@ -101,6 +101,37 @@ jobs:
             ${{ env.INSTALL_DIR }}/ff-petsc
           key: "petsc-Full version MPICH-${{ steps.petsc-info.outputs.image }}-${{ matrix.build_type }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
 
+        # all the archives of the FreeFEM 3rdparty packages (those of 3rdparty/getall, md5 checked) in 3rdparty/pkg
+        # before the build, which then does not use the network: restored from the cache, the missing or changed ones
+        # downloaded with several attempts (this step fails if an archive is still missing)
+      - name: Restore FreeFEM 3rdparty packages
+        id: cache-ff-pkg
+        uses: actions/cache/restore@v5
+        with:
+          path: 3rdparty/pkg
+          key: "ff-pkg-${{ runner.os }}-${{ hashFiles('3rdparty/getall') }}"
+          restore-keys: |
+            ff-pkg-${{ runner.os }}-
+
+      - name: Download FreeFEM 3rdparty packages
+        run: |
+          cd 3rdparty
+          for i in 1 2 3 4 5; do
+            ./getall -a && break
+            if [ $i -eq 5 ]; then echo "::error::FreeFEM 3rdparty packages still missing after 5 attempts"; exit 1; fi
+            echo "getall: attempt $i failed, new attempt in 30 s"
+            sleep 30
+          done
+          # the archives no longer in getall (older versions restored from the cache) are removed
+          for f in pkg/*; do grep -qF "'${f#pkg/}'" getall || rm -fv "$f"; done
+
+      - name: Save FreeFEM 3rdparty packages
+        if: steps.cache-ff-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: 3rdparty/pkg
+          key: ${{ steps.cache-ff-pkg.outputs.cache-primary-key }}
+
       - name: Configure
         run: |
           autoreconf -i
@@ -124,7 +155,12 @@ jobs:
         run: |
           ./3rdparty/getall -a -o PETSc
           cd 3rdparty/ff-petsc
-          make petsc-pkgs
+          for i in 1 2 3 4 5; do
+            make petsc-pkgs && break
+            if [ $i -eq 5 ]; then echo "::error::PETSc external packages still missing after 5 attempts"; exit 1; fi
+            echo "petsc-pkgs: attempt $i failed, new attempt in 30 s"
+            sleep 30
+          done
 
       - name: Save PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
@@ -270,6 +306,37 @@ jobs:
             ${{ steps.petsc-info.outputs.home }}/freefem/ff-petsc
           key: "petsc-Full version MPICH-${{ steps.petsc-info.outputs.image }}-${{ matrix.cfg.opts }}-${{ steps.petsc-info.outputs.version }}-${{ hashFiles('3rdparty/ff-petsc/Makefile') }}"
 
+        # all the archives of the FreeFEM 3rdparty packages (those of 3rdparty/getall, md5 checked) in 3rdparty/pkg
+        # before the build, which then does not use the network: restored from the cache, the missing or changed ones
+        # downloaded with several attempts (this step fails if an archive is still missing)
+      - name: Restore FreeFEM 3rdparty packages
+        id: cache-ff-pkg
+        uses: actions/cache/restore@v5
+        with:
+          path: 3rdparty/pkg
+          key: "ff-pkg-${{ runner.os }}-${{ hashFiles('3rdparty/getall') }}"
+          restore-keys: |
+            ff-pkg-${{ runner.os }}-
+
+      - name: Download FreeFEM 3rdparty packages
+        run: |
+          cd 3rdparty
+          for i in 1 2 3 4 5; do
+            ./getall -a && break
+            if [ $i -eq 5 ]; then echo "::error::FreeFEM 3rdparty packages still missing after 5 attempts"; exit 1; fi
+            echo "getall: attempt $i failed, new attempt in 30 s"
+            sleep 30
+          done
+          # the archives no longer in getall (older versions restored from the cache) are removed
+          for f in pkg/*; do grep -qF "'${f#pkg/}'" getall || rm -fv "$f"; done
+
+      - name: Save FreeFEM 3rdparty packages
+        if: steps.cache-ff-pkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: 3rdparty/pkg
+          key: ${{ steps.cache-ff-pkg.outputs.cache-primary-key }}
+
       - name: Configure
         run: |
           autoreconf -i
@@ -293,7 +360,12 @@ jobs:
         run: |
           ./3rdparty/getall -a -o PETSc
           cd 3rdparty/ff-petsc
-          make petsc-pkgs
+          for i in 1 2 3 4 5; do
+            make petsc-pkgs && break
+            if [ $i -eq 5 ]; then echo "::error::PETSc external packages still missing after 5 attempts"; exit 1; fi
+            echo "petsc-pkgs: attempt $i failed, new attempt in 30 s"
+            sleep 30
+          done
 
       - name: Save PETSc external packages
         if: steps.cache-petsc.outputs.cache-hit != 'true' && steps.cache-petsc-pkg.outputs.cache-hit != 'true'
