@@ -7311,8 +7311,8 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
                 bi.clear();
                 bi.push_back(*ii);
 
-                if( (*pUh)->typeFE[i] == 5 && ((*pVh)->typeFE[j] == 2 || (*pVh)->typeFE[j] == 8) ){
-                  // case Uh[i] == MeshL et Vh[j] = Mesh2  (2D mesh: typeFE 8, or 2 once the two codes are merged)
+                if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
+                  // case Uh[i] == MeshL et Vh[j] = Mesh2
 
                   if(verbosity >3) cout << " === creation de la matrice BEM pour un bloc non diagonal === " << endl;
                   const FESpaceL * PUh = (FESpaceL *) (*pUh)->vect[i]->getpVh();
@@ -7321,7 +7321,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
                   MatCreateAIJ(comm,PETSC_DECIDE, PETSC_DECIDE, PUh->NbOfDF, PUh->NbOfDF,0,NULL,0,NULL,&Abemblocki->_petsc);
                   varfBem<v_fesL, v_fesL>(PUh, PUh, 1, VFBEM, stack, bi, ds, Abemblocki);
                 }
-                else if( ((*pUh)->typeFE[i] == 2 || (*pUh)->typeFE[i] == 8) && (*pVh)->typeFE[j] == 5 ){
+                else if( (*pUh)->typeFE[i] == 2 && (*pVh)->typeFE[j] == 5 ){
                   // case Uh[i] == Mesh2 et Vh[j] = MeshL
 
                   if(verbosity >3) cout << " === creation de la matrice BEM pour un bloc non diagonal === " << endl;
@@ -7356,8 +7356,8 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
               // BEM matrix is constructed with different FESpace
               ffassert( (*pUh)->vect[i]->getpVh() != (*pVh)->vect[j]->getpVh() ) ;
 
-              if( (*pUh)->typeFE[i] == 5 && ((*pVh)->typeFE[j] == 2 || (*pVh)->typeFE[j] == 8) ){
-                // case Uh[i] == MeshL et Vh[j] = Mesh2  (2D mesh: typeFE 8, or 2 once the two codes are merged)
+              if( (*pUh)->typeFE[i] == 5 && (*pVh)->typeFE[j] == 2 ){
+                // case Uh[i] == MeshL et Vh[j] = Mesh2
                 const FESpaceL * PUh = (FESpaceL *) (*pUh)->vect[i]->getpVh();
                 // construction of the matrix of interpolation
 
@@ -7397,7 +7397,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
                 MI_BBB->destroy();
                 delete MI_BBB;
               }
-              else if( ((*pUh)->typeFE[i] == 2 || (*pUh)->typeFE[i] == 8) && (*pVh)->typeFE[j] == 5 ){
+              else if( (*pUh)->typeFE[i] == 2 && (*pVh)->typeFE[j] == 5 ){
                 // case Uh[i] == Mesh2 et Vh[j] = MeshL
                 const FESpaceL * PVh = (FESpaceL *) (*pVh)->vect[j]->getpVh();
                 // construction of the matrix of interpolation

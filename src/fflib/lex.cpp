@@ -618,7 +618,6 @@ int mylex::scan(int lvl)
             static const std::map<int, int> feid_map = {
                 {0, ID},       {1, FESPACE1}, {2, FESPACE},   {3, FESPACE3},
                 {4, FESPACES}, {5, FESPACEL}, {6, VGFESPACE},  {7, GFESPACE},
-                {8, FESPACE2D},    // fespace on a mesh2 (generic 2D mesh)
                 {40, FESPACEDS}, {30, FESPACED3}, {50, FESPACEDL}
             };
             auto it = feid_map.find(ft);

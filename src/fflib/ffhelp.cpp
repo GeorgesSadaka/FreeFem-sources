@@ -110,7 +110,7 @@ static const Polymorphic *FindPolymorphic(const string &name) {
 }
 
 // ---------------------------------------------------------------------------
-//  the signatures: FreeFEM prints the C++ types ( <N5Fem2D4MeshE> ), we print the FreeFEM types
+//  the signatures: FreeFEM prints the C++ types ( <N5Fem2D5Mesh2E> ), we print the FreeFEM types
 // ---------------------------------------------------------------------------
 static void ReplaceAll(string &s, const string &a, const string &b) {
   for (size_t i = 0; (i = s.find(a, i)) != string::npos; i += b.size( )) s.replace(i, a.size( ), b);
@@ -134,7 +134,7 @@ static string TypeName(const string &mangled) {
   while (t.size( ) && (t[t.size( ) - 1] == '*' || t[t.size( ) - 1] == '&' || t[t.size( ) - 1] == ' '))
     t.erase(t.size( ) - 1);
   static const char *const tr[][2] = {
-    {"long", "int"},     {"double", "real"},           {"Mesh", "mesh"},
+    {"long", "int"},     {"double", "real"},           {"Mesh2", "mesh"},
     {"Mesh3", "mesh3"},  {"MeshS", "meshS"},           {"MeshL", "meshL"},
     {"E_Array", "[...]"}, {"KN<double>", "real[int]"}, {"KN_<double>", "real[int]"},
     {"KN<long>", "int[int]"}, {"KN_<long>", "int[int]"}, {"KN<complex>", "complex[int]"},
@@ -148,15 +148,15 @@ static string TypeName(const string &mangled) {
   ReplaceAll(t, "(anonymous namespace)::", "");
   if (t.find("::BE") != string::npos) return "boundary elements";
   if (t.find("::Adj") != string::npos) return "adjacent elements";
-  if (t.compare(0, 18, "GlgBoundaryElement") == 0 || t == "lgBoundaryEdge") return "boundary element";
-  if (t.compare(0, 10, "GlgElement") == 0 || t == "lgElement") return "element";
-  if (t.compare(0, 9, "GlgVertex") == 0 || t == "lgVertex") return "vertex";
+  if (t.compare(0, 18, "GlgBoundaryElement") == 0) return "boundary element";
+  if (t.compare(0, 10, "GlgElement") == 0) return "element";
+  if (t.compare(0, 9, "GlgVertex") == 0) return "vertex";
   if (t == "MeshPoint") return "point";
   if (t.compare(0, 18, "newpMatrice_Creuse") == 0 || t.compare(0, 13, "SparseMat_Add") == 0) return "matrix";
   if (t.compare(0, 10, "TheCoefMat") == 0) return "real[int] (the coefficients)";
   if (t.compare(0, 10, "TheDiagMat") == 0) return "real[int] (the diagonal)";
   if (t == "Inv_KN_long") return "int[int]^-1";
-  if (t == "v_fes" || t == "v_fesL" || t == "v_fesS" || t == "v_fes3") return "fespace";// varf a; a(Vh, Vh)
+  if (t == "v_fes2d" || t == "v_fesL" || t == "v_fesS" || t == "v_fes3") return "fespace";// varf a; a(Vh, Vh)
   if (t == "vect_generic_v_fes") return "[fespace,...]";
   if (t.compare(0, 26, "Call_CompositeFormBilinear") == 0) return "matrix (blocks)";
   if (t.compare(0, 17, "Call_FormBilinear") == 0) return "matrix";

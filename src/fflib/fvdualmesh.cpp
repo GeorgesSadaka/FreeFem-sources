@@ -1491,7 +1491,7 @@ void Load_Init_fvdualmesh () {
     Dcl_Type< dualmesh * >(InitP< dualmesh >, Destroy< dualmesh >);
     zzzfff->Add("dualmesh",atype<dualmesh*>());
     zzzfff->Add("meshdual",atype<dualmesh*>());// the name of the type, as meshL, meshS, mesh3
-    zzzfff->Add("meshdual2",atype<dualmesh*>());// an alias of meshdual (the name of the transition to the generic 2D mesh)
+    zzzfff->Add("meshdual2",atype<dualmesh*>());// alias kept for scripts written during the migration
     // priority 1: before the plot of FreeFEM, which accepts all the types
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 1 >, 1 >);// plot(Thstar)
     Global.Add("plot", "(", new OneOperatorCode< PlotDualMeshN< 2 >, 1 >);// plot(Thstar, u[])
