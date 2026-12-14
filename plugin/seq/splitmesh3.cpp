@@ -33,7 +33,6 @@ using namespace std;
 using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
-#include <fem.hpp>
 #include "ff++.hpp"    // Mesh2
 #include "mesh2d_generic.hpp"    // Mesh2dTools: construction of a 2D mesh
 #include <cmath>
@@ -43,7 +42,7 @@ using namespace Fem2D;
 Mesh2 const *SplitMesh3(Stack stack, Mesh2 const *const &pTh) {
   assert(pTh);
   const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2dTools Tools;
   typedef Tools::V Vertex;
   typedef Tools::T Triangle;
   typedef Tools::B BoundaryEdge;

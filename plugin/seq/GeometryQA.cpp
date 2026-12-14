@@ -733,7 +733,7 @@ namespace mir {
   }
 
   Fem2D::Mesh2 *Triangulation::export_to_Mesh2( ) const {
-    typedef Mesh2dTools< Fem2D::Mesh2 > Tools;
+    typedef Mesh2dTools Tools;
     typedef Tools::T FFT;
     typedef Tools::V FFV;
     using Fem2D::R2;
@@ -911,7 +911,7 @@ namespace mir {
       for (int j = 0; j < 3; ++j) {
         int ip;
         int jp = j;
-        ip = Mesh2dTools< Fem2D::Mesh2 >::adj(Th, i, jp);    // i itself on the boundary
+        ip = Mesh2dTools::adj(Th, i, jp);    // i itself on the boundary
 #ifdef _FLAGGED_BOUNDARY_
         Edge *const sister = (i == ip) ? NULL : &edges[3 * ip + jp];
         const int ui = Th(i, (j + 1) % 3), vi = Th(i, (j + 2) % 3);

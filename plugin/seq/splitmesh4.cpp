@@ -36,7 +36,6 @@ using namespace std;
 #include "ff++.hpp"
 #include "AFunction_ext.hpp"    // [[file:../src/fflib/AFunction_ext.hpp]]
 #include "msh3.hpp"
-#include <fem.hpp>
 #include <cmath>
 
 using namespace Fem2D;

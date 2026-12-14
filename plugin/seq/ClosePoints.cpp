@@ -820,7 +820,7 @@ KN< long > *CloseTo(Stack stack, double const &eps, Transpose< KNM< double > * >
 
 template< bool inv >
 KN< long > *CloseTo(Stack stack, double const &eps, Mesh2 const *const &pTh, KNM< double > *const &pq) {
-  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2dTools Tools;
   ffassert(pTh && pq);
   const Mesh2 &Th = *pTh;
   const KNM< double > Q = *pq;
@@ -1162,7 +1162,7 @@ int WalkInTriangle(const Mesh2 &Th, int it, double *lambda, R2 PF) {
     if (l[0] < eps && lambda[0] != l[0]) neg[k++] = 0;
     if (l[1] < eps && lambda[1] != l[1]) neg[k++] = 1;
     if (l[2] < eps && lambda[2] != l[2]) neg[k++] = 2;
-    R eps1 = Mesh2dTools< Mesh2 >::area(T) * 1.e-5;
+    R eps1 = Mesh2dTools::area(T) * 1.e-5;
 
     if (k == 2)    // 2
     {
@@ -1202,7 +1202,7 @@ int WalkInTriangle(const Mesh2 &Th, int it, double *lambda, R2 PF) {
   if (lambda[2] < 0) lambda[jj] += lambda[2], lambda[2] = 0;
   return kk;
 }
-const Mesh2dTools< Mesh2 >::B *Cut(const Mesh2 &Th, R2 P, R2 &PF) {
+const Mesh2dTools::B *Cut(const Mesh2 &Th, R2 P, R2 &PF) {
   R2 PHat;
   bool outside;
   R l[3];
@@ -1220,7 +1220,7 @@ const Mesh2dTools< Mesh2 >::B *Cut(const Mesh2 &Th, R2 P, R2 &PF) {
     if (itt == it || itt < 0) {
       PF = Th[it](R2(l + 1));    // point de sortie
       int i1 = Th(it, (jj + 1) % 3), i2 = Th(it, (jj + 2) % 3);
-      return Mesh2dTools< Mesh2 >::boundaryEdge(Th, i1, i2);
+      return Mesh2dTools::boundaryEdge(Th, i1, i2);
     }
     it = itt;
     l[j] = 0;
@@ -1241,7 +1241,7 @@ long BorderIntersect(Mesh2 const *const &pTh, KN_< double > const &IX, KN_< doub
   for (int i = 0; i < np; ++i) {
     R2 P(IX[i], IY[i]);
     R2 Q(OX[i], OY[i]);
-    const Mesh2dTools< Mesh2 >::B *e = Cut(Th, P, Q);
+    const Mesh2dTools::B *e = Cut(Th, P, Q);
 
     if (e) {
       L[i] = e->lab;

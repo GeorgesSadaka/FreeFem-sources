@@ -40,7 +40,6 @@ using namespace std;
 using namespace std;
 #include "rgraph.hpp"
 #include "RNM.hpp"
-#include <fem.hpp>
 #include "ff++.hpp"    // Mesh2
 #include "mesh2d_generic.hpp"    // Mesh2dTools, BuildMesh2d, BoundaryEdgeMap
 #include <cmath>
@@ -86,7 +85,7 @@ Mesh2 const *SplitMesh6New(Stack stack, Mesh2 const *const &pTh,int flags) {
     if(verbosity>1)
          cout << "SplitMesh6New "<<flags <<endl;
   const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2dTools Tools;
   using Fem2D::R2;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
@@ -137,7 +136,7 @@ Mesh2 const *SplitMesh6New(Stack stack, Mesh2 const *const &pTh,int flags) {
   }
 
   // generation des milieux des cote
-  BoundaryEdgeMap< Mesh2 > bem(Th);    // the boundary edge of two vertices
+  BoundaryEdgeMap bem(Th);    // the boundary edge of two vertices
   int nn = 0;
 
   for (int k = 0; k < nbt; ++k) {
@@ -205,7 +204,7 @@ Mesh2 const *SplitMesh6New(Stack stack, Mesh2 const *const &pTh,int flags) {
   }
 
   // generation du maillage a partir des tableaux, renumerote (Gibbs)
-  Mesh2 *m = BuildMesh2d< Mesh2 >(xy, vlab, tri, tlab, edge, elab, true);
+  Mesh2 *m = BuildMesh2d(xy, vlab, tri, tlab, edge, elab, true);
   Add2StackOfPtr2FreeRC(stack, m);
   return m;
 }

@@ -1,6 +1,6 @@
 plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
 
-  Objects: a mesh (mesh, mesh2, mesh3, meshS, meshL), a finite element
+  Objects: a mesh (mesh, mesh3, meshS, meshL), a finite element
   function u, a vector field [ux,uy] or [ux,uy,uz], a curve [x,y] (real[int]
   arrays).
 

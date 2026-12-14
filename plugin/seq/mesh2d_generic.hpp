@@ -1,9 +1,7 @@
 // mesh2d_generic.hpp
 // Small tools of the plugins working on the 2D mesh (Fem2D::Mesh2 on GenericMesh, language type mesh):
-// Mesh2dTools< Fem2D::Mesh2 > (adjacency on the boundary, construction of the triangles and boundary edges, boundary
-// edge of two vertices), BuildMesh2d (a mesh from plain arrays, with the Gibbs renumbering), BoundaryEdgeMap.
-// Mesh2dTools was a trait with a second specialization for the old 2D mesh, now deleted; it is kept
-// as a template (one specialization) because the plugins written on it are templates on the mesh type.
+// Mesh2dTools (adjacency on the boundary, construction of the triangles and boundary edges, boundary edge of two
+// vertices), BuildMesh2d (a mesh from plain arrays, with the Gibbs renumbering), BoundaryEdgeMap.
 #ifndef MESH2D_GENERIC_HPP_
 #define MESH2D_GENERIC_HPP_
 
@@ -12,12 +10,8 @@
 #include <vector>
 #include <iostream>
 
-template< class MMesh2 >
-struct Mesh2dTools;
-
 // ---- 2D mesh --------------------------------------------------------------------------------------------
-template<>
-struct Mesh2dTools< Fem2D::Mesh2 > {
+struct Mesh2dTools {
   typedef Fem2D::Mesh2::Vertex V;
   typedef Fem2D::Mesh2::Element T;
   typedef Fem2D::Mesh2::BorderElement B;
@@ -36,7 +30,7 @@ struct Mesh2dTools< Fem2D::Mesh2 > {
   static void setT(T &t, V *v, int i0, int i1, int i2, int lab) {
     int iv[3] = {i0, i1, i2};
     t.set(v, iv, lab);
-    ffassert(t.mesure( ) > 0);    // as the triangles of the old 2D mesh
+    ffassert(t.mesure( ) > 0);
   }
   static void setB(B &b, V *v, int i0, int i1, int lab) {
     int iv[2] = {i0, i1};
@@ -60,19 +54,18 @@ struct Mesh2dTools< Fem2D::Mesh2 > {
 // old 2D mesh (gibbs.cpp) for triangles given by vertex numbers (tri[3*k+j]).
 
 // A 2D mesh given by plain arrays (vertices x, y, label; triangles tri[3*k+j], region; boundary edges
-// edge[2*e+j], label): the mesh MMesh2 (ready for the language) with or without the Gibbs renumbering of the
+// edge[2*e+j], label): the mesh (ready for the language) with or without the Gibbs renumbering of the
 // vertices.  The numbering of the triangles and of the boundary edges is kept.
-template< class MMesh2 >
-inline MMesh2 *BuildMesh2d(const std::vector< double > &xy, const std::vector< int > &vlab, const std::vector< int > &tri,
-                           const std::vector< int > &tlab, const std::vector< int > &edge, const std::vector< int > &elab,
-                           bool renum) {
-  typedef Mesh2dTools< MMesh2 > Tools;
+inline Fem2D::Mesh2 *BuildMesh2d(const std::vector< double > &xy, const std::vector< int > &vlab, const std::vector< int > &tri,
+                                const std::vector< int > &tlab, const std::vector< int > &edge, const std::vector< int > &elab,
+                                bool renum) {
+  typedef Mesh2dTools Tools;
   int nv = vlab.size( ), nt = tlab.size( ), nbe = elab.size( );
   std::vector< long > r;
   bool renumbered = renum && nv && nt && GibbsRenumbering2d(nv, nt, &tri[0], r);
-  typename Tools::V *v = new typename Tools::V[nv];
-  typename Tools::T *t = new typename Tools::T[nt];
-  typename Tools::B *b = new typename Tools::B[nbe];
+  Tools::V *v = new Tools::V[nv];
+  Tools::T *t = new Tools::T[nt];
+  Tools::B *b = new Tools::B[nbe];
   for (int i = 0; i < nv; ++i) {
     int j = renumbered ? r[i] : i;
     v[j].x = xy[2 * i];
@@ -87,22 +80,15 @@ inline MMesh2 *BuildMesh2d(const std::vector< double > &xy, const std::vector< i
   return Tools::build(nv, nt, nbe, v, t, b);
 }
 
-// number of boundary edges of a 2D mesh
-template< class MMesh2 >
-inline int NbBE2d(const MMesh2 &Th) {
-  return Mesh2dTools< MMesh2 >::nbe(Th);
-}
-
 // the boundary edge of two vertices, for many calls (a map built once)
-template< class MMesh2 >
 class BoundaryEdgeMap {
-  typedef typename Mesh2dTools< MMesh2 >::B B;
-  const MMesh2 &Th;
+  typedef Mesh2dTools::B B;
+  const Fem2D::Mesh2 &Th;
   std::map< std::pair< int, int >, int > m;
 
  public:
-  BoundaryEdgeMap(const MMesh2 &TTh) : Th(TTh) {
-    for (int e = 0; e < NbBE2d(Th); ++e) {
+  BoundaryEdgeMap(const Fem2D::Mesh2 &TTh) : Th(TTh) {
+    for (int e = 0; e < Th.nbe; ++e) {
       int a = Th(Th.be(e)[0]), c = Th(Th.be(e)[1]);
       m[a < c ? std::make_pair(a, c) : std::make_pair(c, a)] = e;
     }

@@ -596,7 +596,6 @@ public:
     int periodNormalT;
     double echelle;
     double ArrowSize;
-    vector<Mesh *> Ths;
     vector<Mesh2 *> Ths2;
     vector<Mesh3 *> Ths3;
     vector<MeshS *> ThsS;
@@ -637,8 +636,6 @@ public:
             if(*i) delete *i;
         //  the meshes: destroy (the reference counter), not delete: a mesh may be shared with the next plots (the
         //  same mesh kept by ffMeshReadCached, or sent as the one of the previous plot: increment)
-        for (vector<Mesh *>::iterator i= Ths.begin();i != Ths.end(); ++i)
-            if(*i) (*i)->destroy();
         for (vector<Mesh2 *>::iterator i= Ths2.begin();i != Ths2.end(); ++i)
             if(*i) (*i)->destroy();
         for (vector<Mesh3 *>::iterator i= Ths3.begin();i != Ths3.end(); ++i)

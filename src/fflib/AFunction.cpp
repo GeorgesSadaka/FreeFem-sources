@@ -232,17 +232,17 @@ static void ff_nestedCleanup(Block *father)
 // panel. Values only for int/real/bool/complex: reading a mesh or fespace
 // that has not been constructed yet would dereference garbage.
 // FreeFEM prints a type as its C++ typeid name in angle brackets (libc++
-// mangling), e.g. <PPKN5Fem2D4MeshE>. Translate the ones a script can declare.
+// mangling), e.g. <PPKN5Fem2D5Mesh2E>. Translate the ones a script can declare.
 static string ffFriendlyType(const string &printed)
 {
   string t=printed;
   if (t.size()>=2 && t[0]=='<' && t[t.size()-1]=='>') t=t.substr(1,t.size()-2);
   static const char *tab[][2] = {
-    {"PPKN5Fem2D4MeshE","meshold"}, {"PPKN5Fem2D5Mesh2E","mesh"}, {"PPKN5Fem2D5Mesh3E","mesh3"},
-    {"2KNIPKN5Fem2D4MeshEE","mesh[int]"}, {"2KNIPKN5Fem2D5Mesh3EE","mesh3[int]"},
-    {"PP5v_fes","fespace"},
-    {"NSt3__14pairIP6FEbaseId5v_fesEiEE","fe function"},
-    {"NSt3__14pairIP11FEbaseArrayId5v_fesEiEE","fe function array"},
+    {"PPKN5Fem2D5Mesh2E","mesh"}, {"PPKN5Fem2D5Mesh3E","mesh3"},
+    {"2KNIPKN5Fem2D5Mesh2EE","mesh[int]"}, {"2KNIPKN5Fem2D5Mesh3EE","mesh3[int]"},
+    {"PP7v_fes2d","fespace"},
+    {"NSt3__14pairIP6FEbaseId7v_fes2dEiEE","fe function"},
+    {"NSt3__14pairIP11FEbaseArrayId7v_fes2dEiEE","fe function array"},
     {"P2KNIdE","real[int]"}, {"P2KNIlE","int[int]"}, {"P2KNINSt3__17complexIdEEE","complex[int]"},
     {"P3KNMIdE","real[int,int]"}, {"P3KNMIlE","int[int,int]"}, {"P3KNMINSt3__17complexIdEEE","complex[int,int]"},
     {"14Matrice_CreuseIdE","matrix"}, {"14Matrice_CreuseINSt3__17complexIdEEE","complex matrix"},

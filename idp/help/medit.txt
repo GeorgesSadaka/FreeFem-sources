@@ -1,5 +1,5 @@
 medit("names", Th, sol1, sol2, ..., parameters) : draws in the ffmedit window
-  (load "medit"). Th: a mesh, mesh2, mesh3, meshS or meshL.
+  (load "medit"). Th: a mesh, mesh3, meshS or meshL.
 
   "names": one name per solution, separated by spaces. The 1D graph
   options go after a vertical bar:

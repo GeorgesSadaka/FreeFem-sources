@@ -1494,7 +1494,7 @@ basicAC_F0::name_and_type PopenMeditMesh_Op::name_param[] = {{"order", &typeid(l
                                                              {"bb", &typeid(E_Array)},
                                                              {"comm", &typeid(void *)}};
 AnyType PopenMeditMesh_Op::operator( )(Stack stack) const {
-  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2dTools Tools;
   typedef Mesh2::Vertex MVertex;
   typedef Mesh2::Element MTriangle;
   typedef Mesh2::BorderElement MBorderElement;

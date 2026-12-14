@@ -140,7 +140,7 @@ template<class ffmesh> int MMG5_pMesh_to_ffmesh(const MMG5_pMesh&, ffmesh *&);
 
 template<>
 int MMG5_pMesh_to_ffmesh<Mesh2>(const MMG5_pMesh& mesh, Mesh2 *&T_TH) {
-    typedef Mesh2dTools< Mesh2 > Tools;
+    typedef Mesh2dTools Tools;
     int ier;
 
     int nVertices   = 0;

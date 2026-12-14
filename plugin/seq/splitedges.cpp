@@ -36,7 +36,7 @@ const Mesh2 *Split_Edges(Stack stack, Mesh2 const *const &pTh, long *dK) {
 
   assert(pTh);
   const Mesh2 &Th(*pTh);    // le maillage d'origne a decoupe
-  typedef Mesh2dTools< Mesh2 > Tools;
+  typedef Mesh2dTools Tools;
   typedef Tools::V Vertex;
   typedef Tools::T Triangle;
   typedef Tools::B BoundaryEdge;
@@ -50,7 +50,7 @@ const Mesh2 *Split_Edges(Stack stack, Mesh2 const *const &pTh, long *dK) {
       if (dK[k] & (1 << e)) {
         nbtn++;
         int ee(e), kk;
-        kk = Mesh2dTools< Mesh2 >::adj(Th, k, ee);    // k itself on the boundary
+        kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
         if (kk <= k) {
           nbvn++;
         }
@@ -96,7 +96,7 @@ const Mesh2 *Split_Edges(Stack stack, Mesh2 const *const &pTh, long *dK) {
     for (int e = 0; e < 3; ++e) {
       if (dK[k] & (1 << e)) {
         int ee(e), kk;
-        kk = Mesh2dTools< Mesh2 >::adj(Th, k, ee);    // k itself on the boundary
+        kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
         if (kk <= k) {
           const Mesh2::Element &K = Th[k];
           int i0 = (e + 1) % 3;
@@ -268,7 +268,7 @@ AnyType SplitEdges::operator( )(Stack stack) const {
       }
 
       int ee(e), kk;
-      kk = Mesh2dTools< Mesh2 >::adj(Th, k, ee);    // k itself on the boundary
+      kk = Mesh2dTools::adj(Th, k, ee);    // k itself on the boundary
       if ((kk < k) && (kk >= 0)) {
         bool bee = dK[kk] & (1 << ee);
         if (bee != be) {

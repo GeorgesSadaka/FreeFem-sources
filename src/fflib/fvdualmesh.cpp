@@ -1618,10 +1618,3 @@ void Load_Init_fvdualmesh () {
     Global.Add("dualmeshNbdryvert", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_Nbdryvert));
     Global.Add("dualmeshmidedge", "(", new OneOperator2_<double, KN<double> * const, dualmesh * const>  (Dual_Mesh_Midedge));
 }
-
-// OLD-KERNEL (transition): link stubs, to delete together with the lines of lgfem.cpp which still declare and use
-// these three symbols for the old 2D mesh (extern P0dualFE2 and DualP0(const TypeOfFE *), IsDualSubP0(const Mesh *, ...),
-// DualPlotP0(..., const Mesh *, ...)).  No dual mesh is on an old 2D mesh any more: P0 stays P0, nothing is plotted.
-const Fem2D::TypeOfFE *P0dualFE2 = &Fem2D::P0Lagrange;
-bool IsDualSubP0(const Fem2D::Mesh *, long) { return false; }
-bool DualPlotP0(PlotStream &, const Fem2D::Mesh *, const KN_< double > &) { return false; }
