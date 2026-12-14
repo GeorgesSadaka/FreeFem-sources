@@ -53,6 +53,9 @@ jobs:
 
       - name: Install package
         run: |
+          # the Microsoft package repository of the runner image is not needed and sometimes refused (403):
+          # it would make the update fail
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
           sudo apt-get install -y ./FreeFEM-${{ needs.extract_version.outputs.ff_version }}-amd64-ubuntu${{ matrix.version }}.deb
 

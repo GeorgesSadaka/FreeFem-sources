@@ -35,6 +35,9 @@ jobs:
 
       - name: Install
         run: |
+          # the Microsoft package repository of the runner image is not needed and sometimes refused (403):
+          # it would make the update fail
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt update
           sudo apt install gcc g++ gfortran m4 patch \
             git libblas-dev liblapack-dev libhdf5-dev libgsl-dev flex bison \
