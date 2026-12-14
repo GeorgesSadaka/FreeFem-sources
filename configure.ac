@@ -2578,6 +2578,39 @@ else
   AC_SUBST(PARMETIS_CORE_CPPFLAGS, "")
 fi
 
+# METIS for the kernel (native distributed meshes, src/fflib/distributeMesh.cpp): from the system, from PETSc
+# or from 3rdparty (then only once it is built, as for ParMETIS above)
+if test \( "$ff_metis_" = yes -o -n "$ff_where_lib_metis" \) -a "$enable_metis" != no; then
+  if test -n "$TOOL_COMPILE_metis"; then
+    ff_METIS_LIB_CORE="-L$ac_pwd/3rdparty/lib -lmetis"
+    ff_METIS_INC_CORE="-I$ac_pwd/3rdparty/include"
+  else
+    ff_METIS_LIB_CORE="${ff_where_lib_metis:--lmetis}"
+    ff_METIS_INC_CORE="$ff_where_inc_metis"
+  fi
+  ff_save_CPPFLAGS="$CPPFLAGS"; ff_save_LIBS="$LIBS"
+  CPPFLAGS="$CPPFLAGS $ff_METIS_INC_CORE"; LIBS="$ff_METIS_LIB_CORE $LIBS"
+  AC_LANG_PUSH([C++])
+  AC_MSG_CHECKING([for METIS usable by the kernel])
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <metis.h>]],
+                                  [[idx_t n = 0, c = 1, p = 2, cut, *e = 0;
+                                    METIS_PartMeshDual(&n, &n, e, e, 0, 0, &c, &p, 0, 0, &cut, e, e);]])],
+                 [ff_metis_core_=yes], [ff_metis_core_=no])
+  AC_MSG_RESULT([$ff_metis_core_])
+  AC_LANG_POP([C++])
+  CPPFLAGS="$ff_save_CPPFLAGS"; LIBS="$ff_save_LIBS"
+else
+  ff_metis_core_=no
+fi
+
+if test "$ff_metis_core_" = yes; then
+  AC_SUBST(METIS_CORE_LIBS, "$ff_METIS_LIB_CORE")
+  AC_SUBST(METIS_CORE_CPPFLAGS, "-DFF_WITH_METIS $ff_METIS_INC_CORE")
+else
+  AC_SUBST(METIS_CORE_LIBS, "")
+  AC_SUBST(METIS_CORE_CPPFLAGS, "")
+fi
+
 
 AC_SUBST(DOWNLOADCOMPILE,$DOWNLOADCOMPILE)
 AM_CONDITIONAL([DOWNLOAD], [test "$enable_download" = yes])
@@ -2791,6 +2824,7 @@ if test "$enable_summary" = yes; then
   AC_MSG_NOTICE([ - IPOPT: $ff_ipopt_])
   AC_MSG_NOTICE([ - LIBSEQ: $ff_libseq_ok])
   AC_MSG_NOTICE([ - METIS: $ff_metis_])
+  AC_MSG_NOTICE([ - METIS_CORE: $ff_metis_core_])
   AC_MSG_NOTICE([ - MKL: $ff_mkl])
   AC_MSG_NOTICE([ - MMG3D: $ff_mmg3d_ok])
   AC_MSG_NOTICE([ - MMG: $ff_mmg_])

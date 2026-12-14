@@ -46,11 +46,11 @@ ffglut_LIBS =
 
 FreeFem___nw_SOURCES = ../Graphics/sansrgraph.cpp ../mpi/parallelempi-empty.cpp ../fflib/ffapi.cpp ../fflib/compositeFESpace.cpp ../fflib/distributeMesh.cpp ../fflib/transferInterpolate.cpp
 FreeFem___SOURCES = ../Graphics/sansrgraph.cpp ../mpi/parallelempi-empty.cpp ../fflib/ffapi.cpp ../fflib/compositeFESpace.cpp ../fflib/distributeMesh.cpp ../fflib/transferInterpolate.cpp
-FreeFem___LDADD = ../lglib/liblg.a ../fflib/libff.a  @UMFPACKLIBS@ @ARPACKLIBS@ @BLASLIBS@ @FF_LIBS@ @FF_ZLIB@ @SCOTCH_CORE_LIBS@
-FreeFem___nw_LDADD = ../lglib/liblg.a ../fflib/libff.a  @UMFPACKLIBS@ @ARPACKLIBS@ @BLASLIBS@ @FF_LIBS@ @FF_ZLIB@ @SCOTCH_CORE_LIBS@
+FreeFem___LDADD = ../lglib/liblg.a ../fflib/libff.a  @UMFPACKLIBS@ @ARPACKLIBS@ @BLASLIBS@ @FF_LIBS@ @FF_ZLIB@ @SCOTCH_CORE_LIBS@ @METIS_CORE_LIBS@
+FreeFem___nw_LDADD = ../lglib/liblg.a ../fflib/libff.a  @UMFPACKLIBS@ @ARPACKLIBS@ @BLASLIBS@ @FF_LIBS@ @FF_ZLIB@ @SCOTCH_CORE_LIBS@ @METIS_CORE_LIBS@
 FreeFem___nw_DEPENDENCIES = ../fflib/libff.a ../lglib/liblg.a
 FreeFem___DEPENDENCIES = ../fflib/libff.a ../lglib/liblg.a
 
 #LDADD = ../lglib/liblg.a ../fflib/libff.a 
 
-AM_CPPFLAGS = -I$(srcdir)/../fflib -I$(srcdir)/../Graphics -I$(srcdir)/../.. -I$(srcdir)/../femlib -I$(srcdir)/../bamglib $(UMFPACK_CPPFLAGS) $(SCOTCH_CORE_CPPFLAGS)
+AM_CPPFLAGS = -I$(srcdir)/../fflib -I$(srcdir)/../Graphics -I$(srcdir)/../.. -I$(srcdir)/../femlib -I$(srcdir)/../bamglib $(UMFPACK_CPPFLAGS) $(SCOTCH_CORE_CPPFLAGS) $(METIS_CORE_CPPFLAGS)
