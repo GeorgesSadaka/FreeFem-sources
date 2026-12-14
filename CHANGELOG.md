@@ -22,6 +22,15 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Changed
+- the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
+- `mesh2`, `meshdual2` and `readmesh2` are aliases of `mesh`, `meshdual` and `readmesh`
+- version 4.18
+
+### Fixed
+- bamg: the reference numbers of the vertices on geometry vertices are initialised (`buildmesh` from a geometry file, `adaptmesh`)
+- `gluemesh` with `eps=0` keeps the boundary labels, `eps=` is read as a real; `splitmesh` next to a clockwise hole; `binside=` of `intalledges`
+
 ### Added
 - FreeVol, finite volumes in the kernel (no load): `fvscheme`, `fluxupdate`, `resetfvscheme` on the primal mesh
   (cell centered, P0) and on the dual mesh (vertex centered, `eq="...dm"`), order 1 and 2 with limiters, periodic

@@ -111,5 +111,5 @@ From a Powershell (note the '\' instead of '/' in paths):
 
 ```shell
 cd C:\msys64\ucrt64\bin
-& "C:\Program Files\Microsoft MPI\Bin\mpiexec.exe" -n 4 .\FreeFem++-mpi.exe ..\share\FreeFEM\4.17\examples\mpi\MUMPS.edp
+& "C:\Program Files\Microsoft MPI\Bin\mpiexec.exe" -n 4 .\FreeFem++-mpi.exe ..\share\FreeFEM\4.18\examples\mpi\MUMPS.edp
 ```
