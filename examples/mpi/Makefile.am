@@ -37,12 +37,12 @@ TESTS_MPI_METIS = DDM-Schwarz-Lame-2d.edp \
 	DDM-Schwarz-Lap-3d.edp \
 	DDM-Schwarz-Stokes-2d.edp \
 	MPIGMRES2D.edp \
-	MPIGMRES3D.edp \
-	test_distribute_scatter.edp
+	MPIGMRES3D.edp
 
-# distributed 2D mesh (Dmesh2); not on Windows, where the native distributed meshes are built in libff.dll without
-# MPI (one process): Dmesh2 alone, and with the solvers of PETSc
-TESTS_MPI_METIS_DMESH2 = test_distribute2d.edp \
+# native distributed meshes (Dmesh3, DmeshS, DmeshL, Dmesh2); not on Windows, where they are built in libff.dll
+# without MPI (one process): alone, and with the solvers of PETSc
+TESTS_MPI_METIS_DMESH2 = test_distribute_scatter.edp \
+	test_distribute2d.edp \
 	test_interpolationDMeshes2d.edp \
 	test_plotDistributed2d.edp
 
