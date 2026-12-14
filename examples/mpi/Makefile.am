@@ -39,8 +39,8 @@ TESTS_MPI_METIS = DDM-Schwarz-Lame-2d.edp \
 	MPIGMRES2D.edp \
 	MPIGMRES3D.edp
 
-# native distributed meshes (Dmesh3, DmeshS, DmeshL, Dmesh2); not on Windows, where they are built in libff.dll
-# without MPI (one process): alone, and with the solvers of PETSc
+# native distributed meshes (Dmesh3, DmeshS, DmeshL, Dmesh2): alone, and with the solvers of PETSc
+# (on Windows, FreeFem++-mpi.exe registers its MPI distributed layer in libff.dll: FF_DIST_HOOKS)
 TESTS_MPI_METIS_DMESH2 = test_distribute_scatter.edp \
 	test_distribute2d.edp \
 	test_interpolationDMeshes2d.edp \
@@ -80,12 +80,10 @@ if PARMMG
 CONDITIONAL_MPI_METIS_PARMMG = $(TESTS_MPI_METIS_PARMMG)
 endif PARMMG
 
-if !FFCS_WINDOWS
 CONDITIONAL_MPI_METIS_DMESH2 = $(TESTS_MPI_METIS_DMESH2)
 if PETSC
 CONDITIONAL_MPI_METIS_PETSC = $(TESTS_MPI_METIS_PETSC)
 endif PETSC
-endif !FFCS_WINDOWS
 endif METIS
 
 if MUMPS

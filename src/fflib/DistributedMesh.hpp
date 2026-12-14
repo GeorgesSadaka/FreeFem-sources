@@ -234,3 +234,56 @@ int bcastInt(int v, int root, pcommworld comm);
 // Rassemble sur root le tampon de chaque rang : all[r] sur root, vide ailleurs. Collectif.
 void gatherPlotBuffers(const std::vector<char>& mine, int root, pcommworld comm,
                        std::vector<std::vector<char>>& all);
+
+// Hooks of the distributed layer (Windows)
+// On Windows every executable shares one libff.dll, compiled without PARALLELE: its copies of
+// distributeMesh.cpp and transferInterpolate.cpp are the sequential ones. FreeFem++-mpi.exe links its
+// own PARALLELE copies (as on Unix) and, at static initialization, stores their addresses in a table of
+// libff.dll (ffDistSetHook, defined in global.cpp); the sequential entry points below forward to them
+// (FF_DIST_FORWARD), so the calls made inside libff.dll and by the plugins reach the MPI versions.
+// Without registration (FreeFem++.exe, FreeFem++-nw.exe, bamg.exe...) the sequential code runs.
+// On the other systems FF_DIST_HOOKS is not defined and nothing changes.
+#if defined(_WIN32) && !defined(FF_DIST_HOOKS)
+#define FF_DIST_HOOKS
+#endif
+
+#ifdef FF_DIST_HOOKS
+#include <type_traits>
+#define FF_DIST_HOOKS_MAX 64   // size of the table in global.cpp
+enum FFDistHookId {
+  FFH_commRank, FFH_commSize, FFH_commIsNull, FFH_sameComm, FFH_plotRoot, FFH_distributedError,
+  FFH_duplicateComm, FFH_releaseComm, FFH_checkPartitionMethod, FFH_detectDistributionMode,
+  FFH_agreeOnStatus, FFH_sendPartition, FFH_recvPartition, FFH_bcastInt, FFH_gatherPlotBuffers,
+  FFH_distributedDofNumbering, FFH_checkPartitionOfUnity, FFH_checkIntersectionSymmetry,
+  FFH_checkPartitionConsistency,
+  FFH_distributedReduce,                                              // + ffDistRIndex<R>()
+  FFH_computeGlobalPartition = FFH_distributedReduce + 2,             // + ffDistMeshIndex<Mesh>()
+  FFH_sendMesh = FFH_computeGlobalPartition + 4,                      // + ffDistMeshIndex<Mesh>()
+  FFH_recvMesh = FFH_sendMesh + 4,                                    // + ffDistMeshIndex<Mesh>()
+  FFH_registerTransferInterpolateOps = FFH_recvMesh + 4,              // + ffDistMeshIndex<Mesh>()
+  FFH_newAssignFEDistributed = FFH_registerTransferInterpolateOps + 4, // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
+  FFH_N = FFH_newAssignFEDistributed + 8
+};
+static_assert(FFH_N <= FF_DIST_HOOKS_MAX, "FF_DIST_HOOKS_MAX too small");
+
+template<class Mesh> constexpr int ffDistMeshIndex() {
+  return std::is_same<Mesh, Mesh3>::value ? 0 : std::is_same<Mesh, MeshS>::value ? 1
+       : std::is_same<Mesh, MeshL>::value ? 2 : 3;
+}
+template<class R> constexpr int ffDistRIndex() { return std::is_same<R, double>::value ? 0 : 1; }
+
+typedef void (*FFDistFn)();
+void ffDistSetHook(int id, FFDistFn f);   // global.cpp
+FFDistFn ffDistGetHook(int id);           // global.cpp
+template<class F> inline void ffDistSet(int id, F f) { ffDistSetHook(id, reinterpret_cast<FFDistFn>(f)); }
+template<class F> inline F ffDistGet(int id) { return reinterpret_cast<F>(ffDistGetHook(id)); }
+#endif
+
+// First statement of a sequential entry point: call the registered MPI version if there is one.
+#if defined(FF_DIST_HOOKS) && !defined(PARALLELE)
+#define FF_DIST_FORWARD_T(id, F, ...) \
+  do { if (F ffdist_h_ = ffDistGet<F>(id)) return ffdist_h_(__VA_ARGS__); } while (0)
+#else
+#define FF_DIST_FORWARD_T(id, F, ...) do {} while (0)
+#endif
+#define FF_DIST_FORWARD(id, fn, ...) FF_DIST_FORWARD_T(id, decltype(&fn), __VA_ARGS__)

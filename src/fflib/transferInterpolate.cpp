@@ -1640,6 +1640,8 @@ public:
 
 template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, Expression src) {
+    typedef Expression (*Self)(Expression, Expression);
+    FF_DIST_FORWARD_T(FFH_newAssignFEDistributed + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>(), Self, dst, src);
     return new E_assignFEDistributed<Mesh, R>(dst, src);
 }
 
@@ -1665,6 +1667,7 @@ static void registerTransferGlobals() {
 
 template<class Mesh>
 void registerTransferInterpolateOps() {
+    FF_DIST_FORWARD(FFH_registerTransferInterpolateOps + ffDistMeshIndex<Mesh>(), registerTransferInterpolateOps<Mesh>);
     registerTransferGlobals();
     typedef const DistributedMesh<Mesh>** DMP;
     Global.Add("overlapRankPairs", "(",
@@ -1721,3 +1724,22 @@ template void registerTransferInterpolateOps<Mesh3>();
 template void registerTransferInterpolateOps<MeshS>();
 template void registerTransferInterpolateOps<MeshL>();
 template void registerTransferInterpolateOps<Mesh2>();
+
+#if defined(FF_DIST_HOOKS) && defined(PARALLELE)
+// FreeFem++-mpi.exe: store the MPI versions of this file in the hook table of libff.dll
+// (see FF_DIST_HOOKS in DistributedMesh.hpp), at static initialization, before main.
+template<class Mesh> static void ffDistRegisterTransfer() {
+  const int m = ffDistMeshIndex<Mesh>();
+  ffDistSet(FFH_registerTransferInterpolateOps + m, &registerTransferInterpolateOps<Mesh>);
+  ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<double>(), &newAssignFEDistributed<Mesh, double>);
+  ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<Complex>(), &newAssignFEDistributed<Mesh, Complex>);
+}
+static struct FFDistRegisterTransferInterpolate {
+  FFDistRegisterTransferInterpolate() {
+    ffDistRegisterTransfer<Mesh3>();
+    ffDistRegisterTransfer<MeshS>();
+    ffDistRegisterTransfer<MeshL>();
+    ffDistRegisterTransfer<Mesh2>();
+  }
+} ffDistRegisterTransferInterpolate;
+#endif

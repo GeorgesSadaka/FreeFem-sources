@@ -41,10 +41,10 @@ bool sameComm(pcommworld a, pcommworld b) {
   return r == MPI_IDENT || r == MPI_CONGRUENT;
 }
 #else
-int commRank(pcommworld) { return 0; }
-int commSize(pcommworld) { return 1; }
-bool commIsNull(pcommworld) { return false; }
-bool sameComm(pcommworld, pcommworld) { return true; }
+int commRank(pcommworld c) { FF_DIST_FORWARD(FFH_commRank, commRank, c); return 0; }
+int commSize(pcommworld c) { FF_DIST_FORWARD(FFH_commSize, commSize, c); return 1; }
+bool commIsNull(pcommworld c) { FF_DIST_FORWARD(FFH_commIsNull, commIsNull, c); return false; }
+bool sameComm(pcommworld a, pcommworld b) { FF_DIST_FORWARD(FFH_sameComm, sameComm, a, b); return true; }
 #endif
 
 #ifdef PARALLELE
@@ -61,13 +61,14 @@ int plotRoot(pcommworld c) {
 // Vrai si le rang 0 du monde appartient a comm.
 static bool worldRootIn(pcommworld c) { return plotRoot(c) >= 0; }
 #else
-int plotRoot(pcommworld) { return 0; }
+int plotRoot(pcommworld c) { FF_DIST_FORWARD(FFH_plotRoot, plotRoot, c); return 0; }
 static bool worldRootIn(pcommworld) { return true; }
 #endif
 
 // Erreur COLLECTIVE sur comm. Le constructeur d'Error n'affiche le message que sur
 // le rang 0 du monde : s'il n'est pas dans comm, le rang 0 de comm l'affiche.
 void distributedError(pcommworld comm, const char* msg) {
+  FF_DIST_FORWARD(FFH_distributedError, distributedError, comm, msg);
   if (commRank(comm) == 0 && !worldRootIn(comm))
     cerr << "[rank " << mpirank << "] " << msg << endl;
   ExecError(msg);
@@ -99,12 +100,14 @@ void releaseComm(pcommworld c) {
   delete p;
 }
 #else
-pcommworld duplicateComm(pcommworld) { return nullptr; }
-void releaseComm(pcommworld) {}
+pcommworld duplicateComm(pcommworld c) { FF_DIST_FORWARD(FFH_duplicateComm, duplicateComm, c); return nullptr; }
+void releaseComm(pcommworld c) { FF_DIST_FORWARD(FFH_releaseComm, releaseComm, c); }
 #endif
 
 template<class Mesh>
 int computeGlobalPartition(const Mesh &Th, KN<int> &part, const std::string &method, pcommworld comm, bool broadcast, int nWorkers){
+    FF_DIST_FORWARD(FFH_computeGlobalPartition + ffDistMeshIndex<Mesh>(), computeGlobalPartition<Mesh>,
+                    Th, part, method, comm, broadcast, nWorkers);
     const int nbt = Th.nt, nbv = Th.nv;
     const int nve = Mesh::Element::nv;
     const int csize = commSize(comm), crank = commRank(comm);
@@ -196,6 +199,7 @@ const char* distributeStatusMessage(int status) {
 }
 
 int checkPartitionMethod(const std::string &method) {
+  FF_DIST_FORWARD(FFH_checkPartitionMethod, checkPartitionMethod, method);
   if (method != "metis" && method != "scotch" && method != "parmetis") return DIST_METHOD_BAD;
 #ifndef FF_WITH_SCOTCH
   if (method == "scotch") return DIST_SCOTCH_NA;
@@ -393,32 +397,42 @@ void gatherPlotBuffers(const std::vector<char>& mine, int root, pcommworld comm,
   }
 }
 #else
-int detectDistributionMode(int, pcommworld){
+int detectDistributionMode(int localNt, pcommworld comm){
+  FF_DIST_FORWARD(FFH_detectDistributionMode, detectDistributionMode, localNt, comm);
   return DM_REPLICATED;
 }
 
-int agreeOnStatus(int local, pcommworld){
+int agreeOnStatus(int local, pcommworld comm){
+  FF_DIST_FORWARD(FFH_agreeOnStatus, agreeOnStatus, local, comm);
   return local;
 }
 
 template<class Mesh>
-void sendMesh(const Mesh&, int, pcommworld){
+void sendMesh(const Mesh& Th, int dest, pcommworld comm){
+  FF_DIST_FORWARD(FFH_sendMesh + ffDistMeshIndex<Mesh>(), sendMesh<Mesh>, Th, dest, comm);
   ExecError("sendMesh is used only in a parallel setting.");
 }
 template<class Mesh>
-Mesh* recvMesh(int, pcommworld){
+Mesh* recvMesh(int src, pcommworld comm){
+  FF_DIST_FORWARD(FFH_recvMesh + ffDistMeshIndex<Mesh>(), recvMesh<Mesh>, src, comm);
   ExecError("recvMesh is used only in a parallel setting.");
   return nullptr;
 }
-void sendPartition(const KN<int>&, int, pcommworld){
+void sendPartition(const KN<int>& part, int dest, pcommworld comm){
+  FF_DIST_FORWARD(FFH_sendPartition, sendPartition, part, dest, comm);
   ExecError("sendPartition is only used in a parallel setting");
 }
-KN<int> recvPartition(int, int, pcommworld){
+KN<int> recvPartition(int n, int src, pcommworld comm){
+  FF_DIST_FORWARD(FFH_recvPartition, recvPartition, n, src, comm);
   ExecError("recvPartition is only used in a parallel setting");
   return KN<int>(0);
 }
-int bcastInt(int v, int, pcommworld) { return v; }
-void gatherPlotBuffers(const std::vector<char>& mine, int, pcommworld, std::vector<std::vector<char>>& all){
+int bcastInt(int v, int root, pcommworld comm) {
+  FF_DIST_FORWARD(FFH_bcastInt, bcastInt, v, root, comm);
+  return v;
+}
+void gatherPlotBuffers(const std::vector<char>& mine, int root, pcommworld comm, std::vector<std::vector<char>>& all){
+  FF_DIST_FORWARD(FFH_gatherPlotBuffers, gatherPlotBuffers, mine, root, comm, all);
   all.assign(1, mine);
 }
 
@@ -484,18 +498,31 @@ static KN<long> trivialNumbering(int nLocDof, long& globalNdof){
 }
 
 #ifndef PARALLELE
-KN<long> distributedDofNumbering(pcommworld, const KN<KN<long> > &, const KN<double> &, int nLocDof, long &globalNdof)
+KN<long> distributedDofNumbering(pcommworld comm, const KN<KN<long> > &dofI, const KN<double> &Ddof, int nLocDof, long &globalNdof)
 {
+  FF_DIST_FORWARD(FFH_distributedDofNumbering, distributedDofNumbering, comm, dofI, Ddof, nLocDof, globalNdof);
   return trivialNumbering(nLocDof, globalNdof);
 }
 
-double checkPartitionOfUnity(pcommworld, const KN<KN<long> >&, const KN<double>&, int){ return 0.0; }
+double checkPartitionOfUnity(pcommworld comm, const KN<KN<long> >& dofI, const KN<double>& Ddof, int nLocDof){
+  FF_DIST_FORWARD(FFH_checkPartitionOfUnity, checkPartitionOfUnity, comm, dofI, Ddof, nLocDof);
+  return 0.0;
+}
 
-int checkIntersectionSymmetry(pcommworld, const KN<KN<long>>&) { return -1; }
+int checkIntersectionSymmetry(pcommworld comm, const KN<KN<long>>& dofI) {
+  FF_DIST_FORWARD(FFH_checkIntersectionSymmetry, checkIntersectionSymmetry, comm, dofI);
+  return -1;
+}
 
-int checkPartitionConsistency(pcommworld, const KN<int> &) { return 0; }
+int checkPartitionConsistency(pcommworld comm, const KN<int> &part) {
+  FF_DIST_FORWARD(FFH_checkPartitionConsistency, checkPartitionConsistency, comm, part);
+  return 0;
+}
 
-template<class R> R distributedReduce(pcommworld, R local) { return local; }
+template<class R> R distributedReduce(pcommworld comm, R local) {
+  FF_DIST_FORWARD(FFH_distributedReduce + ffDistRIndex<R>(), distributedReduce<R>, comm, local);
+  return local;
+}
 template double distributedReduce<double>(pcommworld, double);
 template Complex distributedReduce<Complex>(pcommworld, Complex);
 
@@ -649,3 +676,43 @@ template void sendMesh<MeshL>(const MeshL&, int, pcommworld);
 template MeshL* recvMesh<MeshL>(int, pcommworld);
 template void sendMesh<Mesh2>(const Mesh2&, int, pcommworld);
 template Mesh2* recvMesh<Mesh2>(int, pcommworld);
+
+#if defined(FF_DIST_HOOKS) && defined(PARALLELE)
+// FreeFem++-mpi.exe: store the MPI versions of this file in the hook table of libff.dll
+// (see FF_DIST_HOOKS in DistributedMesh.hpp), at static initialization, before main.
+template<class Mesh> static void ffDistRegisterMesh() {
+  const int m = ffDistMeshIndex<Mesh>();
+  ffDistSet(FFH_computeGlobalPartition + m, &computeGlobalPartition<Mesh>);
+  ffDistSet(FFH_sendMesh + m, &sendMesh<Mesh>);
+  ffDistSet(FFH_recvMesh + m, &recvMesh<Mesh>);
+}
+static struct FFDistRegisterDistributeMesh {
+  FFDistRegisterDistributeMesh() {
+    ffDistSet(FFH_commRank, &commRank);
+    ffDistSet(FFH_commSize, &commSize);
+    ffDistSet(FFH_commIsNull, &commIsNull);
+    ffDistSet(FFH_sameComm, &sameComm);
+    ffDistSet(FFH_plotRoot, &plotRoot);
+    ffDistSet(FFH_distributedError, &distributedError);
+    ffDistSet(FFH_duplicateComm, &duplicateComm);
+    ffDistSet(FFH_releaseComm, &releaseComm);
+    ffDistSet(FFH_checkPartitionMethod, &checkPartitionMethod);
+    ffDistSet(FFH_detectDistributionMode, &detectDistributionMode);
+    ffDistSet(FFH_agreeOnStatus, &agreeOnStatus);
+    ffDistSet(FFH_sendPartition, &sendPartition);
+    ffDistSet(FFH_recvPartition, &recvPartition);
+    ffDistSet(FFH_bcastInt, &bcastInt);
+    ffDistSet(FFH_gatherPlotBuffers, &gatherPlotBuffers);
+    ffDistSet(FFH_distributedDofNumbering, &distributedDofNumbering);
+    ffDistSet(FFH_checkPartitionOfUnity, &checkPartitionOfUnity);
+    ffDistSet(FFH_checkIntersectionSymmetry, &checkIntersectionSymmetry);
+    ffDistSet(FFH_checkPartitionConsistency, &checkPartitionConsistency);
+    ffDistSet(FFH_distributedReduce + ffDistRIndex<double>(), &distributedReduce<double>);
+    ffDistSet(FFH_distributedReduce + ffDistRIndex<Complex>(), &distributedReduce<Complex>);
+    ffDistRegisterMesh<Mesh3>();
+    ffDistRegisterMesh<MeshS>();
+    ffDistRegisterMesh<MeshL>();
+    ffDistRegisterMesh<Mesh2>();
+  }
+} ffDistRegisterDistributeMesh;
+#endif

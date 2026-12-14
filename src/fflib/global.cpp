@@ -93,6 +93,22 @@ namespace ffapi {
 
 }
 
+// Hook table of the distributed layer (see FF_DIST_HOOKS in DistributedMesh.hpp): it lives in libff.dll,
+// FreeFem++-mpi.exe fills it with its MPI (PARALLELE) versions, the sequential entry points read it.
+#if defined(_WIN32) && !defined(FF_DIST_HOOKS)
+#define FF_DIST_HOOKS
+#endif
+#ifdef FF_DIST_HOOKS
+#include <cstdlib>
+typedef void (*FFDistFn)();
+static FFDistFn ffDistHooks[64];   // FF_DIST_HOOKS_MAX in DistributedMesh.hpp
+void ffDistSetHook(int id, FFDistFn f) {
+  if (id < 0 || id >= 64) { std::cerr << "ffDistSetHook: bad id " << id << std::endl; std::abort(); }
+  ffDistHooks[id] = f;
+}
+FFDistFn ffDistGetHook(int id) { return (id >= 0 && id < 64) ? ffDistHooks[id] : 0; }
+#endif
+
 // TODO: remove this block as soon as autoconf is removed from FreeFem++
 #ifndef CMAKE
 #include <config.h>

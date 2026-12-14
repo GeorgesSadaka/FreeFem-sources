@@ -56,7 +56,12 @@ FFD_OBJIDE = $(patsubst %.o,../ide/%.o,$(FF_OBJIDE))
 FFD_OBJLMSH = $(patsubst %.o,../ide/%.o,$(FF_OBJLMSH))
 
 LIBS_FF = ../fflib/ffapi.o libff.dll
-LIBS_FFmpi = ../mpi/ffapi.o libff.dll
+# The distributed layer (distributeMesh, transferInterpolate) of libff.dll is the sequential one (no
+# PARALLELE): FreeFem++-mpi.exe links its MPI copies from src/mpi (as on Unix), which register
+# themselves in the hook table of libff.dll at start-up (see FF_DIST_HOOKS in DistributedMesh.hpp),
+# so that the calls made inside libff.dll and by the plugins reach the MPI versions.
+MPI_DIST_OBJ = ../mpi/distributeMesh.o ../mpi/transferInterpolate.o
+LIBS_FFmpi = ../mpi/ffapi.o $(MPI_DIST_OBJ) libff.dll
 
 all-local: $(WIN32DLLTARGET)
 	echo done
@@ -96,7 +101,7 @@ FreeFem++.exe: ../Graphics/sansrgraph.o parallelempi-empty.o ../lglib/mymain.o $
 ## dur dur ...
 ## on mais init ffpt dans mymain.cpp
 FreeFem++-mpi.exe:	../Graphics/sansrgraph.o ../mpi/parallelempi.o ../lglib/mymain.o $(LIBS_FFmpi)
-	$(MPICXX) libff.dll $^ -o $@ -lcomdlg32 $(MPI_LIB)
+	$(MPICXX) libff.dll $^ -o $@ -lcomdlg32 $(MPI_LIB) $(PARMETIS_CORE_LIBS) $(SCOTCH_CORE_LIBS) $(METIS_CORE_LIBS)
 bamg.exe: libff.dll $(LIBS_FF)
 	$(CXX) ../bamg/bamg.o -Wl,--enable-auto-import $^ -o $@
 cvmsh2.exe: $(LIBS_FF)
