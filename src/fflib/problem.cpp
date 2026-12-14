@@ -12627,6 +12627,7 @@ static int distributedFEargKind(const C_F0 &c) {
     if (BCastTo<pdf3r>(c) || BCastTo<pdf3c>(c)) return Problem::DIM_DFES3;
     if (BCastTo<pdfSr>(c) || BCastTo<pdfSc>(c)) return Problem::DIM_DFESS;
     if (BCastTo<pdfLr>(c) || BCastTo<pdfLc>(c)) return Problem::DIM_DFESL;
+    if (BCastTo<pdf2r>(c) || BCastTo<pdf2c>(c)) return Problem::DIM_DFES2;
     return 0;
 }
 
@@ -12638,7 +12639,7 @@ static void refuseDistributedProblem(const ListOfId &l) {
         int k = distributedFEargKind(c);
         if (k == 0) { ++nSeq; return; }
         ++nDist;
-        if (BCastTo<pdf3c>(c) || BCastTo<pdfSc>(c) || BCastTo<pdfLc>(c)) isComplex = true;
+        if (BCastTo<pdf3c>(c) || BCastTo<pdfSc>(c) || BCastTo<pdfLc>(c) || BCastTo<pdf2c>(c)) isComplex = true;
         if (kind && k != kind) mixedKinds = true;
         kind = k;
     };
@@ -12650,7 +12651,7 @@ static void refuseDistributedProblem(const ListOfId &l) {
     }
     if (!nDist) return;
     if (nSeq) CompileError("solve/problem on a distributed FESpace cannot be mixed with sequential FESpace");
-    if (mixedKinds) CompileError("solve/problem: distributed FESpaces on different kinds of mesh (Dmesh3, DmeshS, DmeshL) cannot be mixed");
+    if (mixedKinds) CompileError("solve/problem: distributed FESpaces on different kinds of mesh (Dmesh3, DmeshS, DmeshL, Dmesh2) cannot be mixed");
     if (isCompositeProblem(l)) CompileError("solve/problem on a distributed FESpace cannot be used with composite FESpace");
     if (!g_distributedBackend->supportsSolve()) CompileError("solve/problem on a distributed FESpace requires a distributed backend: load \"PETSc\"");
     if (!g_distributedBackend->supportsScalar(isComplex))
@@ -12761,6 +12762,16 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
                         if(dim==0 || dim==Problem::DIM_DFESL){ dim=Problem::DIM_DFESL;}
                         else{ return_samedim = false;}
                     }
+                    if (BCastTo<pdf2c>(c) ){
+                        complextype = true;
+                        if(dim==0 || dim==Problem::DIM_DFES2){ dim=Problem::DIM_DFES2;}
+                        else{ return_samedim = false; }
+                    }
+                    if (BCastTo<pdf2r>(c) ){
+                        realtype = true;
+                        if(dim==0 || dim==Problem::DIM_DFES2){ dim=Problem::DIM_DFES2;}
+                        else{ return_samedim = false; }
+                    }
                 }
             }
 
@@ -12843,6 +12854,16 @@ std::pair< bool,bool> isSameDimAndComplexTypeProblem(const ListOfId &l){
                 if(dim==0 || dim==Problem::DIM_DFESL){ dim=Problem::DIM_DFESL;}
                 else{ return_samedim = false;}
             } 
+            if (BCastTo<pdf2c>(c) ){    // distributed 2D mesh
+                complextype = true;
+                if(dim==0 || dim==Problem::DIM_DFES2){ dim=Problem::DIM_DFES2;}
+                else{ return_samedim = false; }
+            }
+            if (BCastTo<pdf2r>(c) ){
+                realtype = true;
+                if(dim==0 || dim==Problem::DIM_DFES2){ dim=Problem::DIM_DFES2;}
+                else{ return_samedim = false;}
+            }
         }
         }
     }
@@ -12896,6 +12917,8 @@ int dimProblem(const ListOfId &l)
                     if (BCastTo<pdfSc>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESS),dim=Problem::DIM_DFESS;
                     if (BCastTo<pdfLr>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESL),dim=Problem::DIM_DFESL;
                     if (BCastTo<pdfLc>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESL),dim=Problem::DIM_DFESL;
+                    if(BCastTo<pdf2r>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFES2),dim=Problem::DIM_DFES2;
+                    if(BCastTo<pdf2c>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFES2),dim=Problem::DIM_DFES2;
                 }
             }
 
@@ -12917,6 +12940,8 @@ int dimProblem(const ListOfId &l)
             if(BCastTo<pdfSc>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESS),dim=Problem::DIM_DFESS;
             if(BCastTo<pdfLr>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESL),dim=Problem::DIM_DFESL;
             if(BCastTo<pdfLc>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFESL),dim=Problem::DIM_DFESL;
+            if(BCastTo<pdf2r>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFES2),dim=Problem::DIM_DFES2;
+            if(BCastTo<pdf2c>(c) ) ffassert(dim==0 || dim==Problem::DIM_DFES2),dim=Problem::DIM_DFES2;
         }
         }
     }
@@ -12975,6 +13000,13 @@ AnyType Problem::operator()(Stack stack) const
             return eval<Complex,FESpaceL,v_dfesL>(stack,data,data->AC,data->AcadnaC);
         else
             return eval<double,FESpaceL,v_dfesL>(stack,data,data->AR,data->AcadnaR);
+    }
+    else if(dim==Problem::DIM_DFES2) {    // distributed 2D mesh
+        Data<FESpace2> *data= dataptr2d(stack);
+        if (complextype)
+            return eval<Complex,FESpace2,v_dfes2>(stack,data,data->AC,data->AcadnaC);
+        else
+            return eval<double,FESpace2,v_dfes2>(stack,data,data->AR,data->AcadnaR);
     }
     else if(dim==6){
         DataComposite *dataComposite= dataptrCompo(stack);
@@ -13454,6 +13486,8 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
         iscomplex=GetBilinearParam<pdfSr,pdfSc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==DIM_DFESL)  // distributed 3D curve fespace
         iscomplex=GetBilinearParam<pdfLr,pdfLc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
+    else if (dim==DIM_DFES2)  // distributed 2D fespace
+        iscomplex=GetBilinearParam<pdf2r,pdf2c>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==5)  // dim = 5 for a 3D curve problem
         iscomplex=GetBilinearParam<pfLr,pfLc>(l,name_param,n_name_param,nargs, Nitem,Mitem,var);
     else if (dim==2)  // problem on a 2D mesh
@@ -13543,7 +13577,7 @@ dim( isCompositeProblem(l) ? 6 :  ( isSameDimAndComplexTypeProblem(l).first ? di
     }
     else ffassert(0); // bug
 
-    if (dim == DIM_DFES3 || dim == DIM_DFESL || dim == DIM_DFESS)
+    if (dim == DIM_DFES3 || dim == DIM_DFESL || dim == DIM_DFESS || dim == DIM_DFES2)
     {
         if (nargs[PB_ARG_PRECON])
             CompileError("solve/problem on a distributed fespace: precon= is not supported, use sparams = \"...\" ");
@@ -14176,6 +14210,7 @@ template class Call_FormLinear<v_fes2d>;   // 2D mesh
 template class Call_FormLinear<v_dfesS>; // 3D surface distributed
 template class Call_FormLinear<v_fesL>;
 template class Call_FormLinear<v_dfesL>;
+template class Call_FormLinear<v_dfes2>;   // 2D mesh distributed
 
 template class Call_FormBilinear<v_fes3,v_fes3>;
 template class Call_FormBilinear<v_dfes3, v_dfes3>;
@@ -14184,6 +14219,7 @@ template class Call_FormBilinear<v_fesS,v_fesS>;
 template class Call_FormBilinear<v_fes2d,v_fes2d>;   // 2D mesh
 template class Call_FormBilinear<v_fesL,v_fesL>;
 template class Call_FormBilinear<v_dfesL, v_dfesL>;
+template class Call_FormBilinear<v_dfes2, v_dfes2>;   // 2D mesh distributed
 
 template class Call_FormBilinear<v_fesL, v_fesS>; //  3D curve / 3D Surf on meshL and bem
 template class Call_FormBilinear<v_fesS, v_fesL>; //  3D Surf / 3D curve on meshL

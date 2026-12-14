@@ -993,6 +993,14 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	    delete [] head;
 	  }
 
+	BuildAll();
+
+}
+
+// the end of the construction of a mesh given by its arrays (vertices, elements, borderelements): measures,
+// boundary links, adjacency, vertex normals, element of a vertex, search tree
+void Mesh2::BuildAll()
+{
 	mes=0.;
 	mesb=0.;
 
@@ -1016,7 +1024,63 @@ Mesh2::Mesh2(int nnv, int nnt, int nnbe, Vertex2 *vv, Triangle2 *tt, BoundaryEdg
 	  BuildGTree();    // for Find
 	}
 	PrintMeshSummary(*this);
+}
 
+// the mesh rebuilt from the serialization of GenericMesh (GenericMesh::serialize): MPI transfer of a mesh
+// (broadcast, Send / Recv, distributed meshes), with the same construction as a mesh given by its arrays
+Mesh2::Mesh2(const Serialize &serialized)
+{
+	const int nve = Element::nv, nvbe = BorderElement::nv, d = Rd::d;
+	int havebordermesh, dd, nnve, nnvbe;
+	long long l = 0;
+	size_t pp = 0;
+	serialized.get(pp, l);
+	serialized.get(pp, dd);
+	serialized.get(pp, havebordermesh);
+	serialized.get(pp, nnve);
+	serialized.get(pp, nnvbe);
+	serialized.get(pp, nt);
+	serialized.get(pp, nv);
+	serialized.get(pp, nbe);
+	ffassert(d == dd && nve == nnve && nvbe == nnvbe && !havebordermesh);
+	vertices = new Vertex[nv];
+	elements = new Element[nt];
+	borderelements = new BorderElement[nbe];
+	for (int i = 0; i < nv; ++i) {
+	  for (int j = 0; j < d; ++j)
+	    serialized.get(pp, vertices[i][j]);
+	  serialized.get(pp, vertices[i].lab);
+	}
+	for (int i = 0; i < nt; ++i) {
+	  int ii[3], lab;
+	  for (int j = 0; j < nve; ++j)
+	    serialized.get(pp, ii[j]);
+	  serialized.get(pp, lab);
+	  elements[i].set(vertices, ii, lab);
+	}
+	for (int i = 0; i < nbe; ++i) {
+	  int ii[2], lab;
+	  for (int j = 0; j < nvbe; ++j)
+	    serialized.get(pp, ii[j]);
+	  serialized.get(pp, lab);
+	  borderelements[i].set(vertices, ii, lab);
+	}
+	ffassert(pp == serialized.size());
+	BuildAll();
+}
+
+// the mesh written in the format of GSave from raw arrays (distributed plot): xyz 3 values per vertex (z not
+// written), tv 3 vertices per triangle, bv 2 vertices per boundary edge
+void Mesh2::GSaveArrays(FILE * ff, int nnv, const double *xyz, const int *vlab, int nnt, const int *tv,
+                        const int *tlab, int nnbe, const int *bv, const int *blab)
+{
+	PlotStream f(ff);
+	f << Gsbegin;
+	f << nnv << nnt << nnbe;
+	for (int k = 0; k < nnv; ++k) f << xyz[3*k] << xyz[3*k+1] << vlab[k];
+	for (int k = 0; k < nnt; ++k) f << tv[3*k] << tv[3*k+1] << tv[3*k+2] << tlab[k];
+	for (int k = 0; k < nnbe; ++k) f << bv[2*k] << bv[2*k+1] << blab[k];
+	f << Gsend;
 }
 
 }

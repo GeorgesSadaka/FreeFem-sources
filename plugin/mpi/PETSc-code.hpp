@@ -7567,11 +7567,13 @@ static void Init_PETSc( ) {
   TheOperators->Add(
     "<-", new PETSc::varfToMat< PetscScalar, Mesh3, v_dfes3, v_dfes3>,
     new PETSc::varfToMat< PetscScalar, MeshS, v_dfesS, v_dfesS>,
-    new PETSc::varfToMat< PetscScalar, MeshL, v_dfesL, v_dfesL>
+    new PETSc::varfToMat< PetscScalar, MeshL, v_dfesL, v_dfesL>,
+    new PETSc::varfToMat< PetscScalar, Fem2D::Mesh2, v_dfes2, v_dfes2>    // distributed 2D mesh
   );
   TheOperators->Add("<-", new PETSc::initCSRfromDfes<Mesh3>,
                           new PETSc::initCSRfromDfes<MeshS>,
-                          new PETSc::initCSRfromDfes<MeshL>);
+                          new PETSc::initCSRfromDfes<MeshL>,
+                          new PETSc::initCSRfromDfes<Fem2D::Mesh2>);    // distributed 2D mesh
 
   TheOperators->Add(
     "=", new OneOperatorCode< PETSc::assignBlockMatrix< HpSchwarz< PetscScalar > > >( ),
@@ -7584,7 +7586,8 @@ static void Init_PETSc( ) {
          new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fesS >,
          new PETSc::varfToMat< PetscScalar, MeshL, v_fesL, v_fes2d >,
          new PETSc::varfToMat< PetscScalar, MeshL, v_fes2d, v_fesL >,
-         new PETSc::varfToMat< PetscScalar, MeshL, v_dfesL, v_dfesL >
+         new PETSc::varfToMat< PetscScalar, MeshL, v_dfesL, v_dfesL >,
+         new PETSc::varfToMat< PetscScalar, Fem2D::Mesh2, v_dfes2, v_dfes2 >    // distributed 2D mesh
 
                                                                    );
 #if defined(WITH_bemtool) && defined(WITH_htool) && defined(PETSC_HAVE_HTOOL)

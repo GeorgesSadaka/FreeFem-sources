@@ -1,0 +1,114 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2: interpolation / transfer between distributed 2D meshes and with the global mesh, evaluation, assignment,
+// complex functions, compared with the sequential interpolation
+// ---- helpers: checks printed by process 0, the values checked are global (the same on all the processes)
+int nbErr = 0, nbCheck = 0;
+NewMacro CHECK(name, val, tol)
+{
+  real vvv = val;
+  nbCheck++;
+  if (!(abs(vvv) <= tol)) nbErr++;
+  string sss = "  ok   ";
+  if (!(abs(vvv) <= tol)) sss = "  FAIL ";
+  if (mpirank == 0) cout << sss << name << " : " << vvv << " (tol " << tol << ")" << endl;
+}
+EndMacro
+func real gmax(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiMAX); return b; }
+func real gsum(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiSUM); return b; }
+NewMacro VERDICT(name)
+if (mpirank == 0) cout << name << ": checks " << nbCheck << ", number of errors = " << nbErr << endl;
+if (nbErr) exit(1);
+EndMacro
+mesh Th1 = square(20, 20), Th2 = square(13, 17, flags = 1);
+mesh Th3 = square(9, 9, [0.25 + 0.5 * x, 0.25 + 0.5 * y]);    // inside Th1
+func f = 1 + 2 * x - 3 * y;        // in P1: exact transfers
+func g = sin(3 * x) * cos(2 * y);
+for (int ov = 0; ov < 3; ++ov) {
+  if (mpirank == 0) cout << "--- overlap " << ov << endl;
+  Dmesh2 D1 = distribute(Th1, overlap = ov, keepGlobal = true);
+  Dmesh2 D2 = distribute(Th2, overlap = ov, keepGlobal = true);
+  Dmesh2 D3 = distribute(Th3, overlap = ov, keepGlobal = true);
+  fespace V1(D1, P1);
+  fespace V2(D2, P1);
+  fespace W1(D1, P2);
+  fespace W2(D2, P2);
+  fespace W3(D3, P2);
+  fespace G1(Th1, P1);
+  fespace G2(Th2, P1);
+  fespace H1(Th1, P2);
+  fespace H2(Th2, P2);
+  fespace H3(Th3, P2);
+  int[int] l2g2 = V2.loc2glob, m2g2 = W2.loc2glob, m2g3 = W3.loc2glob, m2g1 = W1.loc2glob;
+  // 1. u2 = u1 between two Dmesh2 (P1 -> P1 of an affine function: exact)
+  V1 u1 = f;
+  V2 u2 = u1;
+  V2 u2ex = f;
+  u2ex[] -= u2[];
+  CHECK("P1 -> P1, affine function, u2 = u1", gmax(u2ex[].linfty), 1e-12)
+  // 2. general function: the same as the sequential interpolation between the global meshes
+  G1 g1 = g;
+  G2 g2 = g1;
+  V1 v1 = g;
+  V2 v2 = v1;
+  real e = 0;
+  for (int i = 0; i < V2.ndof; ++i) e = max(e, abs(v2[][i] - g2[][l2g2[i]]));
+  CHECK("P1 -> P1, distributed vs sequential interpolation", gmax(e), 1e-12)
+  // 3. P2 -> P2, transferPlan + interpolateD, used twice
+  H1 h1 = g;
+  H2 h2 = h1;
+  W1 w1 = g;
+  W2 w2;
+  Dtransfer2 P = transferPlan(W1, W2);
+  interpolateD(P, w1[], w2[]);
+  e = 0;
+  for (int i = 0; i < W2.ndof; ++i) e = max(e, abs(w2[][i] - h2[][m2g2[i]]));
+  CHECK("P2 -> P2, transferPlan / interpolateD", gmax(e), 1e-12)
+  w1 = f * f;
+  interpolateD(P, w1[], w2[]);
+  W2 w2ex = f * f;
+  w2ex[] -= w2[];
+  CHECK("P2 -> P2, quadratic function (exact)", gmax(w2ex[].linfty), 1e-11)
+  // 4. to a smaller domain (Th3 inside Th1) and P1 -> P2
+  W3 w3 = u1;
+  W3 w3ex = f;
+  w3ex[] -= w3[];
+  CHECK("P1 -> P2 on a mesh inside, affine function", gmax(w3ex[].linfty), 1e-12)
+  // 5. global mesh -> Dmesh2: interpolation of a function of the global mesh (known on every process)
+  V2 fromglob = g1;
+  e = 0;
+  for (int i = 0; i < V2.ndof; ++i) e = max(e, abs(fromglob[][i] - g2[][l2g2[i]]));
+  CHECK("mesh -> Dmesh2 (Vdh u = uglobal)", gmax(e), 1e-12)
+  // 6. Dmesh2 -> global mesh: the owned values through loc2glob and the partition of unity
+  {
+    real[int] D = W1.D, acc(H1.ndof), accg(H1.ndof);
+    acc = 0;
+    w1 = g;
+    for (int i = 0; i < W1.ndof; ++i) acc[m2g1[i]] += D[i] * w1[][i];
+    mpiAllReduce(acc, accg, mpiCommWorld, mpiSUM);
+    accg -= h1[];
+    CHECK("Dmesh2 -> mesh (loc2glob, D)", accg.linfty, 1e-12)
+  }
+  // 7. evaluation of a distributed function in a formula on its Dmesh, derivatives
+  // (in an integral: the derivatives are discontinuous)
+  CHECK("dx(u), dy(u) of a distributed function", int2d(D1)(dx(w1) * dy(w1) + w1) - int2d(Th1)(dx(h1) * dy(h1) + h1), 1e-11)
+  // 8. vector function and assignment of all the components
+  fespace X1(D1, [P2, P1]);
+  fespace X2(D2, [P2, P1]);
+  X1 [a1, b1] = [f * f, f];
+  X2 [a2, b2];
+  [a2, b2] = [a1, b1];
+  X2 [a2ex, b2ex] = [f * f, f];
+  a2ex[] -= a2[];
+  CHECK("[P2,P1] -> [P2,P1], [a2,b2] = [a1,b1]", gmax(a2ex[].linfty), 1e-11)
+  // 9. complex function
+  V1<complex> c1 = f + 1i * (x + y);
+  V2<complex> c2 = c1;
+  V2<complex> c2ex = f + 1i * (x + y);
+  c2ex[] -= c2[];
+  CHECK("complex P1 -> P1", gmax(c2ex[].linfty), 1e-12)
+  complex ic = int2d(D1)(c1), icg = int2d(Th1)(f + 1i * (x + y));
+  CHECK("complex int2d", abs(ic - icg), 1e-12)
+}
+VERDICT("test_interpolationDMeshes2d")

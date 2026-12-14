@@ -225,13 +225,35 @@ template<> struct LocateByDim<1> {          // EdgeL dans R^3
     }
 };
 
+// The locator of an element of dimension dHat in R^d: the ones above in R^3; the triangle of the 2D mesh (in R^2)
+// has its own (the triangle of LocateByDim<2> is a surface triangle in R^3)
+template<int dHat, int d> struct LocateByDimIn : public LocateByDim<dHat> {};
+
+template<> struct LocateByDimIn<2, 2> {
+    template<class E>
+    static bool refCoords(const E& K, const R2& x, R2& xhat, double epsT, double, double& dist2) {
+        const R2 &A = K[0], &B = K[1], &C = K[2];
+        const R2 AB(A, B), AC(A, C), AP(A, x);
+        const double detK = AB^AC;
+        if (!(detK != 0)) return false; // degenerated triangle
+        double l[3];
+        l[1] = (AP^AC) / detK;
+        l[2] = (AB^AP) / detK;
+        l[0] = 1.0 - l[1] - l[2];
+        dist2 = 0.0;
+        for (int i = 0; i < 3; ++i) if (l[i] < -epsT) return false;
+        xhat = R2(l[1], l[2]);
+        return true;
+    }
+};
+
 template<class Mesh>
 struct ElementLocator {
     typedef typename Mesh::Element Element;
     typedef typename Mesh::Rd Rd;
     typedef typename Element::RdHat RdHat;
     static bool refCoords(const Element& K, const Rd& x, RdHat& xhat, double epsT, double epsN, double& dist2)
-    { return LocateByDim<RdHat::d>::refCoords(K, x, xhat, epsT, epsN, dist2); }
+    { return LocateByDimIn<RdHat::d, Rd::d>::refCoords(K, x, xhat, epsT, epsN, dist2); }
 };
 
 template<class Mesh>
@@ -250,7 +272,7 @@ struct FragLocator {
         for (int d = 0; d < 3; ++d) { lo[d] = 1e300; hi[d] = -1e300; }
         for (int i = 0; i < Mesh::Element::nv; ++i)
             for (int d = 0; d < 3; ++d) {
-                const double c = K[i][d];
+                const double c = (d < Mesh::Rd::d) ? K[i][d] : 0.0;    // 2D mesh: z = 0
                 lo[d] = std::min(lo[d], c); hi[d] = std::max(hi[d], c);
             }
         for (int d = 0; d < 3; ++d) { lo[d] -= epsN; hi[d] += epsN; }
@@ -282,7 +304,7 @@ void FragLocator<Mesh>::build(const std::vector<Mesh*>& F, double epsNRequested,
         Ntot += F[j]->nt;
         for (int iv = 0; iv < F[j]->nv; ++iv)
             for (int d = 0; d < 3; ++d) {
-                const double c = (*F[j])(iv)[d];
+                const double c = (d < Mesh::Rd::d) ? (*F[j])(iv)[d] : 0.0;    // 2D mesh: z = 0
                 lo[d] = std::min(lo[d], c); hi[d] = std::max(hi[d], c);
             }
     }
@@ -376,7 +398,7 @@ bool FragLocator<Mesh>::locate(const typename Mesh::Rd& x, int& j, int& k,
     if (cellStart.size() <= 1) return false;
     int c[3];
     for (int d = 0; d < 3; ++d) {
-        c[d] = (invh[d] > 0) ? (int)((x[d] - org[d]) * invh[d]) : 0;
+        c[d] = (invh[d] > 0 && d < Mesh::Rd::d) ? (int)((x[d] - org[d]) * invh[d]) : 0;
         if (c[d] < 0) c[d] = 0;
         else if (c[d] >= nc[d]) c[d] = nc[d] - 1;
     }
@@ -1627,6 +1649,8 @@ template Expression newAssignFEDistributed<MeshS, double >(Expression, Expressio
 template Expression newAssignFEDistributed<MeshS, Complex>(Expression, Expression);
 template Expression newAssignFEDistributed<MeshL, double >(Expression, Expression);
 template Expression newAssignFEDistributed<MeshL, Complex>(Expression, Expression);
+template Expression newAssignFEDistributed<Mesh2, double >(Expression, Expression);
+template Expression newAssignFEDistributed<Mesh2, Complex>(Expression, Expression);
 
 
 
@@ -1696,3 +1720,4 @@ void registerTransferInterpolateOps() {
 template void registerTransferInterpolateOps<Mesh3>();
 template void registerTransferInterpolateOps<MeshS>();
 template void registerTransferInterpolateOps<MeshL>();
+template void registerTransferInterpolateOps<Mesh2>();

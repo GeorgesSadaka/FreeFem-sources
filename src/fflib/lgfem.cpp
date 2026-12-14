@@ -2002,7 +2002,7 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
     // 101 array of iso 2d  , 106 array of iso 3d  , 100  array of meshes
     // 103  array of curves ...
     bool composant;
-    int dist; // 0: non distributed, 3: Dmesh3, 2: DmeshS, 1: DmeshL
+    int dist; // 0: non distributed, 3: Dmesh3, 2: DmeshS, 1: DmeshL, 4: Dmesh2 (distributed 2D mesh)
     Expression e[4];
     Expression2( ) {
       e[0] = 0;
@@ -2351,6 +2351,13 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
         bool bpdSr = BCastTo< pdfSr >((*a)[0]), bpdSc = BCastTo< pdfSc >((*a)[0]);
         bool bpdL = BCastTo< pdfLr >((*a)[0]) || BCastTo< pdfLc >((*a)[0]);
         if (bpdL) CompileError("plot: vector of distributed FE functions on a DmeshL is not supported");
+        bool bpd2r = BCastTo< pdf2r >((*a)[0]), bpd2c = BCastTo< pdf2c >((*a)[0]);
+        if (bpd2r || bpd2c) {    // distributed 2D mesh: 1 component (iso values) or 2 (vectors)
+          if (asizea > 2) CompileError("plot: a vector of distributed FE functions on a Dmesh2 must have 2 components");
+          l[i].dist = 4;
+          l[i].what = (bpd2r ? 0 : 10) + asizea;
+          for (int j = 0; j < asizea; j++) l[i][j] = bpd2r ? CastTo< pdf2r >((*a)[j]) : CastTo< pdf2c >((*a)[j]);
+        } else
         if (bpd3r || bpd3c || bpdSr || bpdSc) {    // vecteur de fonctions EF distribuees
           if (asizea != 3) CompileError("plot: a vector of distributed FE functions must have 3 components");
           l[i].dist = (bpd3r || bpd3c) ? 3 : 2;
@@ -2426,6 +2433,24 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
         l[i].composant = true;
         l[i].what = 0;
         l[i][0] = CastTo< pmesh2 >(args[i]);
+      }
+      else if (BCastTo< pdf2r >(args[i])) {    // FE function on a distributed 2D mesh (Dmesh2)
+        l[i].composant = false;
+        l[i].what = 1;
+        l[i].dist = 4;
+        l[i][0] = CastTo< pdf2r >(args[i]);
+      }
+      else if (BCastTo< pdf2c >(args[i])) {    // complex FE function on a distributed 2D mesh
+        l[i].composant = false;
+        l[i].what = 11;
+        l[i].dist = 4;
+        l[i][0] = CastTo< pdf2c >(args[i]);
+      }
+      else if (BCastTo< const DistributedMesh< Mesh2 > ** >(args[i])) {    // distributed 2D mesh (Dmesh2)
+        l[i].composant = true;
+        l[i].what = 0;
+        l[i].dist = 4;
+        l[i][0] = CastTo< const DistributedMesh< Mesh2 > ** >(args[i]);
       }
       else if (BCastTo< pdf3r >(args[i])) {    // fonction EF distribuee (Dmesh3)
         l[i].composant = false;
@@ -3414,6 +3439,8 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
       comm = (**GetAny< const DistributedMesh<MeshS> **>((*di->DTh)(stack))).comm;
     else if (di->d == 3 && di->dHat == 1)
       comm = (**GetAny< const DistributedMesh<MeshL> **>((*di->DTh)(stack))).comm;
+    else if (di->d == 2)    // distributed 2D mesh
+      comm = (**GetAny< const DistributedMesh<Mesh2> **>((*di->DTh)(stack))).comm;
     else
       ffassert(0);
     dscope.check(comm);   // avant la reduction : tous les rangs levent l'erreur ensemble
@@ -3931,9 +3958,62 @@ struct DistPlotRef {
   long mesh;    // numero de maillage dans le plot
 };
 // Item maillage seul (5, 50, 55) : ni Psub, ni Ksub, ni valeurs dans le flux
-static inline bool distPlotMeshOnly(long what) { return what == 5 || what == 50 || what == 55; }
+// (0: the mesh of a Dmesh2; these tests are used on distributed items only)
+static inline bool distPlotMeshOnly(long what) { return what == 5 || what == 50 || what == 55 || what == 0; }
 // Items complexes : 16, 17 (volume), 18, 19 (surface), 20, 21 (courbe)
-static inline bool distPlotComplex(long what) { return what >= 16 && what <= 21; }
+// and 11, 12 (distributed 2D mesh)
+static inline bool distPlotComplex(long what) { return (what >= 16 && what <= 21) || what == 11 || what == 12; }
+
+// the 3 coordinates of a vertex in the buffers of the pieces (z = 0 for the 2D mesh)
+template< class V >
+static inline void putXYZ(vector< char > &b, const V &P) {
+  for (int i = 0; i < 3; ++i) {
+    const double c = i < V::d ? (double)P[i] : 0.;
+    const char *p = (const char *)&c;
+    b.insert(b.end( ), p, p + sizeof(double));
+  }
+}
+// the face fc of the element kc of the cover mesh: inside the domain (a cut of the distribution, not a boundary
+// of the global mesh); on a 2D mesh an internal boundary edge given by the user is a boundary
+template< class Mesh >
+static inline bool coverFaceInside(const Mesh &Cv, int kc, int fc) { return Cv.ElementAdj(kc, fc) >= 0; }
+static inline bool coverFaceInside(const Mesh2 &Cv, int kc, int fc) {
+  return Cv.ElementAdj(kc, fc) >= 0 && Cv.BoundaryEdgeOfElement(kc, fc) < 0;
+}
+// the values of the component cmp of a distributed FE function at the points Psub of the sub-elements Ksub of each
+// element (the format of the items of ffglut): newSaveDraw; on the 2D mesh the subdivision of Send2dMesh2
+template< class Mesh, class K >
+static KN< K > distSaveDraw(FEbase< K, v_dfes< Mesh > > *fe, int cmp, KN< typename Mesh::RdHat > &Psub, KN< int > &Ksub) {
+  int lg;
+  return fe->Vh->newSaveDraw(*fe->x( ), cmp, lg, Psub, Ksub, 0);
+}
+template< class K >
+static KN< K > distSaveDraw(FEbase< K, v_dfes< Mesh2 > > *fe, int cmp, KN< R2 > &Psub, KN< int > &Ksub) {
+  const FESpace2 &Vh = *fe->Vh;
+  const Mesh2 &Th = Vh.Th;
+  int nsb = Vh.TFE[0]->nbsubdivision;
+  int nsubT = NbOfSubTriangle(nsb);
+  int nsubV = NbOfSubInternalVertices(nsb);
+  Psub.resize(nsubV);
+  Ksub.resize(nsubT * 3);
+  for (int i = 0; i < nsubV; ++i) Psub[i] = SubInternalVertex(nsb, i);
+  for (int sk = 0, p = 0; sk < nsubT; ++sk)
+    for (int i = 0; i < 3; ++i, ++p) Ksub[p] = numSubTriangle(nsb, sk, i);
+  KN< K > V1((long)nsubV * Th.nt);
+  KN_< K > U(*fe->x( ));
+  for (int k = 0, p = 0; k < Th.nt; k++) {
+    FElement2 Kh = Vh[k];
+    int nbdf = Kh.NbDoF( );
+    KN< K > fk(nbdf);
+    LocalDofMesh2(Kh, U, fk);
+    KNMK< R > fb(nbdf, Kh.N, last_operatortype);
+    for (int l = 0; l < nsubV; l++) {
+      Kh.BF(Fop_D0, Psub[l], fb);
+      V1[p++] = ValueMesh2< K >(fb, fk, cmp);
+    }
+  }
+  return V1;
+}
 
 template< class T >
 static void putPOD(vector< char > &b, const T &x) {
@@ -3957,7 +4037,7 @@ template< class Mesh >
 static void packPiece(vector< char > &b, const Mesh &Th, const KN_< double > &V) {
   const int nve = Mesh::Element::nv, nvbe = Mesh::BorderElement::nv;
   putPOD(b, Th.nv); putPOD(b, Th.nt); putPOD(b, Th.nbe);
-  for (int k = 0; k < Th.nv; ++k) { putPOD(b, Th(k).x); putPOD(b, Th(k).y); putPOD(b, Th(k).z); }
+  for (int k = 0; k < Th.nv; ++k) putXYZ(b, Th(k));
   for (int k = 0; k < Th.nv; ++k) putPOD(b, (int)Th(k).lab);
   for (int k = 0; k < Th.nt; ++k)
     for (int j = 0; j < nve; ++j) putPOD(b, (int)Th(Th[k][j]));
@@ -4032,7 +4112,7 @@ static void buildOwnedPlotMesh(const DistributedMesh< Mesh > &D) {
         if (d < dmin) { dmin = d; fc = j; }
       }
       ffassert(dmin <= 1e-10 * (Rd(Th[k][0]) - Rd(Th[k][1])).norme2( ));
-      trueBoundary = Cv->ElementAdj(kc, fc) < 0;
+      trueBoundary = !coverFaceInside(*Cv, kc, fc);
     }
     if (trueBoundary) { keepBe[b] = 1; ++nbe; }
   }
@@ -4044,7 +4124,7 @@ static void buildOwnedPlotMesh(const DistributedMesh< Mesh > &D) {
   for (int v = 0; v < Th.nv; ++v)
     if (newv[v] >= 0) oldv[newv[v]] = v;
   putPOD(buf, nv); putPOD(buf, nt); putPOD(buf, nbe);
-  for (int i = 0; i < nv; ++i) { putPOD(buf, Th(oldv[i]).x); putPOD(buf, Th(oldv[i]).y); putPOD(buf, Th(oldv[i]).z); }
+  for (int i = 0; i < nv; ++i) putXYZ(buf, Th(oldv[i]));
   for (int i = 0; i < nv; ++i) putPOD(buf, (int)Th(oldv[i]).lab);
   for (int c = 0; c < nt; ++c)
     for (int j = 0; j < nve; ++j) putPOD(buf, newv[Th(Th[D.plotOwnedElements[c]][j])]);
@@ -4211,16 +4291,15 @@ static bool gatherDistItem(FEbase< K, v_dfes< Mesh > > *const *fe, const int *cm
   const int root = distPlotRoot(*D, onlyRank);
   if (root < 0) return false;
 
-  int lg;
   KN< typename Mesh::RdHat > Psub;
   KN< int > Ksub;
-  KN< K > V0 = fe[0]->Vh->newSaveDraw(*fe[0]->x( ), cmp[0], lg, Psub, Ksub, 0);
+  KN< K > V0 = distSaveDraw(fe[0], cmp[0], Psub, Ksub);
   KN< K > V(nc * V0.N( ));
   for (long j = 0; j < V0.N( ); ++j) V[nc * j] = V0[j];
   for (int c = 1; c < nc; ++c) {
     KN< typename Mesh::RdHat > Pc;
     KN< int > Kc;
-    KN< K > Vc = fe[c]->Vh->newSaveDraw(*fe[c]->x( ), cmp[c], lg, Pc, Kc, 0);
+    KN< K > Vc = distSaveDraw(fe[c], cmp[c], Pc, Kc);
     ffassert(Vc.N( ) == V0.N( ));
     for (long j = 0; j < V0.N( ); ++j) V[nc * j + c] = Vc[j];
   }
@@ -4276,7 +4355,7 @@ static void packLocalPiece(vector< char > &b, const DistributedMesh< Mesh > &D, 
       const double d = (Rd((*Cv)[kc][j]) - P).norme2( );
       if (d < dmin) { dmin = d; fc = j; }
     }
-    if (Cv->ElementAdj(kc, fc) >= 0) { const int lab = -111111; memcpy(&b[pos], &lab, sizeof(int)); }
+    if (coverFaceInside(*Cv, kc, fc)) { const int lab = -111111; memcpy(&b[pos], &lab, sizeof(int)); }
   }
 }
 template< class Mesh, class K >
@@ -4293,16 +4372,15 @@ static bool localDistItem(FEbase< K, v_dfes< Mesh > > *const *fe, const int *cmp
     if (!fe[c]->x( ) || !fe[c]->Vh) localError("plot: distributed FE function not initialized");
     if (&dist(*fe[c]->Vh).DTh( ) != D) localError("plot: distributed FE function is outdated (Dmesh reassigned): use u=u first");
   }
-  int lg;
   KN< typename Mesh::RdHat > Psub;
   KN< int > Ksub;
-  KN< K > V0 = fe[0]->Vh->newSaveDraw(*fe[0]->x( ), cmp[0], lg, Psub, Ksub, 0);
+  KN< K > V0 = distSaveDraw(fe[0], cmp[0], Psub, Ksub);
   KN< K > V(nc * V0.N( ));
   for (long j = 0; j < V0.N( ); ++j) V[nc * j] = V0[j];
   for (int c = 1; c < nc; ++c) {
     KN< typename Mesh::RdHat > Pc;
     KN< int > Kc;
-    KN< K > Vc = fe[c]->Vh->newSaveDraw(*fe[c]->x( ), cmp[c], lg, Pc, Kc, 0);
+    KN< K > Vc = distSaveDraw(fe[c], cmp[c], Pc, Kc);
     ffassert(Vc.N( ) == V0.N( ));
     for (long j = 0; j < V0.N( ); ++j) V[nc * j + c] = Vc[j];
   }
@@ -4533,7 +4611,7 @@ AnyType Plot::operator( )(Stack s) const {
   // plot to ffglut (the same as plot(uTab) of plotD/plotDP0/plotDmesh); collective on c: all its processes must call
   // plot. Default (no comm=, as comm=mpiCommSelf, for compatibility), global=false, FreeFem++ (sequential) or a
   // communicator of one process: the usual plot (the local piece; a plot called by process 0 only is possible).
-  // a plot of distributed items (Dmesh3, DmeshS, DmeshL) is already global: no global= / comm= plot then
+  // a plot of distributed items (Dmesh3, DmeshS, DmeshL, Dmesh2) is already global: no global= / comm= plot then
   bool hasDist = false;
   for (size_t i = 0; i < l.size( ); i++)
     if (l[i].dist) hasDist = true;
@@ -4552,6 +4630,7 @@ AnyType Plot::operator( )(Stack s) const {
   vector< DistPlotItem< Mesh3 > > dItems3;    // racine de plot seulement
   vector< DistPlotItem< MeshS > > dItemsS;
   vector< DistPlotItem< MeshL > > dItemsL;
+  vector< DistPlotItem< Mesh2 > > dItems2;    // distributed 2D meshes
   for (size_t i = 0; i < l.size( ); i++)    // ordre des arguments : meme ordre des collectifs sur tous les rangs
     if (l[i].dist == 3) {
       DistPlotItem< Mesh3 > it;
@@ -4562,12 +4641,16 @@ AnyType Plot::operator( )(Stack s) const {
     } else if (l[i].dist == 1) {
       DistPlotItem< MeshL > it;
       if (gatherDistAny(l[i], s, onlyRank, byrank, it, distLocal)) dItemsL.push_back(it);
+    } else if (l[i].dist == 4) {
+      DistPlotItem< Mesh2 > it;
+      if (gatherDistAny(l[i], s, onlyRank, byrank, it, distLocal)) dItems2.push_back(it);
     }
 
 
   if (ThePlotStream || gplot) {
     // byrank : un plot complet par rang de comm (ou le seul rang demande) ; sinon un seul plot
     size_t nRanks = max(distPlotMaxPieces(dItems3), max(distPlotMaxPieces(dItemsS), distPlotMaxPieces(dItemsL)));
+    nRanks = max(nRanks, distPlotMaxPieces(dItems2));
     const int nPlots = (byrank && nRanks) ? (onlyRank >= 0 ? 1 : (int)nRanks) : 1;
     for (int ip = 0; ip < nPlots; ++ip) {
     const int pr = (byrank && nRanks) ? (onlyRank >= 0 ? (int)onlyRank : ip) : -1;
@@ -4815,6 +4898,8 @@ AnyType Plot::operator( )(Stack s) const {
     distPlotRefs(dItems3, pr, kth3, dRef3);
     distPlotRefs(dItemsS, pr, kthS, dRefS);
     distPlotRefs(dItemsL, pr, kthL, dRefL);
+    vector< DistPlotRef< Mesh2 > > dRef2;
+    distPlotRefs(dItems2, pr, kth, dRef2);
 
     // the pairs (number, mesh) of each type, and the items of the plot (parameter theplot: the stream of ffglut, or
     // a temporary block in a global plot)
@@ -5013,6 +5098,7 @@ AnyType Plot::operator( )(Stack s) const {
       theplot.SendMeshes( );
       theplot << kth;
       sendMeshes2(theplot);
+      writeDistMeshes(theplot, dRef2);
       // only send of volume meshes 3D if completed mesh3 (meshS!=NULL or/and !=meshL!=NULL)
       if (kth3) {
         theplot.SendMeshes3( );
@@ -5034,8 +5120,9 @@ AnyType Plot::operator( )(Stack s) const {
       }
       // end of what ploting for meshes
       theplot.SendPlots( );
-      theplot << (long)(ll.size( ) + dRef3.size( ) + dRefS.size( ) + dRefL.size( ));
+      theplot << (long)(ll.size( ) + dRef3.size( ) + dRefS.size( ) + dRefL.size( ) + dRef2.size( ));
       sendItems(theplot);
+      writeDistItems(theplot, dRef2);
       // distributed items (same format as Send3d / SendS / SendL)
       writeDistItems(theplot, dRef3);
       writeDistItems(theplot, dRefS);
@@ -6425,6 +6512,15 @@ void init_lgfem( ) {
   Dcl_TypeandPtr< pdfLcbasearray >( );
   Dcl_Type< pdfLc >( );
   Dcl_Type< pdfLcarray >( );
+  // Dcl type for the FE functions on a distributed 2D mesh
+  Dcl_TypeandPtr< pdf2rbase >( );
+  Dcl_TypeandPtr< pdf2rbasearray >( );
+  Dcl_Type< pdf2r >( );
+  Dcl_Type< pdf2rarray >( );
+  Dcl_TypeandPtr< pdf2cbase >( );
+  Dcl_TypeandPtr< pdf2cbasearray >( );
+  Dcl_Type< pdf2c >( );
+  Dcl_Type< pdf2carray >( );
 
   //  cast of eigen value  mai 2009 ...
   map_type[typeid(FEbaseArrayKn< double > *).name( )]->AddCast
@@ -6492,6 +6588,9 @@ void init_lgfem( ) {
   map_type[typeid(pdfesL).name()]   = new ForEachType<pdfesL>();
   map_type[typeid(pdfesL *).name()] = new ForEachTypePtrfspace<pdfesL, 50>();
 
+  map_type[typeid(pdfes2).name()]   = new ForEachType<pdfes2>();                 // 2D mesh distributed
+  map_type[typeid(pdfes2 *).name()] = new ForEachTypePtrfspace<pdfes2, 20>();
+
 
   //
   Dcl_Type< const QuadratureFormular * >( );
@@ -6558,6 +6657,8 @@ void init_lgfem( ) {
   Dcl_Type< const Call_FormBilinear<v_fes2d, v_fes2d > * >( );   // to set Matrix, 2D mesh
   Dcl_Type<const Call_FormLinear<v_dfesL>*>();
   Dcl_Type<const Call_FormBilinear<v_dfesL, v_dfesL>*>();
+  Dcl_Type<const Call_FormLinear<v_dfes2>*>();                 // to set Vector, 2D mesh distributed
+  Dcl_Type<const Call_FormBilinear<v_dfes2, v_dfes2>*>();      // to set Mat, 2D mesh distributed
 
 
   Dcl_Type< const Call_FormBilinear<v_fesS, v_fes3> * >( );   // 3D Surf / 3D volume on meshS
@@ -6647,6 +6748,12 @@ void init_lgfem( ) {
                            AddIncrement<const DistributedMesh<MeshL>*>, NotReturnOfthisType);
   zzzfff->Add("DmeshL", atype<const DistributedMesh<MeshL>**>());
 
+  // the distributed 2D mesh: Dmesh2, and Dmesh (as mesh / mesh2)
+  Dcl_TypeandPtr<const DistributedMesh<Mesh2>*>(0, 0, ::InitializePtr<const DistributedMesh<Mesh2>*>, ::DestroyPtr<const DistributedMesh<Mesh2>*>,
+                           AddIncrement<const DistributedMesh<Mesh2>*>, NotReturnOfthisType);
+  zzzfff->Add("Dmesh2", atype<const DistributedMesh<Mesh2>**>());
+  zzzfff->Add("Dmesh", atype<const DistributedMesh<Mesh2>**>());
+
   Dcl_TypeandPtr< const TransferPlan<Mesh3>* >(0, 0,
       ::InitializePtr< const TransferPlan<Mesh3>* >, ::DestroyPtr< const TransferPlan<Mesh3>* >,
       AddIncrement< const TransferPlan<Mesh3>* >, NotReturnOfthisType);
@@ -6661,6 +6768,12 @@ void init_lgfem( ) {
       ::InitializePtr< const TransferPlan<MeshL>* >, ::DestroyPtr< const TransferPlan<MeshL>* >,
       AddIncrement< const TransferPlan<MeshL>* >, NotReturnOfthisType);
   zzzfff->Add("DtransferL", atype< const TransferPlan<MeshL>** >());
+
+  Dcl_TypeandPtr< const TransferPlan<Mesh2>* >(0, 0,
+      ::InitializePtr< const TransferPlan<Mesh2>* >, ::DestroyPtr< const TransferPlan<Mesh2>* >,
+      AddIncrement< const TransferPlan<Mesh2>* >, NotReturnOfthisType);
+  zzzfff->Add("Dtransfer2", atype< const TransferPlan<Mesh2>** >());
+  zzzfff->Add("Dtransfer", atype< const TransferPlan<Mesh2>** >());
 
 
 
@@ -6684,6 +6797,11 @@ void init_lgfem( ) {
   TheOperators->Add(
     "<-",
     new OpMake_Dpfes< pdfesL, MeshL, TypeOfFEL, pdfesL_tefk >    // sorti dans un 2ᵉ appel
+    );
+  TheOperators->Add(    // fespace on a distributed 2D mesh
+    "<-",
+    new OneOperatorCode< OP_MakeDPtr<Mesh2, TypeOfFE2d, pdfes2_tef>>,
+    new OpMake_Dpfes< pdfes2, Mesh2, TypeOfFE2d, pdfes2_tefk >
     );
   TheOperators->Add(    // fespace on a 2D mesh
     "<-",
@@ -7189,6 +7307,23 @@ void init_lgfem( ) {
   Add< const C_args * >("(", "", new OpCall_FormLinear2< C_args, vect_generic_v_fes  >);      
   Add< const C_args * >("(", "", new OpCall_CompositeFormBilinear< C_args, vect_generic_v_fes, vect_generic_v_fes >);   
 
+  // ---- variational forms on a distributed 2D mesh (as the ones of Dmesh3 / DmeshS / DmeshL above) ----
+  TheOperators->Add("=",
+                    new OpArraytoLinearForm< double, Mesh2, v_dfes2 >(atype< KN_< double > >( ), false, false),
+                    new OpArraytoLinearForm< Complex, Mesh2, v_dfes2 >(atype< KN_< Complex > >( ), false, false));
+  TheOperators->Add("<-",
+                    new OpArraytoLinearForm< double, Mesh2, v_dfes2 >(atype< KN< double > * >( ), true, true),
+                    new OpArraytoLinearForm< Complex, Mesh2, v_dfes2 >(atype< KN< Complex > * >( ), true, true));
+  TheOperators->Add("+=",
+                    new OpArraytoLinearForm< double, Mesh2, v_dfes2 >(atype< KN_< double > >( ), false, false, false),
+                    new OpArraytoLinearForm< Complex, Mesh2, v_dfes2 >(atype< KN_< Complex > >( ), false, false, false));
+  Add<const FormBilinear*>("(", "", new OpCall_FormBilinear<FormBilinear, v_dfes2, v_dfes2>);
+  Add<const FormBilinear*>("(", "", new OpCall_FormLinear2<FormBilinear, v_dfes2>);
+  Add<const C_args*>("(", "", new OpCall_FormBilinear<C_args, v_dfes2, v_dfes2>);
+  Add<const C_args*>("(", "", new OpCall_FormLinear2<C_args, v_dfes2>);
+  TheOperators->Add("<-", new OpMatrixDistributedRefused<double, v_dfes2>, new OpMatrixDistributedRefused<Complex, v_dfes2>);
+  TheOperators->Add("=",  new OpMatrixDistributedRefused<double, v_dfes2>, new OpMatrixDistributedRefused<Complex, v_dfes2>);
+
   // matrix = varf on distributed fespace : explicit rebuttal
   TheOperators->Add("<-", new OpMatrixDistributedRefused<double, v_dfes3>,
                           new OpMatrixDistributedRefused<double, v_dfesS>,
@@ -7559,6 +7694,8 @@ E_F0 *Op_CopyArray::code(const basicAC_F0 &args) const {
   if (!r) r = Op_CopyArrayDT< Complex, MeshS >(a, b);
   if (!r) r = Op_CopyArrayDT< double,  MeshL >(a, b);
   if (!r) r = Op_CopyArrayDT< Complex, MeshL >(a, b);
+  if (!r) r = Op_CopyArrayDT< double,  Mesh2 >(a, b);
+  if (!r) r = Op_CopyArrayDT< Complex, Mesh2 >(a, b);
 
   if (r) return r;
   else {
@@ -7645,6 +7782,8 @@ C_F0 NewFEvariable(ListOfId *pids, Block *currentblock, C_F0 &fespacetype, CC_F0
     return NewFEvariableT< v_fes2d, 2 >(pids, currentblock, fespacetype, init, cplx, dim);
   else if (dim == 50)
   return NewFEvariableT<v_dfesL, 50>(pids, currentblock, fespacetype, init, cplx, dim);
+  else if (dim == 20)    // distributed 2D mesh
+    return NewFEvariableT<v_dfes2, 20>(pids, currentblock, fespacetype, init, cplx, dim);
   //else if (dim == 6)
   //  return NewVecFEvariableT(pids, currentblock, fespacetype, init, cplx, dim); // Morice Fonction non testee
   //else if (dim == 7)
@@ -7777,6 +7916,7 @@ aType typeFESpace(const basicAC_F0 &args) {
   aType t_mDS = atype< const DistributedMesh<MeshS>* * >( );
   aType t_mD3 = atype< const DistributedMesh<Mesh3>* * >( );
   aType t_mDL = atype<const DistributedMesh<MeshL>* *>();
+  aType t_mD2 = atype<const DistributedMesh<Mesh2>* *>();
 
   aType t_tfe = atype< TypeOfFE2d * >( );    // a finite element name
   aType t_tfe3 = atype< TypeOfFE3 * >( );
@@ -7860,6 +8000,10 @@ aType typeFESpace(const basicAC_F0 &args) {
         ffassert(dm == 50 || dm < 0); 
         dm = 50; 
       }
+      else if (tl == t_mD2) {    // distributed 2D mesh
+        ffassert(dm == 20 || dm < 0);
+        dm = 20;
+      }
       // array
       else if (tl == t_a) {
         const E_Array &ea = *dynamic_cast< const E_Array * >(args[i].LeftValue( ));
@@ -7899,6 +8043,8 @@ aType typeFESpace(const basicAC_F0 &args) {
       ret = atype<pdfes3*>(); // 3D fespace (volume distributed)
     else if (dm == 50) 
       ret = atype<pdfesL*>();
+    else if (dm == 20)
+      ret = atype<pdfes2*>();    // 2D fespace (distributed)
     else {
       cerr << " typeFESpace:: bug dim: maes/EZFv mesh dim :" << dm << " type FE " << id + 2 << endl;
       ffassert(0);

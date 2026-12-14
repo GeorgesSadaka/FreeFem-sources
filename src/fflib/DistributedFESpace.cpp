@@ -47,6 +47,30 @@ KN<long> buildInterfaceDofList(const DistributedMesh<Mesh>& D, int j, const GFES
     return out;
 }
 
+// A dof given several times in the list of a neighbour (periodic fespace: the dof of the two periodic sides are
+// the same dof of Vhi, not of the space of the intersection mesh) is kept once, at its first place; the list is
+// unchanged without such a dof
+static void keepFirstOccurrences(KN<long>& L, int ndof) {
+    std::vector<char> seen(ndof, 0);
+    long n = 0;
+    for (long p = 0; p < L.n; ++p) {
+        if (seen[L[p]]) continue;
+        seen[L[p]] = 1;
+        ++n;
+    }
+    if (n == L.n) return;
+    KN<long> U(n);
+    seen.assign(ndof, 0);
+    n = 0;
+    for (long p = 0; p < L.n; ++p) {
+        if (seen[L[p]]) continue;
+        seen[L[p]] = 1;
+        U[n++] = L[p];
+    }
+    L.resize(n);
+    L = U;
+}
+
 template<class Mesh>
 KN<KN<long>> buildDofIntersection(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& Vhi){
     const int nN = D.neighborRanks.n;
@@ -58,6 +82,7 @@ KN<KN<long>> buildDofIntersection(const DistributedMesh<Mesh>& D, const GFESpace
     for (int j = 0; j < nN; ++j){
         if (D.overlap == 0) {
             dofI[1+j] = buildInterfaceDofList(D, j, Vhi);
+            keepFirstOccurrences(dofI[1+j], Vhi.NbOfDF);
             continue;
         }
         KN<int> n2o;
@@ -65,6 +90,7 @@ KN<KN<long>> buildDofIntersection(const DistributedMesh<Mesh>& D, const GFESpace
         {
             GFESpace<Mesh> Wh(*WhMesh, *Vhi.TFE[0]);
             dofI[1+j] = restrictDOF(Wh, Vhi, n2o);
+            keepFirstOccurrences(dofI[1+j], Vhi.NbOfDF);
         }
         WhMesh->destroy();
     }
@@ -192,4 +218,9 @@ template GFESpace<MeshS>* newDistributedFESpace(const DistributedMesh<MeshS>& DT
 template class DGFESpace<MeshL>;
 template const DGFESpace<MeshL>& dist(const GFESpace<MeshL>& Vh);
 template GFESpace<MeshL>* newDistributedFESpace(const DistributedMesh<MeshL>& DTh, const GTypeOfFE<MeshL>& tfe, int nbequibe, int* equibe);
+
+// 2D mesh
+template class DGFESpace<Mesh2>;
+template const DGFESpace<Mesh2>& dist(const GFESpace<Mesh2>& Vh);
+template GFESpace<Mesh2>* newDistributedFESpace(const DistributedMesh<Mesh2>& DTh, const GTypeOfFE<Mesh2>& tfe, int nbequibe, int* equibe);
 

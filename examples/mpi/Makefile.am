@@ -38,7 +38,15 @@ TESTS_MPI_METIS = DDM-Schwarz-Lame-2d.edp \
 	DDM-Schwarz-Stokes-2d.edp \
 	MPIGMRES2D.edp \
 	MPIGMRES3D.edp \
-	test_distribute_scatter.edp
+	test_distribute_scatter.edp \
+	test_distribute2d.edp \
+	test_interpolationDMeshes2d.edp \
+	test_plotDistributed2d.edp
+
+# distributed 2D mesh (Dmesh2) with the solvers of PETSc
+TESTS_MPI_METIS_PETSC = distributedmesh2.edp \
+	test_distributedSolver2d.edp \
+	test_periodicDistributed2d.edp
 
 TESTS_MPI_METIS_PARMETIS = parmetis-3d.edp \
 	parmetis.edp
@@ -69,6 +77,10 @@ endif PARMETIS
 if PARMMG
 CONDITIONAL_MPI_METIS_PARMMG = $(TESTS_MPI_METIS_PARMMG)
 endif PARMMG
+
+if PETSC
+CONDITIONAL_MPI_METIS_PETSC = $(TESTS_MPI_METIS_PETSC)
+endif PETSC
 endif METIS
 
 if MUMPS
@@ -84,6 +96,7 @@ TESTS = $(TESTS_MPI) \
 	$(TESTS_MPI_METIS) \
 	$(TESTS_MPI_METIS_PARMETIS) \
 	$(TESTS_MPI_METIS_PARMMG) \
+	$(TESTS_MPI_METIS_PETSC) \
 	$(TESTS_MPI_MUMPS) \
 	$(TESTS_MPI_MUMPS_ARPACK)
 
@@ -91,6 +104,7 @@ LIST_CONDITIONAL = $(CONDITIONAL_MPI) \
 	$(CONDITIONAL_MPI_METIS) \
 	$(CONDITIONAL_MPI_METIS_PARMETIS) \
 	$(CONDITIONAL_MPI_METIS_PARMMG) \
+	$(CONDITIONAL_MPI_METIS_PETSC) \
 	$(CONDITIONAL_MPI_MUMPS) \
 	$(CONDITIONAL_MPI_MUMPS_ARPACK)
 

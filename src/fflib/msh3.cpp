@@ -12027,14 +12027,17 @@ Mesh* buildInterfaceSubmesh(const DistributedMesh<Mesh>& D, int j, KN<int>& n2o)
 template MeshS* buildIntersectionSubmesh<MeshS>(const DistributedMesh<MeshS>&, int, KN<int>&);
 template Mesh3* buildIntersectionSubmesh<Mesh3>(const DistributedMesh<Mesh3>&, int, KN<int>&);
 template MeshL* buildIntersectionSubmesh<MeshL>(const DistributedMesh<MeshL>&, int, KN<int>&);
+template Mesh2* buildIntersectionSubmesh<Mesh2>(const DistributedMesh<Mesh2>&, int, KN<int>&);
 
 template MeshS* buildInterfaceSubmesh<MeshS>(const DistributedMesh<MeshS>&, int, KN<int>&);
 template Mesh3* buildInterfaceSubmesh<Mesh3>(const DistributedMesh<Mesh3>&, int, KN<int>&);
 template MeshL* buildInterfaceSubmesh<MeshL>(const DistributedMesh<MeshL>&, int, KN<int>&);
+template Mesh2* buildInterfaceSubmesh<Mesh2>(const DistributedMesh<Mesh2>&, int, KN<int>&);
 
 template KN<int> n2oFromSplit<Mesh3>(const Mesh3&, const Mesh3&, const KN<int>&);
 template KN<int> n2oFromSplit<MeshS>(const MeshS&, const MeshS&, const KN<int>&);
 template KN<int> n2oFromSplit<MeshL>(const MeshL&, const MeshL&, const KN<int>&);
+template KN<int> n2oFromSplit<Mesh2>(const Mesh2&, const Mesh2&, const KN<int>&);
 
 template <class Mesh>
 class DistributeMesh : public OneOperator {
@@ -12425,6 +12428,8 @@ template DistributedMesh<Mesh3>* buildDistributedMesh<Mesh3>(const Mesh3 *, cons
                                                               long, double, long, bool, bool);
 template DistributedMesh<MeshL>* buildDistributedMesh<MeshL>(const MeshL *, const KN_<long> *, pcommworld, std::string, long, bool,
                                                               long, double, long, bool, bool);
+template DistributedMesh<Mesh2>* buildDistributedMesh<Mesh2>(const Mesh2 *, const KN_<long> *, pcommworld, std::string, long, bool,
+                                                              long, double, long, bool, bool);
 
 template<class Mesh>
 const Mesh* get_localmesh(Stack stack, const DistributedMesh<Mesh>** const & DTh)
@@ -12610,10 +12615,12 @@ static void Load_Init_msh3( ) {
   registerDistributedMeshOps<MeshS>();
   registerDistributedMeshOps<Mesh3>();
   registerDistributedMeshOps<MeshL>();
+  registerDistributedMeshOps<Mesh2>();    // Dmesh2: the distributed 2D mesh
 
   registerTransferInterpolateOps<MeshS>();
   registerTransferInterpolateOps<Mesh3>();
   registerTransferInterpolateOps<MeshL>();
+  registerTransferInterpolateOps<Mesh2>();
 }
 
 // <<msh3_load_init>> static loading: calling Load_Init() from a function which is accessible from

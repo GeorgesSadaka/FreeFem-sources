@@ -162,44 +162,7 @@ template<> struct MPI_TAG<const Mesh2* > { static const int TAG=1060; };
 // 2D mesh: rebuilt from the serialization of GenericMesh (GenericMesh::serialize),
 // through the constructor of Mesh2 which builds the adjacency, the boundary links and the search tree
 static Fem2D::Mesh2 *Mesh2FromSerialize (const Serialize &serialized) {
-  typedef Fem2D::Mesh2 Mesh2;
-  const int nve = Mesh2::Element::nv, nvbe = Mesh2::BorderElement::nv, d = Mesh2::Rd::d;
-  int havebordermesh, dd, nnve, nnvbe, nt, nv, nbe;
-  long long l = 0;
-  size_t pp = 0;
-  serialized.get(pp, l);
-  serialized.get(pp, dd);
-  serialized.get(pp, havebordermesh);
-  serialized.get(pp, nnve);
-  serialized.get(pp, nnvbe);
-  serialized.get(pp, nt);
-  serialized.get(pp, nv);
-  serialized.get(pp, nbe);
-  ffassert(d == dd && nve == nnve && nvbe == nnvbe && !havebordermesh);
-  Mesh2::Vertex *v = new Mesh2::Vertex[nv];
-  Mesh2::Element *t = new Mesh2::Element[nt];
-  Mesh2::BorderElement *b = new Mesh2::BorderElement[nbe];
-  for (int i = 0; i < nv; ++i) {
-    for (int j = 0; j < d; ++j)
-      serialized.get(pp, v[i][j]);
-    serialized.get(pp, v[i].lab);
-  }
-  for (int i = 0; i < nt; ++i) {
-    int ii[3], lab;
-    for (int j = 0; j < nve; ++j)
-      serialized.get(pp, ii[j]);
-    serialized.get(pp, lab);
-    t[i].set(v, ii, lab);
-  }
-  for (int i = 0; i < nbe; ++i) {
-    int ii[2], lab;
-    for (int j = 0; j < nvbe; ++j)
-      serialized.get(pp, ii[j]);
-    serialized.get(pp, lab);
-    b[i].set(v, ii, lab);
-  }
-  ffassert(pp == serialized.size());
-  return new Mesh2(nv, nt, nbe, v, t, b);
+  return new Fem2D::Mesh2(serialized);
 }
 
 template<> struct MPI_TAG<Matrice_Creuse<double> *> { static const int TAG=1020; };

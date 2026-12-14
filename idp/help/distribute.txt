@@ -1,10 +1,10 @@
-distribute : a distributed mesh (Dmesh3, DmeshS, DmeshL) built from a mesh,
+distribute : a distributed mesh (Dmesh3, DmeshS, DmeshL, Dmesh2) built from a mesh,
 with partitioning and overlap done in the kernel (FreeFem++-mpi).
 
   Definition:
     DmeshS DTh = distribute(Th, overlap=1, partmethod="metis", ...);
     Dmesh3 DTh = distribute(Th3, ...);   DmeshL DTh = distribute(ThL, ...);
-  There is no distributed type for the 2D mesh: use a meshS (square3).
+    Dmesh2 DTh = distribute(Th2d, ...);  // the 2D mesh: see help("Dmesh2")
 
   Named parameters:
     overlap=     number of layers of overlap (default 1; 0 is possible)
@@ -46,7 +46,7 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
 
   Transfer between two distributed meshes:
     Dtransfer3 P = transferPlan(Udh1, Udh2); interpolateD(P, u1[], u2[]);
-    or u2 = u1;   (DtransferS, DtransferL for DmeshS, DmeshL)
+    or u2 = u1;   (DtransferS, DtransferL, Dtransfer2 for DmeshS, DmeshL, Dmesh2)
 
   Plot (as the plots of local meshes in parallel):
     plot(u)                    the usual plot: the local mesh of process 0

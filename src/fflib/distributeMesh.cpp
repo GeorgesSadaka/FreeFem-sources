@@ -292,9 +292,11 @@ int agreeOnStatus(int local, pcommworld comm){
 static bool hasAttached(const Mesh3& Th) { return Th.meshS != nullptr; }
 static bool hasAttached(const MeshS&) { return false; }
 static bool hasAttached(const MeshL&) { return false; }
+static bool hasAttached(const Mesh2&) { return false; }
 static void rebuildAttached(Mesh3* Th, bool f) {if (f) Th->BuildMeshS();}
 static void rebuildAttached(MeshS*, bool) {}
 static void rebuildAttached(MeshL*, bool) {}
+static void rebuildAttached(Mesh2*, bool) {}
 
 template<class Mesh>
 void sendMesh(const Mesh& Th, int dest, pcommworld comm){
@@ -637,6 +639,7 @@ template Complex distributedReduce<Complex>(pcommworld, Complex);
 template int computeGlobalPartition<MeshS>(const MeshS&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<Mesh3>(const Mesh3&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<MeshL>(const MeshL&, KN<int>&, const std::string&, pcommworld, bool, int);
+template int computeGlobalPartition<Mesh2>(const Mesh2&, KN<int>&, const std::string&, pcommworld, bool, int);
 
 template void sendMesh<MeshS>(const MeshS&, int, pcommworld);
 template MeshS* recvMesh<MeshS>(int, pcommworld);
@@ -644,3 +647,5 @@ template void sendMesh<Mesh3>(const Mesh3&, int, pcommworld);
 template Mesh3* recvMesh<Mesh3>(int, pcommworld);
 template void sendMesh<MeshL>(const MeshL&, int, pcommworld);
 template MeshL* recvMesh<MeshL>(int, pcommworld);
+template void sendMesh<Mesh2>(const Mesh2&, int, pcommworld);
+template Mesh2* recvMesh<Mesh2>(int, pcommworld);

@@ -1,0 +1,73 @@
+Dmesh2 : the distributed 2D mesh (FreeFem++-mpi), built from a mesh by
+distribute, with partitioning and overlap done in the kernel. Dmesh is the
+same type (as mesh / mesh2). The same tools as Dmesh3, DmeshS, DmeshL: see
+also help("distribute").
+
+  Definition:
+    mesh Th = square(40, 40);
+    Dmesh2 DTh = distribute(Th, overlap=1, partmethod="metis", ...);
+    DTh = distribute(Th2);     // new mesh: the fespaces on DTh follow
+
+  Named parameters of distribute:
+    overlap=     number of layers of overlap (default 1; 0 is possible)
+    partmethod=  "metis" (default), "scotch" or "parmetis"
+    partition=   the user partition (int[int], one rank per triangle)
+    comm=        the communicator (default mpiCommWorld)
+    scatter=     true: the mesh is only needed on rank 0 of comm
+    keepGlobal=  true: keep the global mesh (needed by Udh.loc2glob)
+    partworkers= number of processes used by parmetis
+
+  Members of the distributed mesh:
+    DTh.local       the local mesh (with overlap); a Dmesh2 is also cast to
+                    it: mesh ThL = DTh.local; savemesh(DTh.local, "f.msh");
+    DTh.cover       the cover mesh
+    DTh.bordermesh  the border mesh
+  The edges cut by the distribution have the label 10 in the local mesh
+  (an edge of the mesh keeps its label, internal boundaries included).
+
+  Distributed finite element space:
+    fespace Udh(DTh, P1);           // also P2, [P2, P2, P1], Udh<complex>,
+                                    // periodic=[[1, x], [3, x]] (see below)
+    Udh u = f;                      // formula: on the local mesh
+    Udh u = ug;                     // ug a function of the global mesh
+    int2d(DTh)(u), int1d(DTh, 1, 2)(u)    // global values (partition of
+                                    // unity and sum over the processes)
+    varf vPb(u, v) = int2d(DTh)(...) + on(1, u = 0);
+    Mat A = vPb(Udh, Udh);  real[int] rhs = vPb(0, Udh);   // load "PETSc"
+    set(A, sparams = "-ksp_type cg -pc_type asm");  u[] = A^-1 * rhs;
+    solve P(u, v, sparams = "...") = int2d(DTh)(...) + on(...);
+    problem P(u, v, solver = CG, eps = 1e-10) = ...;
+  matrix A = vPb(Udh, Udh) is refused: use Mat (PETSc).
+
+  Members of Udh: Udh.ndof (local), Udh.D (partition of unity), Udh.Th,
+    Udh.intersection, Udh.loc2glob (keepGlobal=true), Udh.numbering,
+    Udh.ndofglobal, Udh.checkPoU (collective ones: on all the processes).
+
+  Transfer between two distributed 2D meshes (other partition, other mesh):
+    Udh2 u2 = u1;   or   u2 = u1;   [a2, b2] = [a1, b1];
+    Dtransfer2 P = transferPlan(Udh1, Udh2);  interpolateD(P, u1[], u2[]);
+  To the global mesh (keepGlobal=true): with Udh.loc2glob and Udh.D,
+    acc[l2g[i]] += D[i] * u[][i], then mpiAllReduce(acc, ug[], ...).
+
+  Periodic fespace: fespace Udh(DTh, P1, periodic=[[1, x], [3, x]]); the
+  two periodic sides of a local mesh must be in this local mesh (one
+  process, or a partition= which cuts the periodic boundaries, e.g. in
+  strips), and Udh.loc2glob is not available.
+
+  Plot (as the plots of local meshes in parallel):
+    plot(u), plot(DTh)         the usual plot: the local mesh of process 0
+    plot(u, global=true) or comm=mpiCommWorld: the global plot (the owned
+                               triangles of all the processes); the
+                               interfaces: label -111111, not drawn with
+                               cmm="... | ddmborder=0"
+    plot([u1, u2], global=true), plot(DTh, byrank=1), plot(u, rank=r)
+
+  Not available on a Dmesh2: arrays of FE functions (Udh[int] u(n)),
+  DTh2 = DTh1 (copy of a variable), an exact partition of unity for RT0
+  with overlap >= 1 (as on Dmesh3), remeshing of the distributed mesh
+  (adapt the global mesh and distribute again; or the local meshes of
+  macro_ddm.idp with adaptmeshddm).
+
+  Examples: examples/mpi/distributedmesh2.edp, test_distribute2d.edp,
+  test_distributedSolver2d.edp, test_interpolationDMeshes2d.edp,
+  test_periodicDistributed2d.edp, test_plotDistributed2d.edp

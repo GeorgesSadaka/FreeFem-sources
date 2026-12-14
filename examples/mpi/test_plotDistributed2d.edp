@@ -1,0 +1,39 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2 (distributed 2D mesh): the plots of distributed 2D meshes and FE functions, next to the plot of the same
+// function of the global mesh. Without ffglut (-nw) nothing is drawn; -case k: only the plot k (0: all).
+include "getARGV.idp"
+int cas = getARGV("-case", 0);
+mesh Th = square(12, 12);
+func f = sin(3 * x) * cos(2 * y);
+Dmesh2 DTh = distribute(Th, overlap = 1);
+fespace Vdh(DTh, P2);
+fespace Vh(Th, P2);
+fespace Wdh(DTh, [P1, P1]);
+fespace Wh(Th, [P1, P1]);
+Vdh u = f;
+Vh ug = f;
+Wdh [u1, u2] = [y - 0.5, 0.5 - x];
+Wh [g1, g2] = [y - 0.5, 0.5 - x];
+Vdh<complex> uc = f + 1i * x;
+Vh<complex> ugc = f + 1i * x;
+NewMacro CASE(k) (cas == 0 || cas == k) EndMacro
+// the global function (process 0) and the global plot of the distributed one: the same picture
+if (CASE(1) && mpirank == 0) plot(ug, fill = 1, cmm = "global function | ddmborder=0");
+if (CASE(2)) plot(u, fill = 1, global = true, cmm = "distributed function, global plot | ddmborder=0");
+if (CASE(3) && mpirank == 0) plot(Th, cmm = "global mesh | ddmborder=0");
+if (CASE(4)) plot(DTh, comm = mpiCommWorld, cmm = "distributed mesh, global plot | ddmborder=0");
+if (CASE(5) && mpirank == 0) plot([g1, g2], cmm = "global vector | ddmborder=0");
+if (CASE(6)) plot([u1, u2], global = true, cmm = "distributed vector, global plot | ddmborder=0");
+if (CASE(7) && mpirank == 0) plot(ugc, fill = 1, cmm = "global complex function | ddmborder=0");
+if (CASE(8)) plot(uc, fill = 1, global = true, cmm = "distributed complex function, global plot | ddmborder=0");
+// the interfaces between the processes (label -111111) are drawn without ddmborder=0
+if (CASE(9)) plot(DTh, u, global = true, cmm = "distributed mesh and function, interfaces");
+// the usual plot: the local mesh of process 0 (overlap included), not collective
+if (CASE(10)) plot(u, fill = 1, cmm = "local mesh of process 0");
+if (CASE(11)) plot(DTh, cmm = "local mesh of process 0");
+// one rank, one plot by rank
+if (CASE(12)) plot(u, fill = 1, rank = mpisize - 1, cmm = "the last rank");
+if (CASE(13)) plot(DTh, byrank = 1, cmm = "one plot by rank");
+if (mpirank == 0) cout << "test_plotDistributed2d: done" << endl;

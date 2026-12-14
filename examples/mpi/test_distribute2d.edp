@@ -1,0 +1,151 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2 (distributed 2D mesh): distribute and its parameters, local meshes, distributed fespaces (partition of
+// unity, global numbering, loc2glob), integrals, compared with the sequential computation on the same mesh
+load "Element_P3"
+// ---- helpers: checks printed by process 0, the values checked are global (the same on all the processes)
+int nbErr = 0, nbCheck = 0;
+NewMacro CHECK(name, val, tol)
+{
+  real vvv = val;
+  nbCheck++;
+  if (!(abs(vvv) <= tol)) nbErr++;
+  string sss = "  ok   ";
+  if (!(abs(vvv) <= tol)) sss = "  FAIL ";
+  if (mpirank == 0) cout << sss << name << " : " << vvv << " (tol " << tol << ")" << endl;
+}
+EndMacro
+func real gmax(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiMAX); return b; }
+func real gsum(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiSUM); return b; }
+NewMacro VERDICT(name)
+if (mpirank == 0) cout << name << ": checks " << nbCheck << ", number of errors = " << nbErr << endl;
+if (nbErr) exit(1);
+EndMacro
+border C(t = 0, 2 * pi) { x = 0.3 * cos(t) + 0.5; y = 0.3 * sin(t) + 0.5; label = 7; }    // internal boundary
+border B1(t = 0, 1) { x = t; y = 0; label = 1; }
+border B2(t = 0, 1) { x = 1; y = t; label = 2; }
+border B3(t = 0, 1) { x = 1 - t; y = 1; label = 3; }
+border B4(t = 0, 1) { x = 0; y = 1 - t; label = 4; }
+mesh Th = buildmesh(B1(12) + B2(12) + B3(12) + B4(12) + C(24));
+func f = 1 + x + 2 * y + x * y;
+fespace Ph(Th, P0);
+Ph part = x + y < 0.9 ? 0 : 1;    // a user partition, which cuts the internal boundary
+int[int] upart(Th.nt);
+for (int k = 0; k < Th.nt; ++k) upart[k] = mpisize > 1 ? part[][k] : 0;
+for (int cas = 0; cas < 6; ++cas) {
+  int ov = cas % 3;    // overlap 0, 1, 2
+  string meth = cas < 3 ? "metis" : "user";
+  if (mpirank == 0) cout << "--- overlap " << ov << " partition: " << meth << endl;
+  Dmesh2 DTh;
+  if (cas < 3) DTh = distribute(Th, overlap = ov, partmethod = "metis", keepGlobal = true);
+  else DTh = distribute(Th, overlap = ov, partition = upart, keepGlobal = true);
+  mesh ThL = DTh.local;
+  {    // the owned triangles: a partition of the triangles of Th
+    fespace Pdh(DTh, P0);
+    fespace PhL(ThL, P0);
+    real[int] D = Pdh.D;
+    CHECK("sum of the owned triangles - Th.nt", gsum(D.sum) - Th.nt, 1e-10)
+    CHECK("area of the owned triangles", gsum(int2d(ThL)(D[nuTriangle])) - Th.measure, 1e-12)
+  }
+  // P1, P2, P3, P1nc, RT0, P1dc, P0: partition of unity, global number of dof, loc2glob, interpolation
+  for (int ife = 0; ife < 6; ++ife) {
+    string nfe;
+    real ePou, eNg, eL2g, eI, eIb, eIe;
+    NewMacro DOFE(FE)
+    {
+      fespace Vdh(DTh, FE);
+      fespace Vh(Th, FE);
+      int ng = Vdh.ndofglobal;
+      ePou = Vdh.checkPoU;
+      eNg = ng - Vh.ndof;
+      int[int] l2g = Vdh.loc2glob;
+      Vh ug = f;
+      Vdh u = f;
+      real e = 0;
+      for (int i = 0; i < Vdh.ndof; ++i) e = max(e, abs(u[][i] - ug[][l2g[i]]));
+      eL2g = gmax(e);
+      // numbering: owned dof counted once
+      int[int] num = Vdh.numbering;
+      real[int] D = Vdh.D;
+      real[int] acc(Vh.ndof), accg(Vh.ndof);
+      acc = 0;
+      for (int i = 0; i < Vdh.ndof; ++i) acc[l2g[i]] += D[i] * u[][i];
+      mpiAllReduce(acc, accg, mpiCommWorld, mpiSUM);
+      accg -= ug[];
+      eL2g = max(eL2g, accg.linfty);
+      eI = int2d(DTh)(u * u + dx(u)) - int2d(Th)(ug * ug + dx(ug));
+      eIb = int1d(DTh, 1, 2, 3, 4)(u * N.x + 1) - int1d(Th, 1, 2, 3, 4)(ug * N.x + 1);
+      eIe = int1d(DTh, 7)(u) - int1d(Th, 7)(ug);
+    }
+    EndMacro
+    if (ife == 0) { nfe = "P1"; DOFE(P1) }
+    if (ife == 1) { nfe = "P2"; DOFE(P2) }
+    if (ife == 2) { nfe = "P3"; DOFE(P3) }
+    if (ife == 3) { nfe = "P1nc"; DOFE(P1nc) }
+    if (ife == 4) { nfe = "P1dc"; DOFE(P1dc) }
+    if (ife == 5) { nfe = "P0"; DOFE(P0) }
+    CHECK(nfe + " checkPoU", ePou, 1e-12)
+    CHECK(nfe + " ndofglobal - ndof", eNg, 0)
+    CHECK(nfe + " loc2glob / D", eL2g, 1e-12)
+    CHECK(nfe + " int2d", eI, 1e-11)
+    CHECK(nfe + " int1d boundary", eIb, 1e-11)
+    // (a discontinuous function has two values on the internal boundary: not compared)
+    if (ife < 4) CHECK(nfe + " int1d internal boundary", eIe, 1e-11)
+  }
+  {    // vector fespaces
+    fespace Wdh(DTh, [P2, P2, P1]);
+    fespace Wh(Th, [P2, P2, P1]);
+    int ng = Wdh.ndofglobal;
+    CHECK("[P2,P2,P1] checkPoU", Wdh.checkPoU, 1e-12)
+    CHECK("[P2,P2,P1] ndofglobal - ndof", ng - Wh.ndof, 0)
+    Wdh [u1, u2, p] = [f, x - y, x * y];
+    Wh [g1, g2, q] = [f, x - y, x * y];
+    CHECK("[P2,P2,P1] int2d", int2d(DTh)(u1 * u2 + p + dy(u2)) - int2d(Th)(g1 * g2 + q + dy(g2)), 1e-11)
+    fespace Rdh(DTh, RT0);
+    fespace Rh(Th, RT0);
+    int ngr = Rdh.ndofglobal;
+    // the partition of unity of RT0 (interpolation of the P1 one) is exact without overlap only, as RT03d on a Dmesh3
+    if (ov == 0) CHECK("RT0 checkPoU", Rdh.checkPoU, 1e-12)
+    CHECK("RT0 ndofglobal - ndof", ngr - Rh.ndof, 0)
+    Rdh [r1, r2] = [x, 2 * y];
+    Rh [s1, s2] = [x, 2 * y];
+    CHECK("RT0 int2d", int2d(DTh)(r1 * r1 + r2) - int2d(Th)(s1 * s1 + s2), 1e-11)
+  }
+}
+{    // user partition, communicator, scatter mode
+  part = x < 0.4 ? 0 : 1;
+  int[int] ipart(Th.nt);
+  for (int k = 0; k < Th.nt; ++k) ipart[k] = mpisize > 1 ? part[][k] : 0;
+  Dmesh2 DTh = distribute(Th, partition = ipart, comm = mpiCommWorld, overlap = 0);
+  fespace Vdh(DTh, P1);
+  mesh ThL = DTh.local;
+  fespace PhL(ThL, P0);
+  fespace Pdh(DTh, P0);
+  PhL bad = (x < 0.4 ? mpirank != 0 : mpirank != 1);    // a triangle of the other part (no overlap)
+  real ebad = bad[].linfty;
+  if (mpisize == 1) ebad = 0;
+  CHECK("partition=: owned triangles in the part", gmax(ebad), 0)
+  Vdh u = f;
+  fespace Vh(Th, P1);
+  Vh ug = f;
+  CHECK("partition=: int2d", int2d(DTh)(u) - int2d(Th)(ug), 1e-11)
+  mesh Ths;
+  if (mpirank == 0) Ths = Th;
+  Dmesh2 DS = distribute(Ths, scatter = true, overlap = 2);
+  fespace Sdh(DS, P2);
+  Sdh us = f;
+  int ng = Sdh.ndofglobal;
+  fespace Sh(Th, P2);
+  CHECK("scatter: ndofglobal", ng - Sh.ndof, 0)
+  CHECK("scatter: checkPoU", Sdh.checkPoU, 1e-12)
+  Sh usg = f;
+  CHECK("scatter: int2d", int2d(DS)(us) - int2d(Th)(usg), 1e-11)
+  Dmesh DA = distribute(Th);    // Dmesh: the same type as Dmesh2
+  DA = distribute(Th, overlap = 2);
+  mesh Tc = DA.cover, Tb = DA.bordermesh;
+  mesh Tl = DA.local;
+  real ecov = Tc.nt < Tl.nt;
+  CHECK("Dmesh alias and cover mesh", gmax(ecov), 0)
+}
+VERDICT("test_distribute2d")

@@ -442,6 +442,11 @@ bool v_dfes<MeshL>::buildperiodic(Stack stack, KN<int>& ndfe) {
     return BuildPeriodic1(nbcperiodic, periodic, *(*ppDTh)->LocalMesh, stack, ndfe);
 }
 
+template<>
+bool v_dfes<Mesh2>::buildperiodic(Stack stack, KN<int>& ndfe) {
+    return BuildPeriodic3(nbcperiodic, periodic, *(*ppDTh)->LocalMesh, stack, ndfe);    // as v_fes2d
+}
+
 
 // the classes GlgVertex, GlgElement, GlgBoundaryElement (language types of Th(i), Th[k], Th.be(e)) are in lgmesh3.hpp
 
@@ -2049,6 +2054,13 @@ inline FEbase<K, v_dfesL> ** MakePtrFE3_2(FEbase<K, v_dfesL> ** const & p, pdfes
     return p;
 }
 
+// 2D mesh distributed
+template<class K>
+inline FEbase<K, v_dfes2> ** MakePtrFE3_2(FEbase<K, v_dfes2> ** const & p, pdfes2 * const & a) {
+    *p = new FEbase<K, v_dfes2>(a);
+    return p;
+}
+
 template<class K,class v_fes>
 class  OneOperatorMakePtrFE3 : public OneOperator 
 {
@@ -2784,6 +2796,9 @@ template<> struct DEvalOf<MeshS> {
 template<> struct DEvalOf<MeshL> {
   template<class K, int dd> static AnyType f(Stack s, const AnyType &a) { return pfLr2R<K, dd, v_dfesL>(s, a); }
 };
+template<> struct DEvalOf<Mesh2> {
+  template<class K, int dd> static AnyType f(Stack s, const AnyType &a) { return pf2r2R<K, dd, v_dfes2>(s, a); }
+};
 
 template<class Mesh, class K>
 static void addDistributedFEEval() {
@@ -2792,11 +2807,13 @@ static void addDistributedFEEval() {
   map_type[typeid(K).name()]->AddCast(new E_F1_funcT<K, pdf>(E::template f<K, 0>));
   Global.Add("dx", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dx>));
   Global.Add("dy", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dy>));
-  Global.Add("dz", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dz>));
+  const bool in3d = Mesh::Rd::d == 3;    // no derivative in z on the 2D mesh
+  if (in3d) Global.Add("dz", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dz>));
   Global.Add("dxx", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dxx>));
   Global.Add("dyy", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dyy>));
   Global.Add("dxy", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dxy>));
   Global.Add("dyx", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dyx>));
+  if (!in3d) return;
   Global.Add("dzx", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dzx>));
   Global.Add("dzy", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dzy>));
   Global.Add("dzz", "(", new E_F1_funcT<K, pdf>(E::template f<K, op_dzz>));
@@ -3677,6 +3694,8 @@ void init_lgmesh3() {
   Add<pdfSc>("[]",".",new OneOperator1<KN<Complex> *,pdfSc>(pf3r2vect<Complex,v_dfesS>));
   Add<pdfLr>("[]",".",new OneOperator1<KN<double> *,pdfLr>(pf3r2vect<R,v_dfesL>));
   Add<pdfLc>("[]",".",new OneOperator1<KN<Complex> *,pdfLc>(pf3r2vect<Complex,v_dfesL>));
+  Add<pdf2r>("[]",".",new OneOperator1<KN<double> *,pdf2r>(pf3r2vect<R,v_dfes2>));    // distributed 2D mesh
+  Add<pdf2c>("[]",".",new OneOperator1<KN<Complex> *,pdf2c>(pf3r2vect<Complex,v_dfes2>));
 
   //3D volume
   TheOperators->Add("<-", new OneOperator2_<pmesh3*,pmesh3*,string* >(&initMesh));
@@ -3816,7 +3835,9 @@ TheOperators->Add("=",
       new OneOperator2_<pdfSrbase*,pdfSrbase*,pdfesS* >(MakePtrFE3_2),
       new OneOperator2_<pdfScbase*,pdfScbase*,pdfesS* >(MakePtrFE3_2),
       new OneOperator2_<pdfLrbase*,pdfLrbase*,pdfesL* >(MakePtrFE3_2),
-      new OneOperator2_<pdfLcbase*,pdfLcbase*,pdfesL* >(MakePtrFE3_2)
+      new OneOperator2_<pdfLcbase*,pdfLcbase*,pdfesL* >(MakePtrFE3_2),
+      new OneOperator2_<pdf2rbase*,pdf2rbase*,pdfes2* >(MakePtrFE3_2),
+      new OneOperator2_<pdf2cbase*,pdf2cbase*,pdfes2* >(MakePtrFE3_2)
       );
 
   TheOperators->Add("=",
@@ -3825,7 +3846,9 @@ TheOperators->Add("=",
     new OneOperator2_<pdfSr, pdfSr, double, E_F_StackF0F0opt2<double>>(set_fe3<double, v_dfesS>),
     new OneOperator2_<pdfSc, pdfSc, Complex, E_F_StackF0F0opt2<Complex>>(set_fe3<Complex, v_dfesS>),
     new OneOperator2_<pdfLr, pdfLr, double, E_F_StackF0F0opt2<double>>(set_fe3<double, v_dfesL>),
-    new OneOperator2_<pdfLc, pdfLc, Complex, E_F_StackF0F0opt2<Complex>>(set_fe3<Complex, v_dfesL>)
+    new OneOperator2_<pdfLc, pdfLc, Complex, E_F_StackF0F0opt2<Complex>>(set_fe3<Complex, v_dfesL>),
+    new OneOperator2_<pdf2r, pdf2r, double, E_F_StackF0F0opt2<double>>(set_fe3<double, v_dfes2>),
+    new OneOperator2_<pdf2c, pdf2c, Complex, E_F_StackF0F0opt2<Complex>>(set_fe3<Complex, v_dfes2>)
   );
 
   TheOperators->Add("<-",
@@ -3841,6 +3864,12 @@ TheOperators->Add("=",
     new OneOperatorMakePtrFE3D<double, MeshL>(atype<E_Array>()),
     new OneOperatorMakePtrFE3D<Complex,MeshL>(atype<Complex>()),
     new OneOperatorMakePtrFE3D<Complex,MeshL>(atype<E_Array>())
+  );
+  TheOperators->Add("<-",    // distributed 2D mesh
+    new OneOperatorMakePtrFE3D<double, Mesh2>(atype<double>()),
+    new OneOperatorMakePtrFE3D<double, Mesh2>(atype<E_Array>()),
+    new OneOperatorMakePtrFE3D<Complex,Mesh2>(atype<Complex>()),
+    new OneOperatorMakePtrFE3D<Complex,Mesh2>(atype<E_Array>())
   );
 
   // to write u(x,y,z) when u si FE function on Surface or Line .. FH. jan 2020. 
@@ -3889,6 +3918,8 @@ TheOperators->Add("=",
  addDistributedFEEval<MeshS, Complex>();
  addDistributedFEEval<MeshL, double>();
  addDistributedFEEval<MeshL, Complex>();
+ addDistributedFEEval<Mesh2, double>();
+ addDistributedFEEval<Mesh2, Complex>();
 
  Global.Add("dz","(",new OneOperatorCode<CODE_Diff<Ftest,op_dz> >);
  Global.Add("dxz","(",new OneOperatorCode<CODE_Diff<Ftest,op_dxz> >);
@@ -4047,6 +4078,7 @@ TheOperators->Add("=",
 addDistributedFespaceOps<MeshS>();
 addDistributedFespaceOps<Mesh3>();
 addDistributedFespaceOps<MeshL>();
+addDistributedFespaceOps<Mesh2>();
 
 // 3d curve FE
 Add<pfLr>("n",".",new OneOperator1<long,pfLr>(pfLr_nbdf<R>));
@@ -4209,3 +4241,5 @@ template E_set_fev3<double, v_dfesS>::E_set_fev3(const E_Array * a,Expression pp
 template E_set_fev3<Complex,v_dfesS>::E_set_fev3(const E_Array * a,Expression pp) ;
 template E_set_fev3<double, v_dfesL>::E_set_fev3(const E_Array * a,Expression pp) ;
 template E_set_fev3<Complex,v_dfesL>::E_set_fev3(const E_Array * a,Expression pp) ;
+template E_set_fev3<double, v_dfes2>::E_set_fev3(const E_Array * a,Expression pp) ;
+template E_set_fev3<Complex,v_dfes2>::E_set_fev3(const E_Array * a,Expression pp) ;

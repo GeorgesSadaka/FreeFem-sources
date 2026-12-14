@@ -1152,6 +1152,17 @@ Mesh2 *SplitMesh2d(const Mesh2 &Th, const int *split) {
   SetFindBoxOfSplit(*pth, Th);
   return pth;
 }
+// the elements k with split[k] != 0, as truncmesh of the meshes 3d / S / L (DistributedMesh.hpp): the kept vertices
+// and triangles in the order of Th, the new boundary edges (cut) of label newbelabel; used by the distributed meshes
+Mesh2 *truncmesh(const Mesh2 &Th, const long &kksplit, int *split, bool WithMortar, const int newbelabel,
+                 double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate) {
+  ffassert(kksplit == 1);
+  RawMesh2 M;
+  SplitMesh2(Th, split, newbelabel, M);
+  Mesh2 *pth = BuildMesh2(M);
+  SetFindBoxOfSplit(*pth, Th);
+  return pth;
+}
 class SplitMesh2dOp : public E_F0mps {
  public:
   typedef pmesh2 Result;

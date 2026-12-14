@@ -1204,10 +1204,20 @@ MatriceMorse<R> * buildInterpolationMatrixT<FESpace2,FESpace3>(const FESpace2 & 
      return funcBuildInterpolationMatrix2T(Uh,Vh,data);
 }
 
+// 2D mesh / 2D mesh: the interpolation matrix of the 2D mesh (lgmesh2bamg.cpp), used by the distributed 2D meshes
+// (interpolatePoU, transferInterpolate.cpp); the script operator interpolate(Uh2, Vh2) calls it directly
+template< class FESpaceT1, class FESpaceT2 >
+MatriceMorse< R > *buildInterpolationMatrix2d(const FESpaceT1 &Uh, const FESpaceT2 &Vh, void *data);
+template< >
+MatriceMorse<R> * buildInterpolationMatrixT<FESpace2,FESpace2>(const FESpace2 & Uh,const FESpace2 & Vh,void *data){
+    return buildInterpolationMatrix2d<FESpace2,FESpace2>(Uh,Vh,data);
+}
+
 template<class Mesh>
 KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Uh_target){
     // If target is P1, no need of interpolation
-    if (Uh_target.TFE[0] == &DataFE<Mesh>::P1){
+    // (not a periodic P1 space: its dof are not the vertices)
+    if (Uh_target.TFE[0] == &DataFE<Mesh>::P1 && Uh_target.NbOfDF == DTh.partitionOfUnity.N()){
         return DTh.partitionOfUnity;
     }
 
@@ -1249,12 +1259,15 @@ KN<long> restrictDOF(const GFESpace<Mesh>& Wh, const GFESpace<Mesh>& Vhi, const 
 template KN<double> interpolatePoU<Mesh3>(const DistributedMesh<Mesh3>&, const GFESpace<Mesh3>&);
 template KN<double> interpolatePoU<MeshS>(const DistributedMesh<MeshS>&, const GFESpace<MeshS>&);
 template KN<double> interpolatePoU<MeshL>(const DistributedMesh<MeshL>&, const GFESpace<MeshL>&);
+template KN<double> interpolatePoU<Mesh2>(const DistributedMesh<Mesh2>&, const GFESpace<Mesh2>&);
 template KN<long> restrictDOFPartial<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<int>&);
 template KN<long> restrictDOFPartial<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<int>&);
 template KN<long> restrictDOFPartial<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<int>&);
+template KN<long> restrictDOFPartial<Mesh2>(const GFESpace<Mesh2>&, const GFESpace<Mesh2>&, const KN<int>&);
 template KN<long> restrictDOF<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<int>&);
 template KN<long> restrictDOF<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<int>&);
 template KN<long> restrictDOF<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<int>&);
+template KN<long> restrictDOF<Mesh2>(const GFESpace<Mesh2>&, const GFESpace<Mesh2>&, const KN<int>&);
 
 
 template<class FESpaceT>

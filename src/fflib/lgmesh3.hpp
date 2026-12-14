@@ -64,6 +64,11 @@ typedef FEbase<double, v_dfesL>* pdfLrbase;   typedef FEbaseArray<double, v_dfes
 typedef pair<pdfLrbase,int> pdfLr;            typedef pair<pdfLrbasearray,int> pdfLrarray;
 typedef FEbase<Complex, v_dfesL>* pdfLcbase;  typedef FEbaseArray<Complex, v_dfesL>* pdfLcbasearray;
 typedef pair<pdfLcbase,int> pdfLc;            typedef pair<pdfLcbasearray,int> pdfLcarray;
+// FE functions on a distributed 2D mesh (Dmesh2)
+typedef FEbase<double, v_dfes2>* pdf2rbase;   typedef FEbaseArray<double, v_dfes2>* pdf2rbasearray;
+typedef pair<pdf2rbase,int> pdf2r;            typedef pair<pdf2rbasearray,int> pdf2rarray;
+typedef FEbase<Complex, v_dfes2>* pdf2cbase;  typedef FEbaseArray<Complex, v_dfes2>* pdf2cbasearray;
+typedef pair<pdf2cbase,int> pdf2c;            typedef pair<pdf2cbasearray,int> pdf2carray;
 // fin
 
 

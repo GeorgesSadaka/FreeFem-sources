@@ -584,10 +584,16 @@ typedef v_dfes<MeshL>                 v_dfesL;
 typedef v_dfes<MeshL>*                pdfesL;
 typedef pdfes_tef<MeshL, TypeOfFEL>   pdfesL_tef;
 typedef pdfes_tefk<MeshL, TypeOfFEL>  pdfesL_tefk;
+// distributed 2D mesh (Dmesh2)
+typedef v_dfes<Mesh2>                 v_dfes2;
+typedef v_dfes<Mesh2>*                pdfes2;
+typedef pdfes_tef<Mesh2, TypeOfFE2d>  pdfes2_tef;
+typedef pdfes_tefk<Mesh2, TypeOfFE2d> pdfes2_tefk;
 
 template<> bool v_dfes<MeshS>::buildperiodic(Stack, KN<int>&);
 template<> bool v_dfes<Mesh3>::buildperiodic(Stack, KN<int>&);
 template<> bool v_dfes<MeshL>::buildperiodic(Stack, KN<int>&);
+template<> bool v_dfes<Mesh2>::buildperiodic(Stack, KN<int>&);
 
 // 3D curve
 class pfesL_tef : public v_fesL {

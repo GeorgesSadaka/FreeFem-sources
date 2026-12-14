@@ -1262,3 +1262,6 @@ static void Load_Init( ) {
 
 // called by the kernel initialisation (lgfem.cpp)
 void init_lgmesh2bamg( ) { Load_Init( ); }
+
+// used by the distributed 2D meshes (buildInterpolationMatrixT<FESpace2,FESpace2>, lgmat.cpp)
+template MatriceMorse< R > *buildInterpolationMatrix2d< FESpace2, FESpace2 >(const FESpace2 &Uh, const FESpace2 &Vh, void *data);

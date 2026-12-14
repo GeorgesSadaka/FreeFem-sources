@@ -1,0 +1,97 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2: the distributed 2D mesh (the 2D counterpart of distributedmesh.edp, which uses a DmeshS).
+// A Poisson problem solved on a distributed fespace with PETSc, in the three ways (Mat + varf, solve, problem),
+// compared with the sequential solution on the global mesh; then one step of mesh adaptation: the global mesh is
+// adapted with the solution gathered on it, distributed again, and the solution transferred.
+load "PETSc"
+include "getARGV.idp"
+int n = getARGV("-n", 40), ov = getARGV("-overlap", 1);
+macro Pk() P2 // EOM
+macro grad(u) [dx(u), dy(u)] // EOM
+func f = 100 * exp(-50 * ((x - 0.3)^2 + (y - 0.6)^2));
+
+mesh Th = square(n, n);
+// keepGlobal = true: the global mesh is kept, for Udh.loc2glob
+Dmesh2 DTh = distribute(Th, overlap = ov, keepGlobal = true);    // Dmesh is the same type
+mesh ThLocal = DTh.local;
+
+fespace Udh(DTh, Pk);       // distributed fespace
+fespace UhGlob(Th, Pk);     // the sequential one, for the comparison
+real[int] D = Udh.D;        // partition of unity
+int[int] l2g = Udh.loc2glob;
+int ndofg = Udh.ndofglobal; // collective: on all the processes
+cout << "process " << mpirank << ": local mesh " << ThLocal.nt << " triangles, " << Udh.ndof << " dof" << endl;
+if (mpirank == 0) cout << "global: " << Th.nt << " triangles, " << ndofg << " dof, checkPoU = " << Udh.checkPoU << endl;
+
+// reference: the sequential solution
+UhGlob ug, vg;
+solve PbGlob(ug, vg, solver = sparsesolver) = int2d(Th)(grad(ug)' * grad(vg)) - int2d(Th)(f * vg) + on(1, 2, 3, 4, ug = 0);
+
+// 1. Mat A = varf(Udh, Udh), rhs = varf(0, Udh)
+varf vPb(u, v) = int2d(DTh)(grad(u)' * grad(v)) + int2d(DTh)(f * v) + on(1, 2, 3, 4, u = 0);
+Mat A = vPb(Udh, Udh);
+real[int] rhs = vPb(0, Udh);
+set(A, sparams = "-ksp_type cg -pc_type asm -sub_pc_type lu -ksp_rtol 1e-10");
+Udh u;
+u[] = A^-1 * rhs;
+// 2. solve, 3. problem: written as in sequential
+Udh w, v;
+solve Pb(w, v, sparams = "-ksp_type cg -pc_type asm -sub_pc_type lu -ksp_rtol 1e-10")
+  = int2d(DTh)(grad(w)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, w = 0);
+Udh z;
+problem Pc(z, v, solver = CG, eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, z = 0);
+Pc;
+
+real e1 = 0, e2 = 0, e3 = 0, eg1, eg2, eg3;
+for (int i = 0; i < Udh.ndof; ++i) {
+  e1 = max(e1, abs(u[][i] - ug[][l2g[i]]));
+  e2 = max(e2, abs(w[][i] - ug[][l2g[i]]));
+  e3 = max(e3, abs(z[][i] - ug[][l2g[i]]));
+}
+mpiAllReduce(e1, eg1, mpiCommWorld, mpiMAX);
+mpiAllReduce(e2, eg2, mpiCommWorld, mpiMAX);
+mpiAllReduce(e3, eg3, mpiCommWorld, mpiMAX);
+real eint = abs(int2d(DTh)(u) - int2d(Th)(ug));    // int2d(DTh): global value
+plot(u, fill = 1, global = true, cmm = "distributed solution");
+
+// the distributed solution on the global mesh: partition of unity and sum over the processes
+UhGlob ugath;
+{
+  real[int] acc(UhGlob.ndof);
+  acc = 0;
+  for (int i = 0; i < Udh.ndof; ++i) acc[l2g[i]] += D[i] * u[][i];
+  mpiAllReduce(acc, ugath[], mpiCommWorld, mpiSUM);
+}
+ugath[] -= ug[];
+real egath = ugath[].linfty;
+ugath[] += ug[];
+
+// one step of adaptation: the same adapted global mesh on all the processes, distributed again; the fespace Udh
+// follows the variable DTh, the solution is transferred from the old distributed mesh to the new one
+Dmesh2 DOld = distribute(Th, overlap = ov);
+fespace UdhOld(DOld, Pk);
+UdhOld uold = ugath;
+Th = adaptmesh(Th, ugath, err = 0.02, nbvx = 20000);
+DTh = distribute(Th, overlap = ov, keepGlobal = true);
+u = uold;    // transfer between the two distributed meshes
+real eadapt = abs(int2d(DTh)(u) - int2d(DOld)(uold));
+solve Pb2(w, v, sparams = "-ksp_type cg -pc_type asm -sub_pc_type lu -ksp_rtol 1e-10")
+  = int2d(DTh)(grad(w)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, w = 0);
+plot(DTh, w, global = true, cmm = "adapted distributed mesh and solution");
+int ndofg2 = Udh.ndofglobal;
+
+bool ok = eg1 < 1e-6 && eg2 < 1e-6 && eg3 < 1e-6 && eint < 1e-8 && egath < 1e-6 && eadapt < 1e-3;
+if (mpirank == 0) {
+  cout << "==== Dmesh2 (np = " << mpisize << ", overlap = " << ov << ") ====" << endl;
+  cout << " Mat + varf  vs sequential : " << eg1 << endl;
+  cout << " solve       vs sequential : " << eg2 << endl;
+  cout << " problem CG  vs sequential : " << eg3 << endl;
+  cout << " int2d(DTh)  vs sequential : " << eint << endl;
+  cout << " gathered on the global mesh: " << egath << endl;
+  cout << " after adaptation: " << Th.nt << " triangles, " << ndofg2 << " dof, integral of the transferred solution changed by " << eadapt << endl;
+  if (ok) cout << " => PASS" << endl;
+  else cout << " => FAIL" << endl;
+}
+if (!ok) exit(1);

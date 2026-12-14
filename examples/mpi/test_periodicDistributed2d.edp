@@ -1,0 +1,49 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2: periodic distributed fespace. As for Dmesh3 / DmeshS the two periodic sides must be in the same local
+// mesh: here a partition in two strips which cut the periodic boundaries (labels 1 and 3) of the square
+load "PETSc"
+// ---- helpers: checks printed by process 0, the values checked are global (the same on all the processes)
+int nbErr = 0, nbCheck = 0;
+NewMacro CHECK(name, val, tol)
+{
+  real vvv = val;
+  nbCheck++;
+  if (!(abs(vvv) <= tol)) nbErr++;
+  string sss = "  ok   ";
+  if (!(abs(vvv) <= tol)) sss = "  FAIL ";
+  if (mpirank == 0) cout << sss << name << " : " << vvv << " (tol " << tol << ")" << endl;
+}
+EndMacro
+func real gmax(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiMAX); return b; }
+func real gsum(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiSUM); return b; }
+NewMacro VERDICT(name)
+if (mpirank == 0) cout << name << ": checks " << nbCheck << ", number of errors = " << nbErr << endl;
+if (nbErr) exit(1);
+EndMacro
+mesh Th = square(16, 16);
+fespace Ph(Th, P0);
+Ph part = x < 0.5 ? 0 : 1;
+int[int] ipart(Th.nt);
+for (int k = 0; k < Th.nt; ++k) ipart[k] = mpisize > 1 ? part[][k] : 0;
+func f = sin(2 * pi * y) * x * (1 - x);
+for (int ov = 0; ov < 3; ++ov) {
+  if (mpirank == 0) cout << "--- overlap " << ov << endl;
+  Dmesh2 DTh = distribute(Th, partition = ipart, overlap = ov, keepGlobal = true);
+  fespace Vdh(DTh, P1, periodic = [[1, x], [3, x]]);
+  fespace Vh(Th, P1, periodic = [[1, x], [3, x]]);
+  int ng = Vdh.ndofglobal;
+  CHECK("periodic P1: ndofglobal - ndof", ng - Vh.ndof, 0)
+  CHECK("periodic P1: checkPoU", Vdh.checkPoU, 1e-12)
+  Vh ug, vg;
+  solve Pg(ug, vg, solver = sparsesolver) = int2d(Th)(dx(ug) * dx(vg) + dy(ug) * dy(vg)) - int2d(Th)(f * vg) + on(2, 4, ug = 0);
+  Vdh u, v;
+  solve Pd(u, v, sparams = "-ksp_type gmres -ksp_rtol 1e-12 -pc_type asm -sub_pc_type lu")
+    = int2d(DTh)(dx(u) * dx(v) + dy(u) * dy(v)) - int2d(DTh)(f * v) + on(2, 4, u = 0);
+  Vdh du = u - ug;    // ug: a function of the global mesh, interpolated on the local mesh
+  CHECK("periodic P1: solve, max |u - uglobal|", gmax(du[].linfty), 1e-10)
+  CHECK("periodic P1: solve, int2d(u^2)", int2d(DTh)(u * u) - int2d(Th)(ug * ug), 1e-10)
+  CHECK("periodic P1: solve, int1d", int1d(DTh, 1)(u) - int1d(Th, 3)(ug), 1e-10)
+}
+VERDICT("test_periodicDistributed2d")

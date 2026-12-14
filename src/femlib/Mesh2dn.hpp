@@ -145,6 +145,10 @@ namespace Fem2D {
 	int Save(const string & filename);
 	//int Popen(const FILE *namestream);
 	Mesh2(FILE *f);     
+	Mesh2(const Serialize &);    // from GenericMesh::serialize (MPI transfer, distributed meshes)
+	// GSave from raw arrays (distributed plot): xyz 3*nnv (z not written), tv 3*nnt, bv 2*nnbe
+	static void GSaveArrays(FILE *f, int nnv, const double *xyz, const int *vlab, int nnt, const int *tv,
+	                        const int *tlab, int nnbe, const int *bv, const int *blab);
 	void GSave(FILE * f) const { return GSave2<Mesh2>(f,*this);}
 	void GRead(FILE * f);
 	// number of the boundary edge on the edge e of the triangle k, or -1  (built with the mesh):
@@ -162,6 +166,7 @@ namespace Fem2D {
 	int *beofelement = nullptr;
 	mutable FindData *finddata = nullptr;
 	int load(const string & filename); 
+	void BuildAll();    // end of the construction from the arrays
 	Mesh2(const Mesh2 &); // pas de construction par copie
 	void operator=(const Mesh2 &);// pas affectation par copy 
     };

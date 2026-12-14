@@ -321,6 +321,7 @@ public:
     mapu[0]=mapu[1]=mapu[2]=nullptr; // no map of intergration points for unknows function
     args.SetNameParam(n_name_param,name_param,nargs);
     if(d==2) { // 2D mesh
+      if (args[0].left() == atype<const DistributedMesh<Mesh2>**>()) DTh = CastTo<const DistributedMesh<Mesh2>**>(args[0]);    // distributed 2D mesh
       Th=CastTo<pmesh2>(args[0]);}
     else if(d==3 && dHat==3){
       // Check if distributed mesh
@@ -512,6 +513,7 @@ public:
   static const int DIM_DFES3 = 7; // solve problem on Dmesh3
   static const int DIM_DFESS = 8; // solve problem on DmeshS
   static const int DIM_DFESL = 9; // solve problem on DmeshL
+  static const int DIM_DFES2 = 10; // solve problem on Dmesh2 (distributed 2D mesh)
  template<class FESpace>
   struct Data {
     typedef typename FESpace::Mesh Mesh;
@@ -600,6 +602,7 @@ public:
       else if(dim==DIM_DFES3) dataptr3(stack)->init();
       else if(dim==DIM_DFESS) dataptrS(stack)->init();
       else if(dim==DIM_DFESL) dataptrL(stack)->init();
+      else if(dim==DIM_DFES2) dataptr2d(stack)->init();
       else if(dim==2) dataptr2d(stack)->init();
       else if(dim==6) dataptrCompo(stack)->init(); // allocation pour que les offset soit correct
   }
@@ -610,6 +613,7 @@ public:
       else if(dim==DIM_DFES3) dataptr3(stack)->destroy();
       else if(dim==DIM_DFESS) dataptrS(stack)->destroy();
       else if(dim==DIM_DFESL) dataptrL(stack)->destroy();
+      else if(dim==DIM_DFES2) dataptr2d(stack)->destroy();
       else if(dim==2) dataptr2d(stack)->destroy();
       else if(dim==6) dataptrCompo(stack)->destroy(); // allocation pour que les offset soit correct
   }
@@ -996,12 +1000,39 @@ struct OpArraytoLinearFormVG
 
 };
 
+// Weight of a point of a boundary element in int1d(DTh, labels)(f) without overlap: 1, but on a distributed 2D mesh
+// a boundary edge given inside the domain (internal boundary) which is on the interface of two processes is a
+// boundary edge of the two local meshes: 1/2 on each one
+// (DM = DistributedMesh<MMesh>, the last argument selects the kind of mesh)
+template< class DM, class MMesh >
+inline double PoUWeightNoOverlap(const DM&, const MeshPoint&, bool, const MMesh*) { return 1.; }
+template< class DM >
+inline double PoUWeightNoOverlap(const DM& D, const MeshPoint& mp, bool onborder, const Mesh2*) {
+  if (!onborder || mp.e < 0 || !D.CoverMesh || mp.Th2 != D.LocalMesh || D.localToCoverElement.N() != D.LocalMesh->nt
+      || D.coverPartition.N() != D.CoverMesh->nt)
+    return 1.;
+  const Mesh2& Cv = *D.CoverMesh;
+  const int kc = D.localToCoverElement[mp.t];
+  // the edge of the triangle of the cover mesh opposite to the same vertex
+  const R2 P = (*mp.T2)[mp.e];
+  int ec = 0;
+  double dmin = 1e300;
+  for (int j = 0; j < 3; ++j) {
+    const double d = (R2(Cv[kc][j]) - P).norme2();
+    if (d < dmin) { dmin = d; ec = j; }
+  }
+  const int kk = Cv.ElementAdj(kc, ec);
+  if (kk < 0 || kk == kc) return 1.;
+  return D.coverPartition[kk] != D.coverPartition[kc] ? 0.5 : 1.;
+}
+
 template< class R, class MMesh >
 class E_F0_PoUWeight : public E_F0mps {
   public:
     Expression fOrig;
     Expression DThExpr;
-    E_F0_PoUWeight(Expression f, Expression dth) : fOrig(f), DThExpr(dth) { }
+    bool onborder;    // integral on the boundary elements (int1d of a 2D mesh)
+    E_F0_PoUWeight(Expression f, Expression dth, bool onb = false) : fOrig(f), DThExpr(dth), onborder(onb) { }
     AnyType operator()(Stack stack) const {
       MeshPoint* mp = MeshPointStack(stack);
       const DistributedMesh<MMesh>** pp =
@@ -1010,6 +1041,8 @@ class E_F0_PoUWeight : public E_F0mps {
 
       if (DTh.overlap == 0) {
         // No duplication of element: straightforward sum already exact
+        const double w = PoUWeightNoOverlap(DTh, *mp, onborder, (const MMesh*)0);
+        if (w != 1.) return SetAny<R>(GetAny<R>((*fOrig)(stack)) * w);
         return SetAny<R>(GetAny<R>((*fOrig)(stack)));
       }
 
@@ -1040,6 +1073,8 @@ class IntFunction  : public E_F0mps { public:
       if (di->d == 3 && di->dHat == 3) fonc = new E_F0_PoUWeight<R, Mesh3>(fonc, di->DTh);
       else if (di->d == 3 && di->dHat == 2) fonc = new E_F0_PoUWeight<R, MeshS>(fonc, di->DTh);
       else if (di->d == 3 && di->dHat == 1) fonc = new E_F0_PoUWeight<R, MeshL>(fonc, di->DTh);
+      else if (di->d == 2)    // distributed 2D mesh
+        fonc = new E_F0_PoUWeight<R, Mesh2>(fonc, di->DTh, di->kind == CDomainOfIntegration::int1d);
     }
   }
 

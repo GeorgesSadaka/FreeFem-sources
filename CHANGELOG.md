@@ -22,6 +22,9 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+### Added
+- `Dmesh2` (alias `Dmesh`), the distributed 2D mesh, with the tools of `Dmesh3`, `DmeshS` and `DmeshL`: `distribute(Th, overlap=, partmethod=, partition=, comm=, scatter=, keepGlobal=)`, distributed fespaces (scalar, vector, complex, periodic), `int2d(DTh)` / `int1d(DTh)`, `Mat A = varf(Udh, Udh)`, `solve` / `problem` with PETSc, transfer between distributed meshes (`u2 = u1`, `Dtransfer2`, `transferPlan`, `interpolateD`), global plots; see `help("Dmesh2")` and `examples/mpi/distributedmesh2.edp`, `test_*2d.edp`
+
 ### Changed
 - the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
 - `mesh2`, `meshdual2` and `readmesh2` are aliases of `mesh`, `meshdual` and `readmesh`
