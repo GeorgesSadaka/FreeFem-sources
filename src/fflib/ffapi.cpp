@@ -73,6 +73,18 @@
 
 extern long verbosity ;
 
+#if !defined(FFLANG) && !defined(_WIN32)
+#include <csignal>
+// SIGPIPE ignored during a write to the pipe of ffglut: if ffglut is not found or its window was closed, the write
+// fails (EPIPE) instead of ending FreeFEM. FreeFEM ignores SIGPIPE from the start (mainff, lg.ypp), but PETSc
+// installs its own handler (PetscInitialize), which aborts the run: plot with -wg and no ffglut, "Broken Pipe".
+struct ffIgnoreSigpipe {
+  void (*old)(int);
+  ffIgnoreSigpipe( ) : old(signal(SIGPIPE, SIG_IGN)) {}
+  ~ffIgnoreSigpipe( ) { if (old != SIG_ERR) signal(SIGPIPE, old); }
+};
+#endif
+
 
 // FFCS-specific implementations for the FF API
 // --------------------------------------------
@@ -157,6 +169,9 @@ static  int ffapi_ff_pclose(FILE *stream){
     // nothing to close in FFCS
     return 0;
 #else
+#ifndef _WIN32
+    ffIgnoreSigpipe ignoreSigpipe;
+#endif
     return pclose(stream);
 #endif
   }
@@ -207,6 +222,9 @@ static  size_t ffapi_ff_fwrite(const void *ptr, size_t size, size_t nmemb,FILE *
     if(options->AbortFFGraphicsDataAt==buffer.getpoint())abort(); // need #include <cstdlib>
 
 #else
+#ifndef _WIN32
+    ffIgnoreSigpipe ignoreSigpipe;
+#endif
     fwrite(ptr,size,nmemb,stream);
 #endif
     return 0;
@@ -227,6 +245,9 @@ static  int ffapi_ff_fflush(FILE *stream){
     Socket::dialoglock->Free();
 
 #else
+#ifndef _WIN32
+    ffIgnoreSigpipe ignoreSigpipe;
+#endif
     fflush(stream);
 #endif
     return 0;
