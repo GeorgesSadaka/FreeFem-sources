@@ -12144,8 +12144,9 @@ static DistributedMesh<Mesh>* assembleDistributedMesh(const Mesh *pWork, bool wo
     }
   }
 
-  // Truncation including the neighbours
-  int interfaceLabel = 10;
+  // Truncation including the neighbours; the edges cut by the distribution: label -111111 (the interfaces between
+  // the processes of macro_ddm.idp, adaptmeshddm, parmmg3d, parmmgs, the plots with ddmborder=0)
+  int interfaceLabel = -111111;
   int borderLabel = 1100;
 
   KN<int> splitCore(nbt, 0);

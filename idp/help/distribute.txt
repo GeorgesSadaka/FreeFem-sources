@@ -21,7 +21,7 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
                  distributed mesh):
                    mesh ThNew = adaptmeshddm(ThL, u, ..., owned=DTh.owned);
                    DTh = distribute(ThNew, overlap=2, pieces=true);
-                 (ThL = DTh.local, its cut edges relabelled -111111)
+                 (ThL = DTh.local, its cut edges have the label -111111)
 
   Members of the distributed mesh:
     DTh.local       the local mesh (with overlap); a DmeshS is also cast to it

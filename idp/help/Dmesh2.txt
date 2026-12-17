@@ -23,8 +23,9 @@ also help("distribute").
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
     DTh.owned       1 on the triangles of this process, 0 on the overlap
-  The edges cut by the distribution have the label 10 in the local mesh
-  (an edge of the mesh keeps its label, internal boundaries included).
+  The edges cut by the distribution have the label -111111 in the local mesh
+  (the interfaces between the processes, as in macro_ddm.idp; an edge of the
+  mesh keeps its label, internal boundaries included).
 
   Distributed finite element space:
     fespace Udh(DTh, P1);           // also P2, [P2, P2, P1], Udh<complex>,
@@ -96,8 +97,7 @@ also help("distribute").
   with overlap >= 1 (as on Dmesh3).
   Adaptation of the distributed mesh (no global mesh): adaptmeshddm on the
   local mesh with owned=, then distribute(..., pieces=true):
-    int[int] lcut = [10, -111111];
-    mesh ThL = change(DTh.local, label=lcut);
+    mesh ThL = DTh.local;     // its cut edges: label -111111, the interfaces
     real[int] own = DTh.owned;
     mesh ThNew = adaptmeshddm(ThL, u, err=0.01, owned=own);
     DTh = distribute(ThNew, overlap=2, pieces=true);
