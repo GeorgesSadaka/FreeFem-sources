@@ -2240,7 +2240,8 @@ static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<M
 // collective operations (int(DTh), varf -> Mat or rhs, formulas on DTh) for the functions found late (lgmesh3.cpp)
 template<class Mesh, class R>
 void refreshFEDistributed(FEbase<R, v_dfes<Mesh>>* fe) {
-    FF_DIST_FORWARD_T(FFH_refreshFEDistributed + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>(), void (*)(FEbase<R, v_dfes<Mesh>>*), fe);
+    typedef void (*Self)(FEbase<R, v_dfes<Mesh>>*);
+    FF_DIST_FORWARD_T(FFH_refreshFEDistributed + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>(), Self, fe);
     assignFEDistributed<Mesh, R>(fe, fe);
 }
 template void refreshFEDistributed<Mesh3, double >(FEbase<double,  v_dfes<Mesh3>>*);
