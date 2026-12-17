@@ -38,5 +38,8 @@ parmmg3d(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the
 DTh = parmmg3d(DTh, u, ...): DTh a Dmesh3; its local mesh adapted (the owned
   tetrahedra, as owned=DTh.owned, comm= of DTh), the overlap of the new
   Dmesh3 built by the neighbours (no global mesh, the same overlap); comm=,
-  owned=, nodeCommunicators= are given by DTh. nobalancing=1 is advised on
-  small meshes (the redistribution of ParMmg can fail).
+  owned=, nodeCommunicators= are given by DTh.
+nobalancing= : 1 by default with owned= or a Dmesh3 (the partition is kept:
+  the redistribution of ParMmg can fail on these pieces, METIS_ERROR_MEMORY),
+  0 otherwise (centralized, nodeCommunicators=); nobalancing=0 forces the
+  rebalancing.

@@ -622,7 +622,7 @@ basicAC_F0::name_and_type parmmg_Op::name_param[] = {
 {"neighbors"         , &typeid(KN<long>*)},
 {"periodic"          , &typeid(KN<long>*)},/*!< [val], distributed mode: labels of the periodic boundaries, the cells near them sent to process 0 */
 {"periodicLayers"    , &typeid(long)},/*!< [n], distributed mode with periodic=: the number of layers of cells sent to process 0 (the overlap, 2) */
-{"nobalancing"       , &typeid(bool)},/*!< [1/0], Deactivate load balancing of the output mesh */
+{"nobalancing"       , &typeid(bool)},/*!< [1/0], Deactivate load balancing of the output mesh (default 1 with owned= or a Dmesh3, else 0) */
 {"err"               , &typeid(double)},/*!< [val], parmmg3d(Th, u, ...): the error of the metric of the solutions (0.01) */
 {"aniso"             , &typeid(bool)},/*!< [0/1], parmmg3d(Th, u, ...): an anisotropic metric */
 {"normalization"     , &typeid(bool)},/*!< [1/0], parmmg3d(Th, u, ...): the error relative to the global max|u| */
@@ -902,7 +902,12 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   if (nargs[i]) PMMG_Set_dparameter(mesh,PMMG_DPARAM_hgrad,         arg(i,stack,0.));    i++;   /*!< [val], Control gradation */
   if (nargs[i]) PMMG_Set_dparameter(mesh,PMMG_DPARAM_hgradreq,      arg(i,stack,0.));    i++;   /*!< [val], Control gradation from required entities */
   if (nargs[i]) PMMG_Set_dparameter(mesh,PMMG_DPARAM_ls,            arg(i,stack,0.));    i++;   /*!< [val], Value of level-set */
-  if (nargs[38]) PMMG_Set_iparameter(mesh,PMMG_IPARAM_nobalancing, arg(38,stack,false));       /*!< [1/0], Deactivate load balancing of the output mesh */
+  // nobalancing: 1 by default with owned= or a Dmesh3 (the redistribution of ParMmg can fail on these pieces:
+  // METIS_ERROR_MEMORY, "Unable to compute the new group partition"; the partition is kept), 0 otherwise
+  {
+    const bool nobal = nargs[38] ? arg(38, stack, false) : (pOwned != nullptr);
+    if (nargs[38] || nobal) PMMG_Set_iparameter(mesh, PMMG_IPARAM_nobalancing, nobal);       /*!< [1/0], Deactivate load balancing of the output mesh */
+  }
 
   if(communicators != NULL) {
     /* Set API mode */

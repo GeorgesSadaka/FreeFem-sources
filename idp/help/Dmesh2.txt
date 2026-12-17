@@ -108,7 +108,7 @@ also help("distribute").
   overlap; owned= and comm= are given by DTh):
     DTh = adaptmeshddm(DTh, u, err=0.01, ...);      // Dmesh2, DmeshL
     DTh = parmmgs(DTh, u, err=0.01, ...);           // DmeshS
-    DTh = parmmg3d(DTh, u, err=0.05, ..., nobalancing=1);   // Dmesh3
+    DTh = parmmg3d(DTh, u, err=0.05, ...);          // Dmesh3
   the local mesh of each process adapted (its own elements), the overlap
   built by the neighbours (as distribute(..., pieces=true)). The FE functions
   on DTh are transferred (interpolation) at their next use in a collective
