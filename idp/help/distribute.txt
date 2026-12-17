@@ -27,6 +27,8 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
     DTh.local       the local mesh (with overlap); a DmeshS is also cast to it
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
+    DTh.hmin, DTh.hmax  the smallest and largest edge of the local mesh of
+                    this process (as ThL.hmin, ThL.hmax with mesh ThL = DTh.local)
     DTh.owned       real[int], one value per element of DTh.local: 1 on the
                     elements of this process, 0 on the overlap (the exact P0
                     partition of unity of the finite volumes; Udh.D of a P0

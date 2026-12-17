@@ -22,6 +22,8 @@ also help("distribute").
                     it: mesh ThL = DTh.local; savemesh(DTh.local, "f.msh");
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
+    DTh.hmin, DTh.hmax  the smallest and largest edge of the local mesh of
+                    this process (as ThL.hmin, ThL.hmax with mesh ThL = DTh.local)
     DTh.owned       1 on the triangles of this process, 0 on the overlap
   The edges cut by the distribution have the label -111111 in the local mesh
   (the interfaces between the processes, as in macro_ddm.idp; an edge of the

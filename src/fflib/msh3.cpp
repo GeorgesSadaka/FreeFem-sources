@@ -12521,6 +12521,23 @@ KN<double>* get_ownedelements(Stack stack, const DistributedMesh<Mesh>** const &
   return own;
 }
 
+// DTh.hmin, DTh.hmax: the values of the local mesh of this process (overlap included), as ThL.hmin with
+// mesh ThL = DTh.local (no communication)
+double pmesh_hmin(pmesh3 *p); double pmesh_hmax(pmesh3 *p);
+double pmesh_hmin(pmeshS *p); double pmesh_hmax(pmeshS *p);
+double pmesh_hmin(pmeshL *p); double pmesh_hmax(pmeshL *p);
+double pmesh_hmin(pmesh2 *p); double pmesh_hmax(pmesh2 *p);
+template<class Mesh>
+double dmesh_hmin(const DistributedMesh<Mesh> **p) {
+  const Mesh *Th = (p && *p) ? (*p)->LocalMesh : nullptr;
+  return pmesh_hmin(&Th);
+}
+template<class Mesh>
+double dmesh_hmax(const DistributedMesh<Mesh> **p) {
+  const Mesh *Th = (p && *p) ? (*p)->LocalMesh : nullptr;
+  return pmesh_hmax(&Th);
+}
+
 // Enregistre <- / = / local / distributed pour Distributed Meshh
 template<class Mesh>
 static void registerDistributedMeshOps() {
@@ -12532,6 +12549,8 @@ static void registerDistributedMeshOps() {
   Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
   Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
   Add<DM*>("owned", ".", new OneOperator1s_<KN<double>*, DM*>(get_ownedelements<Mesh>));
+  Add<DM*>("hmin", ".", new OneOperator1<double, DM*>(dmesh_hmin<Mesh>));   // of the local mesh
+  Add<DM*>("hmax", ".", new OneOperator1<double, DM*>(dmesh_hmax<Mesh>));
   Global.Add("distribute", "(", new DistributeMesh<Mesh>);
   Global.Add("distribute", "(", new DistributeMesh<Mesh>(1));
 }
