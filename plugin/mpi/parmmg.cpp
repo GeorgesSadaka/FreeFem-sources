@@ -541,6 +541,7 @@ class parmmg_Op : public E_F0mps {
   static const int n_name_param = 43;
   static basicAC_F0::name_and_type name_param[];
   Expression nargs[n_name_param];
+  bool dmesh;// eTh: a Dmesh3 (its local mesh adapted, the result distributed again), else a mesh3
 
   KN_< long > arg(int i, Stack stack, KN_< long > a) const {
     return nargs[i] ? GetAny< KN_< long > >((*nargs[i])(stack)) : a;
@@ -563,7 +564,7 @@ class parmmg_Op : public E_F0mps {
   }
 
  public:
-  parmmg_Op(const basicAC_F0 &args, Expression tth) : eTh(tth) {
+  parmmg_Op(const basicAC_F0 &args, Expression tth, bool dm = false) : eTh(tth), dmesh(dm) {
     if (verbosity > 1) {
       cout << "parmmg" << endl;
     }
@@ -636,11 +637,32 @@ class parmmg_ff : public OneOperator {
 
   E_F0 *code(const basicAC_F0 &args) const { return new parmmg_Op(args, t[0]->CastTo(args[0])); }
 };
+// DTh = parmmg3d(DTh, u, ...): DTh a Dmesh3; its local mesh adapted as parmmg3d(DTh.local, u, ..., owned=DTh.owned,
+// comm=) (each process its own tetrahedra), then the overlap of the new mesh built by the neighbours
+// (buildDistributedMeshFromPieces, as distribute(ThNew, pieces=true)): no global mesh; the same overlap as DTh
+typedef const DistributedMesh< Mesh3 > *pDmesh3;
+class parmmgD3_ff : public OneOperator {
+ public:
+  parmmgD3_ff( ) : OneOperator(atype< pDmesh3 >( ), ArrayOfaType(atype< pDmesh3 * >( ), true)) {}
+  E_F0 *code(const basicAC_F0 &args) const { return new parmmg_Op(args, t[0]->CastTo(args[0]), true); }
+};
 
 AnyType parmmg_Op::operator( )(Stack stack) const {
   // initialisation
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh3 *pTh = GetAny< Mesh3 * >((*eTh)(stack));
+  const DistributedMesh< Mesh3 > *DTh = nullptr;
+  KN< double > ownD;// Dmesh3: the owned tetrahedra of its local mesh (P0)
+  Mesh3 *pTh = nullptr;
+  if (dmesh) {
+    pDmesh3 *ppD = GetAny< pDmesh3 * >((*eTh)(stack));
+    DTh = ppD ? *ppD : nullptr;
+    if (!DTh || !DTh->LocalMesh) ExecError("parmmg3d: the Dmesh3 is not distributed");
+    if (nargs[1] || nargs[42] || nargs[34]) ExecError("parmmg3d: comm=, owned= and nodeCommunicators= are given by the Dmesh3");
+    pTh = DTh->LocalMesh;
+    ownD.resize(pTh->nt);
+    for (int k = 0; k < pTh->nt; ++k) ownD[k] = DTh->coverPartition[DTh->localToCoverElement[k]] == DTh->rank;
+  }
+  else pTh = GetAny< Mesh3 * >((*eTh)(stack));
 
   ffassert(pTh);
 
@@ -652,7 +674,8 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 
   pcommworld pcomm = nullptr;
 
-  if (nargs[1]) {
+  if (dmesh) pcomm = DTh->comm;
+  else if (nargs[1]) {
     pcomm = GetAny<pcommworld>((*nargs[1])(stack));
   }
 
@@ -666,9 +689,9 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   Mesh3 *pOwned = nullptr;
   std::vector< int > vmapOwned;// the vertex of Th0 -> the vertex of the owned part (-1: not in it)
   KN< KN< long > > ownedComms;
-  if (nargs[42]) {
+  if (nargs[42] || dmesh) {
     if (nargs[34]) ExecError("parmmg3d: owned= and nodeCommunicators= can not be given together");
-    const KN< double > &own0 = *GetAny< KN< double > * >((*nargs[42])(stack));
+    const KN< double > &own0 = dmesh ? ownD : *GetAny< KN< double > * >((*nargs[42])(stack));
     if (own0.N( ) != Th0.nt && own0.N( ) != Th0.nv) ExecError("parmmg3d: owned= must be P0 or P1 on Th (the partition of unity A.D)");
     KN< double > ownP0;// owned= P1: the owned tetrahedra
     if (own0.N( ) != Th0.nt) OwnedFromP1(Th0, own0, ownP0, comm, "parmmg3d");
@@ -1068,6 +1091,13 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
   }
 
   delete pOwned;// owned=: the owned part given to ParMmg
+  if (dmesh) {// the piece of each process (interfaces -111111): the overlap built by the neighbours, no global mesh
+    DistributedMesh< Mesh3 > *ND = buildDistributedMeshFromPieces< Mesh3 >(Th_T, -111111, duplicateComm(DTh->comm), DTh->overlap,
+                                                                           1e-7, 1, true, false);
+    Th_T->destroy( );
+    Add2StackOfPtr2FreeRC(stack, ND);
+    return SetAny< pDmesh3 >(ND);
+  }
   Th_T->BuildGTree();
 
   Add2StackOfPtr2FreeRC(stack, Th_T);
@@ -1771,6 +1801,7 @@ static void Load_Init( ) {
   }
 
   Global.Add("parmmg3d", "(", new parmmg_ff);
+  Global.Add("parmmg3d", "(", new parmmgD3_ff);// a Dmesh3 adapted by ParMmg and distributed again
   Global.Add("parmmgs", "(", new parmmgs_ff);// distributed meshS adapted by mmgs
   Global.Add("parmmgs", "(", new parmmgsD_ff);// a DmeshS adapted by mmgs and distributed again
 }

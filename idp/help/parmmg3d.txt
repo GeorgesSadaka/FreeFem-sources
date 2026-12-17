@@ -35,3 +35,8 @@ parmmg3d(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the
            mesh3 ThNew = parmmg3d(ThPM, uPM, err=0.05, hmin=0.06, hmax=0.1,
              nodeCommunicators=comms, requiredTriangle=labPeriodic,
              periodic=labPeriodic, periodicLayers=2, nobalancing=1);
+DTh = parmmg3d(DTh, u, ...): DTh a Dmesh3; its local mesh adapted (the owned
+  tetrahedra, as owned=DTh.owned, comm= of DTh), the overlap of the new
+  Dmesh3 built by the neighbours (no global mesh, the same overlap); comm=,
+  owned=, nodeCommunicators= are given by DTh. nobalancing=1 is advised on
+  small meshes (the redistribution of ParMmg can fail).

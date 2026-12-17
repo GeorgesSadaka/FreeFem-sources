@@ -156,7 +156,7 @@ class AdaptationDDM : public E_F0mps {
   long *arg(int i, Stack stack, long *a) const { return nargs[i] ? GetAny<long *>((*nargs[i])(stack)) : a; }
   bool arg(int i, Stack stack, bool a) const { return nargs[i] ? GetAny<bool>((*nargs[i])(stack)) : a; }
 
-  AdaptationDDM(const basicAC_F0 &args) : nbsol(args.size() - 1), sol(args.size() - 1) {
+  AdaptationDDM(const basicAC_F0 &args, bool dmesh = false) : nbsol(args.size() - 1), sol(args.size() - 1) {
     args.SetNameParam(n_name_param, name_param, nargs);
     getmesh = to<Result>(args[0]);
     int ksol = 0;
@@ -204,7 +204,8 @@ class AdaptationDDM : public E_F0mps {
   static ArrayOfaType typeargs() { return ArrayOfaType(atype<Result>(), true); }
   static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDM(args); }
   AnyType operator()(Stack s) const;
-  AnyType Distributed(Stack s) const;    // owned=: distributed mode
+  // owned=: distributed mode; ownExt, commExt: given by a Dmesh2 (adaptmeshddm(DTh, ...), AdaptationDDMD)
+  AnyType Distributed(Stack s, const KN<double> *ownExt = nullptr, pcommworld commExt = nullptr) const;
   operator aType() const { return atype<Result>(); }
 };
 basicAC_F0::name_and_type AdaptationDDM::name_param[AdaptationDDM::n_name_param] = {
@@ -1739,7 +1740,7 @@ static void DistributedRCB(const DPiece &P, MPI_Comm comm, int size, vector<int>
   tgt = lo;
 }
 
-AnyType AdaptationDDM::Distributed(Stack stack) const {
+AnyType AdaptationDDM::Distributed(Stack stack, const KN<double> *ownExt, pcommworld commExt) const {
   using namespace bamg;
   using bamg::Abs;
   using bamg::Max;
@@ -1772,7 +1773,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
   long nbpass = Max(1L, arg(29, stack, 3L));
   long nblayer = Max(0L, arg(30, stack, 6L));
 
-  pcommworld pcomm = nargs[28] ? GetAny<pcommworld>((*nargs[28])(stack)) : nullptr;
+  pcommworld pcomm = commExt ? commExt : nargs[28] ? GetAny<pcommworld>((*nargs[28])(stack)) : nullptr;
   int mpiinit = 0;
   MPI_Initialized(&mpiinit);
   if (!mpiinit) ExecError("adaptmeshddm : owned= requires MPI (FreeFem++-mpi)");
@@ -1786,7 +1787,7 @@ AnyType AdaptationDDM::Distributed(Stack stack) const {
   const Mesh2 *Thh = GetAny<const Mesh2 *>((*getmesh)(stack));
   ffassert(Thh);
   const Mesh2 &Th(*Thh);
-  KN<double> *pown = GetAny<KN<double> *>((*nargs[31])(stack));
+  const KN<double> *pown = ownExt ? ownExt : GetAny<KN<double> *>((*nargs[31])(stack));
   if (!pown || (pown->N() != Th.nt && pown->N() != Th.nv))
     ExecError("adaptmeshddm : owned= must have one element per triangle (P0) or per vertex (P1)");
   vector<char> own(Th.nt);
@@ -4692,7 +4693,7 @@ class AdaptationDDML : public E_F0mps {
   double arg(int i, Stack s, double a) const { return nargs[i] ? GetAny< double >((*nargs[i])(s)) : a; }
   long arg(int i, Stack s, long a) const { return nargs[i] ? GetAny< long >((*nargs[i])(s)) : a; }
   bool arg(int i, Stack s, bool a) const { return nargs[i] ? GetAny< bool >((*nargs[i])(s)) : a; }
-  AdaptationDDML(const basicAC_F0 &args) {
+  AdaptationDDML(const basicAC_F0 &args, bool dmesh = false) {
     args.SetNameParam(n_name_param, name_param, nargs);
     getmesh = to< pmeshL >(args[0]);
     for (int i = 1; i < args.size( ); i++)
@@ -4703,11 +4704,13 @@ class AdaptationDDML : public E_F0mps {
       } else
         sol.push_back(to< double >(args[i]));
     if (sol.empty( )) CompileError("adaptmeshddm(ThL, u, ...): the functions of the adaptation are missing");
-    if (!nargs[9]) CompileError("adaptmeshddm(ThL, ...): a meshL needs owned= (the distributed mode)");
+    if (!nargs[9] && !dmesh) CompileError("adaptmeshddm(ThL, ...): a meshL needs owned= (the distributed mode)");
   }
   static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< pmeshL >( ), true); }
   static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDML(args); }
-  AnyType operator( )(Stack s) const;
+  AnyType operator( )(Stack s) const { return Run(s, nullptr, nullptr); }
+  // ownExt, commExt: given by a DmeshL (adaptmeshddm(DTh, ...), AdaptationDDMD)
+  AnyType Run(Stack s, const KN<double> *ownExt, pcommworld commExt) const;
   operator aType( ) const { return atype< pmeshL >( ); }
 };
 basicAC_F0::name_and_type AdaptationDDML::name_param[] = {
@@ -4752,19 +4755,19 @@ static void DDML_Owned(const Fem2D::MeshL &Th, const KN_< double > &D, KN< int >
     ExecError((string(who) + ": owned= must have one value per segment (P0) or per vertex (P1)").c_str( ));
 }
 
-AnyType AdaptationDDML::operator( )(Stack stack) const {
+AnyType AdaptationDDML::Run(Stack stack, const KN<double> *ownExt, pcommworld commExt) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
   const Fem2D::MeshL *pTh = GetAny< pmeshL >((*getmesh)(stack));
   if (!pTh) ExecError("adaptmeshddm: the meshL is not defined");
   const Fem2D::MeshL &Th = *pTh;
-  pcommworld pcomm = nargs[10] ? GetAny< pcommworld >((*nargs[10])(stack)) : nullptr;
+  pcommworld pcomm = commExt ? commExt : nargs[10] ? GetAny< pcommworld >((*nargs[10])(stack)) : nullptr;
   MPI_Comm comm = pcomm ? *(MPI_Comm *)pcomm : MPI_COMM_WORLD;
   int rank;
   MPI_Comm_rank(comm, &rank);
   const int nv = Th.nv, nt = Th.nt, ns = sol.size( );
   long verb = arg(7, stack, (long)verbosity);
   KN< int > own;
-  DDML_Owned(Th, *GetAny< KN< double > * >((*nargs[9])(stack)), own, "adaptmeshddm");
+  DDML_Owned(Th, ownExt ? *ownExt : *GetAny< KN< double > * >((*nargs[9])(stack)), own, "adaptmeshddm");
   // the values of the functions at the vertices
   KNM< double > u(nv, ns);
   KN< int > done(nv);
@@ -5397,6 +5400,43 @@ static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const 
   return R;
 }
 
+
+// DTh = adaptmeshddm(DTh, u, ...): DTh a Dmesh2 or a DmeshL; its local mesh adapted as adaptmeshddm(DTh.local, u, ...,
+// owned=DTh.owned, comm=) (each process its own elements), then the overlap of the new mesh built by the neighbours
+// (buildDistributedMeshFromPieces, as distribute(ThNew, pieces=true)): no global mesh; the same overlap as DTh.
+// owned= and comm= are given by DTh. The FE functions on DTh are transferred at their next use in a collective
+// operation (or by u = u); for a conservative transfer: remapP0ddmBuild(ThOld, own, DTh.local, ...) with
+// mesh ThOld = DTh.local and real[int] own = DTh.owned taken before.
+template<class Mesh, class Base, int iOwned, int iComm>
+class AdaptationDDMD : public E_F0mps {
+ public:
+  typedef const DistributedMesh<Mesh> *Result;
+  Base *base;
+  Expression edmesh;
+  AdaptationDDMD(const basicAC_F0 &args) : base(new Base(args, true)), edmesh(args[0]) {
+    if (base->nargs[iOwned] || base->nargs[iComm])
+      CompileError("adaptmeshddm(DTh, ...): owned= and comm= are given by the distributed mesh");
+  }
+  static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const DistributedMesh<Mesh> ** >( ), true); }
+  static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDMD(args); }
+  AnyType operator( )(Stack stack) const {
+    const DistributedMesh<Mesh> *D = *GetAny< const DistributedMesh<Mesh> ** >((*edmesh)(stack));
+    if (!D || !D->LocalMesh) ExecError("adaptmeshddm(DTh, ...): the distributed mesh is not defined");
+    const Mesh &Th = *D->LocalMesh;
+    KN<double> own(Th.nt);    // the elements of this process (DTh.owned)
+    for (int k = 0; k < Th.nt; ++k) own[k] = D->coverPartition[D->localToCoverElement[k]] == D->rank ? 1. : 0.;
+    const Mesh *piece = GetAny< const Mesh * >(Run(base, stack, own, D->comm));
+    DistributedMesh<Mesh> *ND = buildDistributedMeshFromPieces<Mesh>(piece, -111111, duplicateComm(D->comm), D->overlap,
+                                                                     1e-7, 1, true, false);
+    Add2StackOfPtr2FreeRC(stack, ND);
+    return SetAny< Result >(ND);
+  }
+  operator aType( ) const { return atype< Result >( ); }
+ private:
+  static AnyType Run(const AdaptationDDM *b, Stack s, const KN<double> &own, pcommworld c) { return b->Distributed(s, &own, c); }
+  static AnyType Run(const AdaptationDDML *b, Stack s, const KN<double> &own, pcommworld c) { return b->Run(s, &own, c); }
+};
+
 static void Load_Init() {
   // the 2D mesh
   Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDM >);
@@ -5407,6 +5447,8 @@ static void Load_Init() {
   Global.Add("interpP2ddm", "(", new OneOperator5_< double, pfes2d *, KN_< double >, KN_< double >, pfes2d *, KN< double > * >(InterpP2DDM< pfes2d, Fem2D::FESpace2 >));
   Global.Add("remapP1ddmBuild", "(", new OneOperator4_< long, pmesh2, KN_< double >, pmesh2, long * >(RemapP1DDMBuild2));
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDML>);// meshL (1D, distributed)
+  Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDMD<Mesh2, AdaptationDDM, 31, 28> >);// Dmesh2
+  Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDMD<MeshL, AdaptationDDML, 9, 10> >);// DmeshL
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP0DDML));// meshL
   Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP0DDMBuildL));// meshL
   Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP1DDML));// meshL (the median dual)

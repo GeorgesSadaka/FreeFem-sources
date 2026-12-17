@@ -23,6 +23,18 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
                    DTh = distribute(ThNew, overlap=2, pieces=true);
                  (ThL = DTh.local, its cut edges have the label -111111)
 
+  Adaptation of a distributed mesh in one call (no global mesh; the same
+  overlap; owned= and comm= are given by DTh):
+    DTh = adaptmeshddm(DTh, u, err=0.01, ...);      // Dmesh2, DmeshL
+    DTh = parmmgs(DTh, u, err=0.01, ...);           // DmeshS
+    DTh = parmmg3d(DTh, u, err=0.05, ..., nobalancing=1);   // Dmesh3
+  the local mesh of each process adapted (its own elements), the overlap
+  built by the neighbours (as distribute(..., pieces=true)). The FE functions
+  on DTh are transferred (interpolation) at their next use in a collective
+  operation, or by u = u; for a conservative transfer take before
+    mesh ThOld = DTh.local; real[int] own = DTh.owned;
+  then remapP0ddmBuild(ThOld, own, DTh.local, R), remapP0ddmApply(R, ...).
+
   Members of the distributed mesh:
     DTh.local       the local mesh (with overlap); a DmeshS is also cast to it
     DTh.cover       the cover mesh

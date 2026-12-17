@@ -104,8 +104,19 @@ also help("distribute").
   Not available on a Dmesh2: arrays of FE functions (Udh[int] u(n)),
   DTh2 = DTh1 (copy of a variable), an exact partition of unity for RT0
   with overlap >= 1 (as on Dmesh3).
-  Adaptation of the distributed mesh (no global mesh): adaptmeshddm on the
-  local mesh with owned=, then distribute(..., pieces=true):
+  Adaptation of a distributed mesh in one call (no global mesh; the same
+  overlap; owned= and comm= are given by DTh):
+    DTh = adaptmeshddm(DTh, u, err=0.01, ...);      // Dmesh2, DmeshL
+    DTh = parmmgs(DTh, u, err=0.01, ...);           // DmeshS
+    DTh = parmmg3d(DTh, u, err=0.05, ..., nobalancing=1);   // Dmesh3
+  the local mesh of each process adapted (its own elements), the overlap
+  built by the neighbours (as distribute(..., pieces=true)). The FE functions
+  on DTh are transferred (interpolation) at their next use in a collective
+  operation, or by u = u; for a conservative transfer take before
+    mesh ThOld = DTh.local; real[int] own = DTh.owned;
+  then remapP0ddmBuild(ThOld, own, DTh.local, R), remapP0ddmApply(R, ...).
+  The same in two steps: adaptmeshddm on the local mesh with owned=, then
+  distribute(..., pieces=true):
     mesh ThL = DTh.local;     // its cut edges: label -111111, the interfaces
     real[int] own = DTh.owned;
     mesh ThNew = adaptmeshddm(ThL, u, err=0.01, owned=own);
