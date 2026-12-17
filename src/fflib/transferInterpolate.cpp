@@ -1558,6 +1558,34 @@ long interpolateMat(const TransferPlan<Mesh>** const & ppP, KN<long>* const& src
     return (long)P.path;
 }
 
+// interpolateMat on a temporary plan (see DistributedMesh.hpp): the matrix of Mat P = interpolateD(Uh, Vh)
+template<class Mesh>
+MatriceMorse<double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh,
+                                           const KN<long>& srcNumbering, KN<long>& colGlobal) {
+    FF_DIST_FORWARD(FFH_interpolationMatrixD + ffDistMeshIndex<Mesh>(), interpolationMatrixD<Mesh>,
+                    srcVh, dstVh, srcNumbering, colGlobal);
+    const DistributedMesh<Mesh>& Ds = dist(srcVh).DTh();
+    const DistributedMesh<Mesh>& Dd = dist(dstVh).DTh();
+    if (!sameComm(Ds.comm, Dd.comm))
+        distributedError(Ds.comm, "interpolateD(Uh, Vh): distributed meshes on different communicators "
+                  "(they must have the same ranks in the same order)");
+    int bad = (srcVh.N != dstVh.N) ? 1 : (srcNumbering.n != srcVh.NbOfDF) ? 2 : 0;
+    bad = agreeOnStatus(bad, Ds.comm);
+    if (bad == 1) distributedError(Ds.comm, "interpolateD(Uh, Vh): the two fespaces have different numbers of components");
+    if (bad) distributedError(Ds.comm, "interpolateD(Uh, Vh): the global numbering does not match the source fespace");
+    TransferPlan<Mesh>* P = buildTransferPlan(Ds, srcVh, Dd, dstVh);
+    MatriceMorse<double>* A = nullptr;
+    try { A = assembleTransferMatrix(*P, srcNumbering, colGlobal); }
+    catch (...) { P->destroy(); throw; }
+    P->destroy();
+    return A;
+}
+
+template MatriceMorse<double>* interpolationMatrixD<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<long>&, KN<long>&);
+template MatriceMorse<double>* interpolationMatrixD<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<long>&, KN<long>&);
+template MatriceMorse<double>* interpolationMatrixD<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<long>&, KN<long>&);
+template MatriceMorse<double>* interpolationMatrixD<Mesh2>(const GFESpace<Mesh2>&, const GFESpace<Mesh2>&, const KN<long>&, KN<long>&);
+
 template<class Mesh>
 static bool sameDistributedSpace(const v_dfes<Mesh>* a, const GFESpace<Mesh>& Va, const v_dfes<Mesh>* b, const GFESpace<Mesh>& Vb) {
     if (&Va==&Vb) return true;
@@ -1733,6 +1761,7 @@ template<class Mesh> static void ffDistRegisterTransfer() {
   ffDistSet(FFH_registerTransferInterpolateOps + m, &registerTransferInterpolateOps<Mesh>);
   ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<double>(), &newAssignFEDistributed<Mesh, double>);
   ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<Complex>(), &newAssignFEDistributed<Mesh, Complex>);
+  ffDistSet(FFH_interpolationMatrixD + m, &interpolationMatrixD<Mesh>);
 }
 static struct FFDistRegisterTransferInterpolate {
   FFDistRegisterTransferInterpolate() {

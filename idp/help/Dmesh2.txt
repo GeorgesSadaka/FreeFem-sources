@@ -46,6 +46,8 @@ also help("distribute").
   Transfer between two distributed 2D meshes (other partition, other mesh):
     Udh2 u2 = u1;   or   u2 = u1;   [a2, b2] = [a1, b1];
     Dtransfer2 P = transferPlan(Udh1, Udh2);  interpolateD(P, u1[], u2[]);
+    Mat I = interpolateD(Udh1, Udh2);   // the interpolation matrix (PETSc):
+                                        // u2[] = I * u1[], see help("interpolateD")
   To the global mesh (keepGlobal=true): with Udh.loc2glob and Udh.D,
     acc[l2g[i]] += D[i] * u[][i], then mpiAllReduce(acc, ug[], ...).
 
@@ -70,4 +72,4 @@ also help("distribute").
 
   Examples: examples/mpi/distributedmesh2.edp, test_distribute2d.edp,
   test_distributedSolver2d.edp, test_interpolationDMeshes2d.edp,
-  test_periodicDistributed2d.edp, test_plotDistributed2d.edp
+  test_periodicDistributed2d.edp, test_plotDistributed2d.edp, test_interpolateMatD.edp

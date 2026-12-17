@@ -166,6 +166,16 @@ void registerTransferInterpolateOps();
 template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, Expression src);
 
+// Local block of the interpolation matrix from srcVh to dstVh (two distributed fespaces on the same communicator),
+// as built by transferPlan + interpolateMat: rows = the local dof of dstVh, columns = colGlobal.n local columns,
+// colGlobal[c] = the global number (in srcNumbering) of column c; srcNumbering = the global numbering of the
+// local dof of srcVh (GlobalNumbering of Mat(srcVh)). Collective. The caller deletes the matrix.
+// Used by the PETSc plugin (Mat P = interpolateD(Uh, Vh)). HashMatrix<int, double> is MatriceMorse<double>.
+template<class TypeIndex, class TypeScalaire> class HashMatrix;
+template<class Mesh>
+HashMatrix<int, double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh,
+                                           const KN<long>& srcNumbering, KN<long>& colGlobal);
+
 // Partition globale
 // the core of distribute (msh3.cpp): pTh on all the processes of commIn or on its process 0 only (scatter, nullptr
 // elsewhere), puserpart the partition of the elements (nullptr: method), commIn adopted; used by parmmgs on a DmeshS
@@ -262,7 +272,8 @@ enum FFDistHookId {
   FFH_recvMesh = FFH_sendMesh + 4,                                    // + ffDistMeshIndex<Mesh>()
   FFH_registerTransferInterpolateOps = FFH_recvMesh + 4,              // + ffDistMeshIndex<Mesh>()
   FFH_newAssignFEDistributed = FFH_registerTransferInterpolateOps + 4, // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
-  FFH_N = FFH_newAssignFEDistributed + 8
+  FFH_interpolationMatrixD = FFH_newAssignFEDistributed + 8,          // + ffDistMeshIndex<Mesh>()
+  FFH_N = FFH_interpolationMatrixD + 4
 };
 static_assert(FFH_N <= FF_DIST_HOOKS_MAX, "FF_DIST_HOOKS_MAX too small");
 

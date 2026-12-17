@@ -1858,6 +1858,113 @@ namespace PETSc {
     {"symmetric", &typeid(bool)},
     {"bs", &typeid(long)}};
 
+  // Mat P = interpolateD(Uh, Vh): the interpolation matrix between two distributed fespaces (rows: Vh,
+  // columns: Uh, P * u[] = interpolateD(Uh, u[], Vh, v[])). interpolateD(Uh, Vh) only records its two arguments
+  // (type InterpolateDMat<MMesh>::Op); the Mat is built by "<-" or "=" (InterpolateDToMat), as the four steps
+  // transferPlan + Mat MS(Uh), MD(Vh) + GlobalNumbering(MS) + interpolateMat + constructor(P, MD, MS, ...).
+  template<class MMesh>
+  class InterpolateDMat : public OneOperator {
+   public:
+    typedef v_dfes<MMesh>* pfes;
+    class Op : public E_F0 {
+     public:
+      Expression src, dst;
+      Op(Expression s, Expression d) : src(s), dst(d) {}
+      AnyType operator()(Stack) const {
+        ExecError("interpolateD(Uh, Vh): the result is a Mat, use Mat P = interpolateD(Uh, Vh) (load \"PETSc\")");
+        return Nothing;
+      }
+      operator aType() const { return atype<const Op*>(); }
+    };
+    InterpolateDMat() : OneOperator(atype<const Op*>(), atype<pfes*>(), atype<pfes*>()) {}
+    E_F0* code(const basicAC_F0& args) const {
+      return new Op(t[0]->CastTo(args[0]), t[1]->CastTo(args[1]));
+    }
+  };
+
+  // keeps the two distributed meshes of an interpolation Mat alive (its exchange buffers use their communicator)
+  struct DmeshPairRef : public RefCounter {
+    const RefCounter *a, *b;
+    DmeshPairRef(const RefCounter* x, const RefCounter* y) : a(x), b(y) { a->increment(); b->increment(); }
+    ~DmeshPairRef() { a->destroy(); b->destroy(); }
+  };
+
+  template<class MMesh>
+  class InterpolateDToMat : public OneOperator {
+   public:
+    typedef v_dfes<MMesh>* pfes;
+    typedef typename v_dfes<MMesh>::FESpace FESpace;
+    typedef typename InterpolateDMat<MMesh>::Op IOp;
+    class Op : public E_F0mps {
+     public:
+      Expression A;
+      const IOp* I;
+      Op(Expression a, const IOp* i) : A(a), I(i) { ffassert(I); }
+      AnyType operator()(Stack stack) const {
+        Dmat* ptA = GetAny<Dmat*>((*A)(stack));
+        pfes* pS = GetAny<pfes*>((*I->src)(stack));
+        pfes* pD = GetAny<pfes*>((*I->dst)(stack));
+        const FESpace* Vs = (FESpace*)**pS;
+        const FESpace* Vd = (FESpace*)**pD;
+        ffassert(Vs && Vd);
+        // the row and column layouts: those of Mat MD(Vh) and Mat MS(Uh)
+        Dmat MS, MD;
+        buildShellFromDfes<MMesh>(MS, dist(*Vs), Vs->NbOfDF, false, nullptr);
+        buildShellFromDfes<MMesh>(MD, dist(*Vd), Vd->NbOfDF, false, nullptr);
+        ffassert(MS._petsc && MD._petsc && MS._num && MD._num);
+        KN<long> num(Vs->NbOfDF), colGlobal;
+        for (int i = 0; i < num.n; ++i) num[i] = MS._num[i];
+        // local block: rows = local dof of Vh, columns = colGlobal (global numbers of the columns); real coefficients
+        std::unique_ptr<MatriceMorse<double>> mA(interpolationMatrixD<MMesh>(*Vs, *Vd, num, colGlobal));
+        ffassert(mA && mA->n == Vd->NbOfDF && mA->m == colGlobal.n);
+        mA->CSR();
+        std::vector<PetscScalar> val(mA->aij, mA->aij + mA->nnz);   // real -> PetscScalar (complex plugin)
+        HPDDM::MatrixCSR<PetscScalar> dA(mA->n, mA->m, mA->nnz, val.data(), mA->p, mA->j, false);
+        std::vector<PetscInt> col(colGlobal.n);
+        for (int i = 0; i < colGlobal.n; ++i) col[i] = colGlobal[i];
+
+        ptA->dtor();   // "=" on an existing Mat; on a new Mat (zeroed memory) nothing to free
+        ptA->_vector_global = PETSC_FALSE;
+        ptA->_first = MD._first;
+        ptA->_last = MD._last;
+        ptA->_cfirst = MS._first;
+        ptA->_clast = MS._last;
+        MatCreate(PetscObjectComm((PetscObject)MD._petsc), &ptA->_petsc);
+        MatSetSizes(ptA->_petsc, MD._last - MD._first, MS._last - MS._first, PETSC_DECIDE, PETSC_DECIDE);
+        MatSetType(ptA->_petsc, MATAIJ);
+        const int ncS = (MS._A && MS._A->getMatrix() ? MS._A->getMatrix()->HPDDM_m : Vs->NbOfDF);
+        ptA->_num = new PetscInt[mA->n + ncS];
+        ptA->_cnum = ptA->_num + mA->n;
+        std::copy_n(MD._num, mA->n, ptA->_num);
+        std::copy_n(MS._num, ncS, ptA->_cnum);
+        PetscInt *ia = nullptr, *ja = nullptr;
+        PetscScalar* a = nullptr;
+        bool free = HPDDM::template Subdomain< PetscScalar >::distributedCSR(
+          ptA->_num, ptA->_first, ptA->_last, ia, ja, a, &dA, col.data());
+        MatSeqAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
+        MatMPIAIJSetPreallocationCSR(ptA->_petsc, ia, ja, a);
+        if (free) {
+          delete[] ia;
+          delete[] ja;
+          delete[] a;
+        }
+        ptA->_exchange = new HPDDM::template Subdomain< PetscScalar >*[2];
+        ptA->_exchange[0] = new HPDDM::template Subdomain< PetscScalar >(*MD._A);
+        ptA->_exchange[0]->setBuffer( );
+        ptA->_exchange[1] = new HPDDM::template Subdomain< PetscScalar >(*MS._A);
+        ptA->_exchange[1]->setBuffer( );
+        ptA->_dmesh = new DmeshPairRef(&dist(*Vd).DTh(), &dist(*Vs).DTh());
+        return ptA;   // MS, MD and the local block mA: freed here
+      }
+      operator aType() const { return atype<Dmat*>(); }
+    };
+    InterpolateDToMat() : OneOperator(atype<Dmat*>(), atype<Dmat*>(), atype<const IOp*>()) {}
+    E_F0* code(const basicAC_F0& args) const {
+      // args[1] has the type const IOp*: it is the expression built by InterpolateDMat<MMesh>
+      return new Op(to<Dmat*>(args[0]), static_cast<const IOp*>(args[1].LeftValue()));
+    }
+  };
+
   template< class HpddmType >
   class initCSRfromArray_Op : public E_F0mps {
    public:
@@ -7574,6 +7681,19 @@ static void Init_PETSc( ) {
                           new PETSc::initCSRfromDfes<MeshS>,
                           new PETSc::initCSRfromDfes<MeshL>,
                           new PETSc::initCSRfromDfes<Fem2D::Mesh2>);    // distributed 2D mesh
+  // Mat P = interpolateD(Uh, Vh) and P = interpolateD(Uh, Vh) (the types and interpolateD(Uh, Vh): declared once)
+  if (!exist_type<const PETSc::InterpolateDMat<Mesh3>::Op*>()) {
+    Dcl_Type<const PETSc::InterpolateDMat<Mesh3>::Op*>();
+    Dcl_Type<const PETSc::InterpolateDMat<MeshS>::Op*>();
+    Dcl_Type<const PETSc::InterpolateDMat<MeshL>::Op*>();
+    Dcl_Type<const PETSc::InterpolateDMat<Fem2D::Mesh2>::Op*>();
+    Global.Add("interpolateD", "(", new PETSc::InterpolateDMat<Mesh3>, new PETSc::InterpolateDMat<MeshS>,
+               new PETSc::InterpolateDMat<MeshL>, new PETSc::InterpolateDMat<Fem2D::Mesh2>);
+  }
+  TheOperators->Add("<-", new PETSc::InterpolateDToMat<Mesh3>, new PETSc::InterpolateDToMat<MeshS>,
+                          new PETSc::InterpolateDToMat<MeshL>, new PETSc::InterpolateDToMat<Fem2D::Mesh2>);
+  TheOperators->Add("=", new PETSc::InterpolateDToMat<Mesh3>, new PETSc::InterpolateDToMat<MeshS>,
+                         new PETSc::InterpolateDToMat<MeshL>, new PETSc::InterpolateDToMat<Fem2D::Mesh2>);
 
   TheOperators->Add(
     "=", new OneOperatorCode< PETSc::assignBlockMatrix< HpSchwarz< PetscScalar > > >( ),

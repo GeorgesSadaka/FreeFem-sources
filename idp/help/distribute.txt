@@ -47,6 +47,8 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
   Transfer between two distributed meshes:
     Dtransfer3 P = transferPlan(Udh1, Udh2); interpolateD(P, u1[], u2[]);
     or u2 = u1;   (DtransferS, DtransferL, Dtransfer2 for DmeshS, DmeshL, Dmesh2)
+    Mat I = interpolateD(Udh1, Udh2);    // the interpolation matrix (PETSc), u2[] = I * u1[]
+    see help("interpolateD")
 
   Plot (as the plots of local meshes in parallel):
     plot(u)                    the usual plot: the local mesh of process 0
