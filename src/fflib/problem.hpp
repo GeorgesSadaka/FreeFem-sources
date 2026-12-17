@@ -1452,6 +1452,10 @@ maybeDistributedEvalCheck(v_fes* const& f, DistributedEvalScope& scope) {
   scope.check(fes ? dist(*fes).DTh().comm : nullptr);
 }
 
+// solve/problem on a distributed fespace: the solver is PETSc (solver = petsc, the default),
+// configured by sparams =; any other solver = is a collective error giving the equivalent sparams.
+void checkDistributedSolver(pcommworld comm, const Data_Sparse_Solver& ds, unsigned given);
+
 // solve/problem on a distributed fespace : controle collectif, echange du second
 // membre, resolution par le backend. Fespace non distribue : rien, renvoie false.
 template<class MMesh, class v_fes, class R>
@@ -1471,6 +1475,7 @@ maybeDistributedSolve(vector<FEbase<R, v_fes>*>& u_h, int Nb, void** handle, Mat
   GFESpace<MMesh>* fes = *f;
   ffassert(fes);
   const DGFESpace<MMesh>& V = dist(*fes);
+  checkDistributedSolver(V.DTh().comm, ds, given); // collective: solver = petsc only
   scope.check(V.DTh().comm);                       // collectif : avant l'echange
   maybeDistributedExchange<MMesh, v_fes>(f, *B);   // apres AssembleBC, comme rhs = varf(0, Udh)
   DistSolveArgs<R> a;

@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
 - `mesh2`, `meshdual2` and `readmesh2` are aliases of `mesh`, `meshdual` and `readmesh`
+- `solve` / `problem` on a distributed fespace (`Dmesh2`, `Dmesh3`, `DmeshS`, `DmeshL`): the solver is `solver = petsc` (new solver name, the default: `solver =` may be omitted), configured by `sparams = "..."` and the command line (`eps=`, `nbiter=`, `dimKrylov=` remain shortcuts of `-ksp_rtol`, `-ksp_max_it`, `-ksp_gmres_restart`); the old values (`solver = LU`, `CG`, `GMRES`, `UMFPACK`, `sparsesolver`, `Cholesky`, `Crout`, `"CHOLMOD"`, `"MUMPS"`, ...) are no longer translated but refused with a collective error giving the equivalent (e.g. `solver = petsc, sparams = "-ksp_type preonly -pc_type lu"` for `LU`, `-pc_type cholesky` for the symmetric ones, `-ksp_type cg` / `gmres`); `solver = petsc` keeps `sym = 1`; on a sequential fespace or matrix `solver = petsc` is an error and the other solvers are unchanged
 - version 4.18
 
 ### Removed

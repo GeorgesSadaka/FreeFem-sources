@@ -41,7 +41,7 @@ Udh w, v;
 solve Pb(w, v, sparams = "-ksp_type cg -pc_type asm -sub_pc_type lu -ksp_rtol 1e-10")
   = int2d(DTh)(grad(w)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, w = 0);
 Udh z;
-problem Pc(z, v, solver = CG, eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, z = 0);
+problem Pc(z, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v)) - int2d(DTh)(f * v) + on(1, 2, 3, 4, z = 0);
 Pc;
 
 real e1 = 0, e2 = 0, e3 = 0, eg1, eg2, eg3;

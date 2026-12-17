@@ -56,7 +56,7 @@ for (int ov = 0; ov < 3; ++ov) {
     CHECK(name + " solve", gmax(e), 1e-8)
     // 3. problem with the solver CG, called twice
     Vdh z;
-    problem Pc(z, v, solver = CG, eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v) + z * v) - int2d(DTh)(f * v) - int1d(DTh, 2)(g * v) + on(1, 4, z = g);
+    problem Pc(z, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v) + z * v) - int2d(DTh)(f * v) - int1d(DTh, 2)(g * v) + on(1, 4, z = g);
     Pc;
     Pc;
     e = 0;

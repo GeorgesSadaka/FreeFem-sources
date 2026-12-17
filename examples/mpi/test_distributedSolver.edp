@@ -4,7 +4,7 @@
 // =====================================================================
 //  Solveurs PETSc sur espaces distribues : non-regression
 //
-//  Les solutions sont comparees a une resolution directe (solver = LU) du
+//  Les solutions sont comparees a une resolution directe (-pc_type lu) du
 //  meme probleme ; les iterations sont lues par getnbiteration.
 //
 //   problem
@@ -12,7 +12,8 @@
 //   S2  sparams propres a chaque problem (pas de fuite entre problems)
 //   S3  prefix= : options visees par probleme, depuis sparams ou la ligne
 //       de commande (-cl_ksp_max_it 3, voir PARAM)
-//   S4  point de depart = u (comme en sequentiel) ; solver = LU
+//   S4  point de depart = u (comme en sequentiel) ; preonly + lu ;
+//       solver = LU (autre que petsc) refuse, sur tous les rangs
 //   S5  GenEO apres redistribution
 //   S6  overlap = 0 : solution juste (reference sequentielle), GenEO refuse
 //   S7  second membre complexe : echange = echange de Re et Im
@@ -71,7 +72,7 @@ int n, n1, n2;
 real e;
 
 macro Lap(u, v) int3d(DTh)(grad(u)'*grad(v) + u*v) - int3d(DTh)((1 + x)*v) + on(1, u = 0)// EOM
-problem Pref(w, v, solver = LU) = Lap(w, v);
+problem Pref(w, v, solver = petsc, sparams = "-ksp_type preonly -pc_type lu") = Lap(w, v);
 problem Pgeneo(u, v, sparams = geneo, getnbiteration = n) = Lap(u, v);
 problem P1lvl(u, v, sparams = onelevel, getnbiteration = n) = Lap(u, v);
 
@@ -117,12 +118,19 @@ else {
 }
 
 // S4 : un 2e solve part de la solution ; preonly ignore le point de depart
-problem Plu(u, v, solver = LU, getnbiteration = n) = Lap(u, v);
+problem Plu(u, v, solver = petsc, sparams = "-ksp_type preonly -pc_type lu", getnbiteration = n) = Lap(u, v);
 u = 0; Pgeneo; Pgeneo;
 CHECK("S4 depart de u              ", n == 0, n << " iteration au 2e solve")
 Plu;
 e = relErr(u[], w[]);
-CHECK("S4 solver = LU              ", n == 1 && e < 1e-12, n << " iteration, erreur " << e)
+CHECK("S4 preonly + lu             ", n == 1 && e < 1e-12, n << " iteration, erreur " << e)
+// on a distributed fespace, solver = must be petsc: solver = LU is an error on all the ranks
+{
+  problem Pold(u, v, solver = LU) = Lap(u, v);
+  int refused = 0;
+  try { Pold; } catch (...) { refused = 1; }
+  REFUSED("S4 solver = LU refuse       ", refused)
+}
 
 // S5 : nouveau maillage distribue, le KSP est recree et doit rester a deux niveaux
 DTh = distribute(Th0, overlap = 1, partmethod = "scotch", keepGlobal = true);
@@ -182,7 +190,7 @@ CHECK("S5 GenEO apres distribute   ", e < 1e-6 && n < nOne, n << " iterations, e
             + " -pc_fieldsplit_schur_fact_type full -pc_fieldsplit_schur_precondition selfp"
             + " -fieldsplit_velocity_pc_type lu -fieldsplit_pressure_pc_type lu";
   problem S([u1, u2, p], [v1, v2, q], fields = f1[], names = names, sparams = fs, getnbiteration = n) = Stokes(u1, u2, p);
-  problem Sref([w1, w2, r], [v1, v2, q], solver = LU) = Stokes(w1, w2, r);
+  problem Sref([w1, w2, r], [v1, v2, q], solver = petsc, sparams = "-ksp_type preonly -pc_type lu") = Stokes(w1, w2, r);
   S; Sref;
   e = relErr(u1[], w1[]);
   CHECK("S8 Stokes fieldsplit        ", e < 1e-6 && n <= 5, n << " iterations, erreur " << e)

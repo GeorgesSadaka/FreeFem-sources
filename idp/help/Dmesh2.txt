@@ -36,8 +36,13 @@ also help("distribute").
     Mat A = vPb(Udh, Udh);  real[int] rhs = vPb(0, Udh);   // load "PETSc"
     set(A, sparams = "-ksp_type cg -pc_type asm");  u[] = A^-1 * rhs;
     solve P(u, v, sparams = "...") = int2d(DTh)(...) + on(...);
-    problem P(u, v, solver = CG, eps = 1e-10) = ...;
+    problem P(u, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = ...;
   matrix A = vPb(Udh, Udh) is refused: use Mat (PETSc).
+  solve/problem on a distributed fespace: solver = petsc (the default, may be
+  omitted), configured by sparams = and the command line (eps=, nbiter=,
+  dimKrylov= are shortcuts of -ksp_rtol, -ksp_max_it, -ksp_gmres_restart);
+  solver = LU, CG, GMRES, UMFPACK, sparsesolver, ... is an error which gives
+  the equivalent, e.g. sparams = "-ksp_type preonly -pc_type lu" for LU.
 
   Members of Udh: Udh.ndof (local), Udh.D (partition of unity), Udh.Th,
     Udh.intersection, Udh.loc2glob (keepGlobal=true), Udh.numbering,

@@ -24,7 +24,11 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
     fespace Udh(DTh, P1);              // also [P2, P2, P1], Udh<complex>
     Udh u = f;  plot(u);  int2d(DTh)(u)  // global (partition of unity + reduction)
     Mat A = vPb(Udh, Udh);  rhs[] = vPb(0, Udh);   // PETSc, exchange automatic
-    problem P(u, v, solver=CG, eps=1e-10) = int2d(DTh)(...) + on(...);
+    problem P(u, v, sparams="-ksp_type cg", eps=1e-10) = int2d(DTh)(...) + on(...);
+    solve/problem: solver = petsc (the default, may be omitted), configured by
+    sparams = (eps=, nbiter=, dimKrylov= are shortcuts of -ksp_rtol,
+    -ksp_max_it, -ksp_gmres_restart); solver = LU, CG, ... is an error which
+    gives the equivalent (LU: sparams = "-ksp_type preonly -pc_type lu").
 
   Members of Udh:
     Udh.ndof        local number of dof

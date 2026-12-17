@@ -6727,6 +6727,7 @@ void init_lgfem( ) {
   static string UMFPACK = "UMFPACK";
   static string sparsesolver = "sparsesolver";
   static string sparsesolverSym = "sparsesolverSym";
+  static string petsc = "petsc";    // the solver of the distributed fespaces (PETSc plugin, sparams =)
   Global.New("LU", CConstant< string * >(&LU));
   Global.New(CG.c_str( ), CConstant< string * >(&CG));
   Global.New(GMRES.c_str( ), CConstant< string * >(&GMRES));
@@ -6735,6 +6736,7 @@ void init_lgfem( ) {
   Global.New(UMFPACK.c_str( ), CConstant< string * >(&UMFPACK));
   Global.New(sparsesolver.c_str( ), CConstant< string * >(&sparsesolver));
   Global.New(sparsesolverSym.c_str( ), CConstant< string * >(&sparsesolverSym));
+  Global.New(petsc.c_str( ), CConstant< string * >(&petsc));
 
   Dcl_TypeandPtr< const DistributedMesh<MeshS>* >(0, 0, ::InitializePtr< const DistributedMesh<MeshS>* >, ::DestroyPtr< const DistributedMesh<MeshS>* >,
                            AddIncrement< const DistributedMesh<MeshS>* >, NotReturnOfthisType);

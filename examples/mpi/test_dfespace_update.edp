@@ -200,7 +200,7 @@ fespace Vh(D, P1);
 
   D = DIST(Th1);
   Vh s, t;
-  problem pb(s, t, solver = CG, eps = 1e-10)
+  problem pb(s, t, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10)
     = int3d(D)(grad(s)' * grad(t)) - int3d(D)(t) + on(1, 2, 3, 4, 5, 6, s = 0);
   varf vPb(s, t) = int3d(D)(grad(s)' * grad(t)) + int3d(D)(t) + on(1, 2, 3, 4, 5, 6, s = 0);
 

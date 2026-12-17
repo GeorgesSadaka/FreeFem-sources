@@ -21,7 +21,7 @@
 //
 //  Parametres :
 //    -mode    seq  : maillage 2D, solveur creux direct par defaut (np = 1)
-//             dist : meshS distribue, solver = LU (MUMPS par PETSc)
+//             dist : meshS distribue, solver = petsc, sparams = "-ksp_type preonly -pc_type lu"
 //                                                         (defaut dist)
 //    -m       finesse du maillage pres de la feuille (1/h)  (defaut 20)
 //    -nsteps  nombre de pas de temps                         (defaut 40)
@@ -154,7 +154,7 @@ else {
   Qh nu, rho, phi;
   Wh [u1, u2, p], [v1, v2, q], [u1old, u2old, pold] = [0, 0, 0];
   real aellipse, rellipse;
-  problem NStokes([u1, u2, p], [v1, v2, q], solver=LU) = STOKES(Th);
+  problem NStokes([u1, u2, p], [v1, v2, q], solver=petsc, sparams="-ksp_type preonly -pc_type lu") = STOKES(Th);
 
   mpiBarrier(mpiCommWorld);
   real tl = mpiWtime();

@@ -11818,6 +11818,42 @@ TypeSolveMat::TSolveMat  TypeSolveMat::defaultvalue=TypeSolveMat::LU;
 #endif
 */
 
+// solve/problem on a distributed fespace: solver = petsc (the default) is the only accepted value;
+// the configuration of PETSc goes through sparams = (and eps =, nbiter =, dimKrylov =).
+// Any other value is a collective error which gives the equivalent sparams.
+void checkDistributedSolver(pcommworld comm, const Data_Sparse_Solver& ds, unsigned given) {
+  const string& s = ds.solver;    // upper case (Init_sym_positive_var)
+  int bad = (given & DIST_GIVEN_SOLVER) && s != "PETSC";
+  if (!agreeOnStatus(bad, comm)) return;
+  // the name as written in a script, and the PETSc options doing the same
+  static const struct { const char* name; const char* written; const char* sparams; } known[] = {
+    {"LU", "LU", "-ksp_type preonly -pc_type lu"},
+    {"UMFPACK", "UMFPACK", "-ksp_type preonly -pc_type lu"},
+    {"SPARSESOLVER", "sparsesolver", "-ksp_type preonly -pc_type lu"},
+    {"MUMPS", "\"MUMPS\"", "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps"},
+    {"MUMPSMPI", "\"MUMPSMPI\"", "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps"},
+    {"MUMPSSEQ", "\"MUMPSSEQ\"", "-ksp_type preonly -pc_type lu -pc_factor_mat_solver_type mumps"},
+    {"CHOLESKY", "Cholesky", "-ksp_type preonly -pc_type cholesky"},
+    {"CROUT", "Crout", "-ksp_type preonly -pc_type cholesky"},
+    {"CHOLMOD", "\"CHOLMOD\"", "-ksp_type preonly -pc_type cholesky"},
+    {"SPARSESOLVERSYM", "sparsesolverSym", "-ksp_type preonly -pc_type cholesky"},
+    {"CG", "CG", "-ksp_type cg"},
+    {"GMRES", "GMRES", "-ksp_type gmres"},
+  };
+  string msg = "solve/problem on a distributed fespace: ";
+  if (!bad)   // another rank has a different solver =
+    msg += "solver = must be petsc on all the processes (sparams = \"-ksp_type ... -pc_type ...\")";
+  else {
+    const char* written = nullptr;
+    const char* sparams = "-ksp_type ... -pc_type ...";
+    for (const auto& k : known)
+      if (s == k.name) { written = k.written; sparams = k.sparams; break; }
+    msg += "solver = " + (written ? string(written) : "\"" + s + "\"") + " is not accepted; write solver = petsc, sparams = \""
+         + sparams + "\" (solver = petsc is the default: solver = may be omitted)";
+  }
+  distributedError(comm, msg.c_str());
+}
+
 // indices of Problem parameters: save, cadna, bmat, LIST_NAME_PARM_MAT
 static const int PB_ARG_SOLVER = 4, PB_ARG_EPS = 5, PB_ARG_PRECON = 6, PB_ARG_DIMKRYLOV = 7, PB_ARG_NBITER = 13, PB_ARG_VEPS = 32;
 static const int PB_ARG_PREFIX = 3 + NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT, PB_ARG_FIELDS = PB_ARG_PREFIX +1, PB_ARG_NAMES = PB_ARG_PREFIX + 2;

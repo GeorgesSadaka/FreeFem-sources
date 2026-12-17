@@ -6048,47 +6048,14 @@ static void warnOnce(pcommworld comm, const std::string& msg) {
     cerr << "Warning: solve/problem on a distributed fespace: " << msg << endl;
 }
 
-// solver = replaces a different option given in sparams or in command line
-static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* type, const std::string& solver) {
-  const char* prefix = nullptr;
-  char val[64] = "";
-  PetscBool set = PETSC_FALSE;
-  KSPGetOptionsPrefix(ksp, &prefix);
-  PetscOptionsGetString(NULL, prefix, opt, val, sizeof(val), &set);
-  if (set && strcmp(val,type))
-    warnOnce(comm, "solver = "+solver+" replaces "+ opt+" "+ val);
-}
-
-  // solve/problem : solver=, eps=, nbiter=, dimKrylov= -> KSP. Appele par configureProblemKSP, après KSPSetFromOptions:
-  // les parametres ecrits dans le problem l'emportent sur sparams et la ligne de commande.
+  // solve/problem: eps=, nbiter=, dimKrylov= -> KSP (shortcuts of -ksp_rtol, -ksp_max_it, -ksp_gmres_restart).
+  // Called by configureProblemKSP after KSPSetFromOptions: the parameters written in the problem win over
+  // sparams and the command line. The solver itself is PETSc (solver = petsc, checked by the kernel).
   template<class R>
   void applyProblemOptions(Dmat& M, const DistSolveArgs<R>& a) {
     if (!a.given || !M._petsc || !M._ksp) return;
     const Data_Sparse_Solver& ds = *a.ds;
     KSP ksp = M._ksp;
-    if (a.given & DIST_GIVEN_SOLVER) {
-      const std::string& s = ds.solver;   // deja en majuscules (Init_sym_positive_var)
-      if (s == "CG" || s == "GMRES") {
-        KSPType type = s == "CG" ? KSPCG : KSPGMRES;
-        warnReplaced(a.comm, ksp, "-ksp_type", type, s);
-        KSPSetType(ksp, type);
-      }
-      else if (s == "LU" || s == "UMFPACK" || s == "SPARSESOLVER" || s == "SPARSESOLVERSYM" ||
-               s == "CHOLESKY" || s == "CROUT" || s == "CHOLMOD" || s == "MUMPS") {
-        PCType type = ds.sym ? PCCHOLESKY : PCLU;
-        warnReplaced(a.comm, ksp, "-ksp_type", KSPPREONLY, s);
-        warnReplaced(a.comm, ksp, "-pc_type", type, s);
-        PC pc;
-        KSPSetType(ksp, KSPPREONLY);
-        KSPGetPC(ksp, &pc);
-        PCSetType(pc, type);
-#if defined(PETSC_HAVE_MUMPS)
-        PCFactorSetMatSolverType(pc, MATSOLVERMUMPS);
-#endif
-      }
-      else
-        warnOnce(a.comm, "solver = "+s+" has no PETSc equivalent, PETSc default used (see sparams = \"-ksp_type ...\")");
-    }
     if (a.given & (DIST_GIVEN_EPS | DIST_GIVEN_NBITER)) {
       PetscReal rtol = FF_PETSC_KEEP, atol = FF_PETSC_KEEP;
       PetscInt maxits = FF_PETSC_KEEP;
@@ -6137,7 +6104,7 @@ static void warnReplaced(pcommworld comm, KSP ksp, const char* opt, const char* 
       KSPSetFromOptions(M._ksp);
     }
     if (created) setProblemFields(M,a);
-    applyProblemOptions(M, a);   // solver=, eps=… gardent la priorité
+    applyProblemOptions(M, a);   // eps=, nbiter=, dimKrylov= keep the priority
     PetscBool direct = PETSC_FALSE;
     PetscObjectTypeCompareAny((PetscObject)M._ksp, &direct, KSPPREONLY, "none", "");
     if (direct) KSPSetInitialGuessNonzero(M._ksp, PETSC_FALSE);
