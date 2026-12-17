@@ -472,7 +472,7 @@ namespace bamg {
     }
     for (j = i = 0; i < nbt; i++)
       if (reft[i] >= 0) f << subdomains[reft[i]].ref;
-    for (i = 0; i < nbv; i++) f << vertices[i].ref( );
+    for (i = 0; i < nbv; i++) f << (Int4)vertices[i].ref( );    // Int4 (long) as read by Read_am, not int
     delete[] reft;
   }
 
@@ -585,7 +585,7 @@ namespace bamg {
     Int4 *reft = new Int4[nbt];
     Int4 nbInT = ConsRefTriangle(reft);
     f << nbv << " " << nbInT << endl;
-    cout.precision(17);
+    f.precision(17);
     for (i = 0; i < nbv; i++)
       f << i + 1 << " " << vertices[i].r.x << " " << vertices[i].r.y << " " << vertices[i].ref( )
         << endl;

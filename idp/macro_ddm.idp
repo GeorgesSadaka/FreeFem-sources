@@ -1554,7 +1554,7 @@ macro buildEdgeWithPartitioning(Th, part, s, intersection, D, P, comm, PkPart, d
     int fakeInterface = -111111;
     int overlap = 1;
     bool excluded = false;
-    buildOverlapEdgePeriodic(Th, ThBorder, fakeInterface, s, intersection, D, P, comm, excluded, PkPart, defPart, initPart, emptyArray, part, bs)
+    buildOverlapEdgePeriodic(Th, ThBorder, fakeInterface, s, overlap, intersection, D, P, comm, excluded, PkPart, defPart, initPart, emptyArray, part, bs)
 }// EOM
 macro buildWithPartitioning(Th, part, s, intersection, D, P, comm, bs) {
     int[int] emptyArray(0);
@@ -1655,7 +1655,7 @@ macro buildMatMinimalist(Th, A, P, bsMat) {
     real[int] DMat;
     int[int][int] intersectionMat;
     buildMinimalist(Th, intersectionMat, DMat, P, bsMat)
-    constructor(A, DMat.n, intersectionMat, DMat, bs = bsMat, communicator = comm);
+    constructor(A, DMat.n, intersectionMat, DMat, bs = bsMat);
 }// EOM
 ENDIFMACRO
 IFMACRO(!vectorialfe)

@@ -122,7 +122,7 @@ AnyType ParMETIS_Op<Type, Mesh>::operator()(Stack stack) const {
             for(idx_t j = 0; j < nve; ++j) {
                 int l = j;
                 idx_t m = Th.ElementAdj(k, l);
-                if(k != m && m > 0)
+                if(k != m && m >= 0)
                     adjncy.push_back(m);
             }
             xadg[k + 1 - vtxdist[rank]] = adjncy.size();

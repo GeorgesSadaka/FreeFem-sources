@@ -458,6 +458,7 @@ namespace bamg {
         if (verbosity > 2)
           cout << "      Solution " << nusol << " is constant. We skip. "
                << " Min = " << smin << " Max = " << smax << endl;
+        ss += nbfield;    // skip the field of this solution, otherwise the next solution reads it again
         continue;
       }
 

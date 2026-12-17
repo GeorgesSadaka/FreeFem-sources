@@ -1883,7 +1883,7 @@ namespace bamg {
     if (verbosity > 3) cout << " nbv (in)  on Boundary  = " << nbv << endl;
     Int4 i, k;
     int j;
-    Int4 *first_np_or_next_t = new Int4[nbtx];
+    Int4 *first_np_or_next_t = new Int4[nbtx + 1];    // +1: entry nbt (end of list) is read when nbt == nbtx
     Int4 NbTSwap = 0;
     //    insert old point
     nbtold = nbt;
