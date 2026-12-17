@@ -12521,22 +12521,96 @@ KN<double>* get_ownedelements(Stack stack, const DistributedMesh<Mesh>** const &
   return own;
 }
 
-// DTh.hmin, DTh.hmax: the values of the local mesh of this process (overlap included), as ThL.hmin with
-// mesh ThL = DTh.local (no communication)
-double pmesh_hmin(pmesh3 *p); double pmesh_hmax(pmesh3 *p);
-double pmesh_hmin(pmeshS *p); double pmesh_hmax(pmeshS *p);
-double pmesh_hmin(pmeshL *p); double pmesh_hmax(pmeshL *p);
-double pmesh_hmin(pmesh2 *p); double pmesh_hmax(pmesh2 *p);
+// The global values of a distributed mesh: DTh.ntglobal, nvglobal, nbeglobal, measureglobal, bordermeasureglobal,
+// hminglobal, hmaxglobal (areaglobal on a Dmesh2). Collective: on all the processes of its communicator, as
+// Udh.ndofglobal. Each element counted by its process (coverPartition), each vertex through the P1 partition of unity,
+// each border element (not the cut ones, label interfaceLabel) by the process of its element of lowest rank.
 template<class Mesh>
-double dmesh_hmin(const DistributedMesh<Mesh> **p) {
-  const Mesh *Th = (p && *p) ? (*p)->LocalMesh : nullptr;
-  return pmesh_hmin(&Th);
+static int ownerOfLocalElement(const DistributedMesh<Mesh> &D, int k) {
+  return D.coverPartition[D.localToCoverElement[k]];
 }
 template<class Mesh>
-double dmesh_hmax(const DistributedMesh<Mesh> **p) {
-  const Mesh *Th = (p && *p) ? (*p)->LocalMesh : nullptr;
-  return pmesh_hmax(&Th);
+static bool ownedBorderElement(const DistributedMesh<Mesh> &D, int e) {
+  const Mesh &Th = *D.LocalMesh;
+  if (Th.be(e).lab == D.interfaceLabel) return false;
+  int ie, k = Th.BoundaryElement(e, ie);
+  int owner = ownerOfLocalElement(D, k);
+  int j = ie, kk = Th.ElementAdj(k, j);    // the element on the other side (an internal boundary)
+  if (kk >= 0 && kk != k) owner = std::min(owner, ownerOfLocalElement(D, kk));
+  return owner == D.rank;
 }
+template<class Mesh>
+static const DistributedMesh<Mesh> &dmeshOf(const DistributedMesh<Mesh> **p) {
+  if (!p || !*p || !(*p)->LocalMesh) ExecError("distributed mesh not initialized");
+  return **p;
+}
+template<class Mesh>
+long dmesh_ntglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double n = 0;
+  for (int k = 0; k < D.LocalMesh->nt; ++k) n += ownerOfLocalElement(D, k) == D.rank;
+  return (long)std::floor(distributedReduce<double>(D.comm, n) + 0.5);
+}
+template<class Mesh>
+long dmesh_nvglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double n = 0;
+  for (int i = 0; i < D.partitionOfUnity.N(); ++i) n += D.partitionOfUnity[i];
+  return (long)std::floor(distributedReduce<double>(D.comm, n) + 0.5);
+}
+template<class Mesh>
+long dmesh_nbeglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double n = 0;
+  for (int e = 0; e < D.LocalMesh->nbe; ++e) n += ownedBorderElement(D, e);
+  return (long)std::floor(distributedReduce<double>(D.comm, n) + 0.5);
+}
+template<class Mesh>
+double dmesh_measureglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double m = 0;
+  for (int k = 0; k < D.LocalMesh->nt; ++k) if (ownerOfLocalElement(D, k) == D.rank) m += (*D.LocalMesh)[k].mesure();
+  return distributedReduce<double>(D.comm, m);
+}
+template<class Mesh>
+double dmesh_bordermeasureglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double m = 0;
+  for (int e = 0; e < D.LocalMesh->nbe; ++e) if (ownedBorderElement(D, e)) m += D.LocalMesh->be(e).mesure();
+  return distributedReduce<double>(D.comm, m);
+}
+// the smallest and largest edge of the elements of this process (as Th.hmin, Th.hmax: the edges of the elements)
+template<class Mesh>
+static void ownedEdgeBounds(const DistributedMesh<Mesh> &D, double &hmin, double &hmax) {
+  typedef typename Mesh::Rd Rd;
+  const Mesh &Th = *D.LocalMesh;
+  const int nve = Mesh::Element::nv;
+  hmin = std::numeric_limits<double>::max( ); hmax = 0;
+  for (int k = 0; k < Th.nt; ++k) {
+    if (ownerOfLocalElement(D, k) != D.rank) continue;
+    for (int a = 0; a < nve; ++a) for (int b = a + 1; b < nve; ++b) {
+      double h = ((Rd)Th[k][a] - (Rd)Th[k][b]).norme( );
+      hmin = std::min(hmin, h); hmax = std::max(hmax, h);
+    }
+  }
+}
+template<class Mesh>
+double dmesh_hminglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double hmin, hmax;
+  ownedEdgeBounds(D, hmin, hmax);
+  return -distributedMax(D.comm, -hmin);
+}
+template<class Mesh>
+double dmesh_hmaxglobal(const DistributedMesh<Mesh> **p) {
+  const DistributedMesh<Mesh> &D = dmeshOf(p);
+  double hmin, hmax;
+  ownedEdgeBounds(D, hmin, hmax);
+  return distributedMax(D.comm, hmax);
+}
+
+// lgmesh3.cpp: DTh[k], DTh(i), DTh.be(k), DTh(x,y[,z]), nt, nv, nbe, measure, hmin, hmax, ... of the local mesh
+template<class Mesh> void addDistributedMeshMembers( );
 
 // Enregistre <- / = / local / distributed pour Distributed Meshh
 template<class Mesh>
@@ -12549,8 +12623,19 @@ static void registerDistributedMeshOps() {
   Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
   Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
   Add<DM*>("owned", ".", new OneOperator1s_<KN<double>*, DM*>(get_ownedelements<Mesh>));
-  Add<DM*>("hmin", ".", new OneOperator1<double, DM*>(dmesh_hmin<Mesh>));   // of the local mesh
-  Add<DM*>("hmax", ".", new OneOperator1<double, DM*>(dmesh_hmax<Mesh>));
+  addDistributedMeshMembers<Mesh>( );   // the members of the local mesh (lgmesh3.cpp)
+  // the global values (collective)
+  Add<DM*>("ntglobal", ".", new OneOperator1<long, DM*>(dmesh_ntglobal<Mesh>));
+  Add<DM*>("nvglobal", ".", new OneOperator1<long, DM*>(dmesh_nvglobal<Mesh>));
+  Add<DM*>("nbeglobal", ".", new OneOperator1<long, DM*>(dmesh_nbeglobal<Mesh>));
+  Add<DM*>("measureglobal", ".", new OneOperator1<double, DM*>(dmesh_measureglobal<Mesh>));
+  Add<DM*>("mesureglobal", ".", new OneOperator1<double, DM*>(dmesh_measureglobal<Mesh>));
+  Add<DM*>("bordermeasureglobal", ".", new OneOperator1<double, DM*>(dmesh_bordermeasureglobal<Mesh>));
+  Add<DM*>("bordermesureglobal", ".", new OneOperator1<double, DM*>(dmesh_bordermeasureglobal<Mesh>));
+  Add<DM*>("hminglobal", ".", new OneOperator1<double, DM*>(dmesh_hminglobal<Mesh>));
+  Add<DM*>("hmaxglobal", ".", new OneOperator1<double, DM*>(dmesh_hmaxglobal<Mesh>));
+  if (std::is_same<Mesh, Mesh2>::value)
+    Add<DM*>("areaglobal", ".", new OneOperator1<double, DM*>(dmesh_measureglobal<Mesh>));
   Global.Add("distribute", "(", new DistributeMesh<Mesh>);
   Global.Add("distribute", "(", new DistributeMesh<Mesh>(1));
 }

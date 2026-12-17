@@ -3438,6 +3438,124 @@ void init_lgmesh1()
    Add<pmesh3*>("nbnomanifold",".",new OneOperator1<long,pmesh3*>(pmesh_nadjnomanifold));
      
 }
+// The members of a distributed mesh (Dmesh2, Dmesh3, DmeshS, DmeshL) which are those of its local mesh (the mesh of
+// this process, overlap included, as mesh ThL = DTh.local): DTh[k], DTh(i), DTh.be(k), DTh(x,y[,z]), nt, nv, nbe,
+// measure, bordermeasure, hmin, hmax, nbnomanifold, area (2D); the same functions as for ThL, no communication.
+// Registered by msh3.cpp (registerDistributedMeshOps); the global values (ntglobal, ...) are in msh3.cpp.
+template<class Mesh>
+static const Mesh *localOfDmesh(const DistributedMesh<Mesh> *const *p) {
+  if (!p || !*p || !(*p)->LocalMesh) ExecError("distributed mesh not initialized");
+  return (*p)->LocalMesh;
+}
+template<class Mesh, class R, R (*f)(const Mesh **)>
+static R dmeshLocalValue(const DistributedMesh<Mesh> **p) {
+  const Mesh *Th = localOfDmesh(p);
+  return f(&Th);
+}
+template<class Mesh>
+static GlgElement<Mesh> dmeshElement(const DistributedMesh<Mesh> **const &p, long const &k) {
+  return GlgElement<Mesh>(localOfDmesh(p), k);
+}
+template<class Mesh>
+static GlgVertex<Mesh> dmeshVertex(const DistributedMesh<Mesh> **const &p, long const &i) {
+  return GlgVertex<Mesh>(localOfDmesh(p), i);
+}
+template<class Mesh>
+static typename GlgBoundaryElement<Mesh>::BE dmeshBE(const DistributedMesh<Mesh> **const &p) {
+  return typename GlgBoundaryElement<Mesh>::BE(localOfDmesh(p));
+}
+// DTh(x,y,z): the mesh point in the local mesh (as Th(x,y,z), Op3_MeshDmp)
+template<class Mesh>
+class Op3_DmeshDmp : public quad_function< const DistributedMesh<Mesh> **, R, R, R, MeshPoint * > {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c, d;
+    Op(Expression aa, Expression bb, Expression cc, Expression dd) : a(aa), b(bb), c(cc), d(dd) {}
+    AnyType operator( )(Stack s) const {
+      R xx(GetAny< R >((*b)(s))), yy(GetAny< R >((*c)(s))), zz(GetAny< R >((*d)(s)));
+      const Mesh *pTh = localOfDmesh(GetAny< const DistributedMesh<Mesh> ** >((*a)(s)));
+      MeshPoint *mp = new MeshPoint( );
+      mp->set(xx, yy, zz);
+      typename Mesh::RdHat PHat;
+      bool outside;
+      const typename Mesh::Element *K = pTh->Find(mp->P, PHat, outside);
+      mp->set(*pTh, mp->P, PHat, *K, 0, outside);
+      return mp;
+    }
+  };
+};
+// DTh(x,y) of a Dmesh2 (as Th(x,y), Op3_Mesh2dmp)
+class Op3_Dmesh2dmp : public ternary_function< const DistributedMesh<Mesh2> **, R, R, MeshPoint * > {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c;
+    Op(Expression aa, Expression bb, Expression cc) : a(aa), b(bb), c(cc) {}
+    AnyType operator( )(Stack s) const {
+      R xx(GetAny< R >((*b)(s))), yy(GetAny< R >((*c)(s)));
+      const Mesh2 *pTh = localOfDmesh(GetAny< const DistributedMesh<Mesh2> ** >((*a)(s)));
+      MeshPoint *mp = new MeshPoint( );
+      mp->set(xx, yy, 0.0);
+      R2 PHat;
+      bool outside;
+      const Triangle2 *K = pTh->Find(R2(xx, yy), PHat, outside);
+      mp->set(*pTh, R2(xx, yy), PHat, *K, 0, outside);
+      return mp;
+    }
+  };
+};
+template<class Mesh> static void addDmeshPointCall( ) {
+  Add<const DistributedMesh<Mesh> **>("(", "", new OneQuadOperator< Op3_DmeshDmp<Mesh>, typename Op3_DmeshDmp<Mesh>::Op >);
+}
+template<> void addDmeshPointCall<Mesh2>( ) {
+  Add<const DistributedMesh<Mesh2> **>("(", "", new OneTernaryOperator< Op3_Dmesh2dmp, Op3_Dmesh2dmp::Op >);
+}
+
+template<class Mesh>
+void addDistributedMeshMembers( ) {
+  typedef const DistributedMesh<Mesh> **DM;
+  Add<DM>("[", "", new OneOperator2_< GlgElement<Mesh>, DM, long >(dmeshElement<Mesh>));
+  Add<DM>("(", "", new OneOperator2_< GlgVertex<Mesh>, DM, long >(dmeshVertex<Mesh>));
+  Add<DM>("be", ".", new OneOperator1_< typename GlgBoundaryElement<Mesh>::BE, DM >(dmeshBE<Mesh>));
+  addDmeshPointCall<Mesh>( );
+  Add<DM>("nt", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh, long, pmesh_nt >));
+  Add<DM>("nv", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh, long, pmesh_nv >));
+  Add<DM>("nbe", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh, long, pmesh_nbe >));
+  Add<DM>("measure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_mes >));
+  Add<DM>("mesure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_mes >));
+  Add<DM>("bordermeasure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_mesb >));
+  Add<DM>("bordermesure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_mesb >));
+  Add<DM>("hmin", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_hmin >));
+  Add<DM>("hmax", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh, double, pmesh_hmax >));
+  Add<DM>("nbnomanifold", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh, long, pmesh_nadjnomanifold >));
+}
+double pmesh2_area(pmesh2 *p);
+template<>
+void addDistributedMeshMembers<Mesh2>( );
+template void addDistributedMeshMembers<Mesh3>( );
+template void addDistributedMeshMembers<MeshS>( );
+template void addDistributedMeshMembers<MeshL>( );
+template<>
+void addDistributedMeshMembers<Mesh2>( ) {
+  typedef const DistributedMesh<Mesh2> **DM;
+  Add<DM>("[", "", new OneOperator2_< GlgElement<Mesh2>, DM, long >(dmeshElement<Mesh2>));
+  Add<DM>("(", "", new OneOperator2_< GlgVertex<Mesh2>, DM, long >(dmeshVertex<Mesh2>));
+  Add<DM>("be", ".", new OneOperator1_< typename GlgBoundaryElement<Mesh2>::BE, DM >(dmeshBE<Mesh2>));
+  addDmeshPointCall<Mesh2>( );
+  Add<DM>("nt", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh2, long, pmesh_nt >));
+  Add<DM>("nv", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh2, long, pmesh_nv >));
+  Add<DM>("nbe", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh2, long, pmesh_nbe >));
+  Add<DM>("measure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_mes >));
+  Add<DM>("mesure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_mes >));
+  Add<DM>("area", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh2_area >));
+  Add<DM>("bordermeasure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_mesb >));
+  Add<DM>("bordermesure", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_mesb >));
+  Add<DM>("hmin", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_hmin >));
+  Add<DM>("hmax", ".", new OneOperator1< double, DM >(dmeshLocalValue< Mesh2, double, pmesh_hmax >));
+  Add<DM>("nbnomanifold", ".", new OneOperator1< long, DM >(dmeshLocalValue< Mesh2, long, pmesh_nadjnomanifold >));
+}
+
 //using Fem2D::R3;
 KN<double> * set_initR3( KN<double>  *a, R3  b){
     SHOWVERB( cout << " set_init array R3"  << " " << &b << endl);

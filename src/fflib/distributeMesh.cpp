@@ -582,6 +582,11 @@ template<class R> R distributedReduce(pcommworld comm, R local) {
 template double distributedReduce<double>(pcommworld, double);
 template Complex distributedReduce<Complex>(pcommworld, Complex);
 
+double distributedMax(pcommworld comm, double local) {
+  FF_DIST_FORWARD(FFH_distributedMax, distributedMax, comm, local);
+  return local;
+}
+
 #else
 KN<long> distributedDofNumbering(pcommworld comm, const KN<KN<long>>& dofI, const KN<double>& Ddof, int nLocDof, long& globalNdof)
 {
@@ -715,6 +720,14 @@ R distributedReduce(pcommworld comm, R local) {
 }
 template double distributedReduce<double>(pcommworld, double);
 template Complex distributedReduce<Complex>(pcommworld, Complex);
+
+// the max over the processes of comm (the min: -distributedMax(comm, -x)). Collective.
+double distributedMax(pcommworld comm, double local) {
+  if (commSize(comm) <= 1) return local;
+  double global;
+  MPI_Allreduce(&local, &global, 1, MPI_DOUBLE, MPI_MAX, ffComm(comm));
+  return global;
+}
 
 #endif
 
@@ -1063,6 +1076,7 @@ static struct FFDistRegisterDistributeMesh {
     ffDistSet(FFH_checkPartitionConsistency, &checkPartitionConsistency);
     ffDistSet(FFH_distributedReduce + ffDistRIndex<double>(), &distributedReduce<double>);
     ffDistSet(FFH_distributedReduce + ffDistRIndex<Complex>(), &distributedReduce<Complex>);
+    ffDistSet(FFH_distributedMax, &distributedMax);
     ffDistRegisterMesh<Mesh3>();
     ffDistRegisterMesh<MeshS>();
     ffDistRegisterMesh<MeshL>();

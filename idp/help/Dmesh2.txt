@@ -22,8 +22,15 @@ also help("distribute").
                     it: mesh ThL = DTh.local; savemesh(DTh.local, "f.msh");
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
-    DTh.hmin, DTh.hmax  the smallest and largest edge of the local mesh of
-                    this process (as ThL.hmin, ThL.hmax with mesh ThL = DTh.local)
+    DTh[k], DTh(i), DTh.be(k), DTh(x,y[,z]), DTh.nt, DTh.nv, DTh.nbe,
+    DTh.measure, DTh.bordermeasure, DTh.hmin, DTh.hmax, DTh.nbnomanifold,
+    DTh.area (Dmesh2): those of the local mesh of this process, overlap
+                    included (as with mesh ThL = DTh.local), no communication
+    DTh.ntglobal, DTh.nvglobal, DTh.nbeglobal, DTh.measureglobal,
+    DTh.bordermeasureglobal, DTh.hminglobal, DTh.hmaxglobal, DTh.areaglobal
+                    (Dmesh2): the values of the global mesh, each element,
+                    vertex, border element counted once (the cut edges -111111
+                    are not border elements); collective, as Udh.ndofglobal
     DTh.owned       1 on the triangles of this process, 0 on the overlap
   The edges cut by the distribution have the label -111111 in the local mesh
   (the interfaces between the processes, as in macro_ddm.idp; an edge of the

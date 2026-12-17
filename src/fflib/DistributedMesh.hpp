@@ -286,6 +286,8 @@ int checkPartitionConsistency(pcommworld comm, const KN<int>& part);
 
 template<class R>
 R distributedReduce(pcommworld comm, R local);
+// the max over the processes of comm (the min: -distributedMax(comm, -x)). Collective.
+double distributedMax(pcommworld comm, double local);
 
 // Distributed plot
 // Rang dans comm du rang 0 du monde (seul a afficher), -1 s'il n'est pas dans comm. Local.
@@ -326,7 +328,8 @@ enum FFDistHookId {
   FFH_interpolationMatrixD = FFH_newAssignFEDistributed + 8,          // + ffDistMeshIndex<Mesh>()
   FFH_gatherPiecesCover = FFH_interpolationMatrixD + 4,              // + ffDistMeshIndex<Mesh>()
   FFH_refreshFEDistributed = FFH_gatherPiecesCover + 4,              // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
-  FFH_N = FFH_refreshFEDistributed + 8
+  FFH_distributedMax = FFH_refreshFEDistributed + 8,
+  FFH_N = FFH_distributedMax + 1
 };
 static_assert(FFH_N <= FF_DIST_HOOKS_MAX, "FF_DIST_HOOKS_MAX too small");
 
