@@ -7,8 +7,19 @@ same communicator).
     Dtransfer2 P = transferPlan(Udh1, Udh2);  // plan reused for several transfers
     interpolateD(P, u[], v[]);                // (Dtransfer3, DtransferS, DtransferL)
 
+  Destination points found in no source element (destination mesh larger than
+  the source mesh): named parameter outside= of interpolateD(Udh1, u[], Udh2,
+  v[]), transferPlan (stored in the plan, used by its replays and interpolateMat)
+  and Mat P = interpolateD(Udh1, Udh2):
+    outside = "zero"     0, with a warning (the default)
+    outside = "nearest"  the value at the closest point of the closest source
+                         element over all the processes
+  Without outside= (and for v = u): the default set by transferOutside("zero" |
+  "nearest"), see help("transferOutside").
+
   Interpolation matrix as a PETSc Mat (load "PETSc"), in one instruction:
     Mat P = interpolateD(Udh1, Udh2);         // rows: Udh2, columns: Udh1
+    Mat P = interpolateD(Udh1, Udh2, outside = "nearest");
     P = interpolateD(Udh1, Udh2);             // rebuilds an existing Mat
     v[] = P * u[];     // == interpolateD(Udh1, u[], Udh2, v[])
     w[] = P' * v[];    // transpose (w in Udh1)
@@ -26,4 +37,5 @@ same communicator).
   coefficients are stored as complex). interpolateD(Udh1, Udh2) alone (not assigned
   to a Mat) is an error.
 
-  Example: examples/mpi/test_interpolateMatD.edp
+  Examples: examples/mpi/test_interpolateMatD.edp, test_transferOutside.edp,
+  test_transferOutsidePETSc.edp

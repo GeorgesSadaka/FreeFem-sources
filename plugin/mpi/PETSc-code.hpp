@@ -1858,10 +1858,11 @@ namespace PETSc {
     {"symmetric", &typeid(bool)},
     {"bs", &typeid(long)}};
 
-  // Mat P = interpolateD(Uh, Vh): the interpolation matrix between two distributed fespaces (rows: Vh,
-  // columns: Uh, P * u[] = interpolateD(Uh, u[], Vh, v[])). interpolateD(Uh, Vh) only records its two arguments
-  // (type InterpolateDMat<MMesh>::Op); the Mat is built by "<-" or "=" (InterpolateDToMat), as the four steps
-  // transferPlan + Mat MS(Uh), MD(Vh) + GlobalNumbering(MS) + interpolateMat + constructor(P, MD, MS, ...).
+  // Mat P = interpolateD(Uh, Vh, outside = "zero" | "nearest"): the interpolation matrix between two distributed
+  // fespaces (rows: Vh, columns: Uh, P * u[] = interpolateD(Uh, u[], Vh, v[], outside = ...)). interpolateD(Uh, Vh)
+  // only records its arguments (type InterpolateDMat<MMesh>::Op); the Mat is built by "<-" or "=" (InterpolateDToMat),
+  // as the four steps transferPlan + Mat MS(Uh), MD(Vh) + GlobalNumbering(MS) + interpolateMat + constructor(P, MD, MS,
+  // ...). outside=: the value at the destination points found in no source element (default: transferOutside).
   template<class MMesh>
   class InterpolateDMat : public OneOperator {
    public:
@@ -1869,7 +1870,12 @@ namespace PETSc {
     class Op : public E_F0 {
      public:
       Expression src, dst;
-      Op(Expression s, Expression d) : src(s), dst(d) {}
+      static const int n_name_param = 1;
+      static basicAC_F0::name_and_type name_param[];
+      Expression nargs[n_name_param];
+      Op(const basicAC_F0& args, Expression s, Expression d) : src(s), dst(d) {
+        args.SetNameParam(n_name_param, name_param, nargs);
+      }
       AnyType operator()(Stack) const {
         ExecError("interpolateD(Uh, Vh): the result is a Mat, use Mat P = interpolateD(Uh, Vh) (load \"PETSc\")");
         return Nothing;
@@ -1878,9 +1884,11 @@ namespace PETSc {
     };
     InterpolateDMat() : OneOperator(atype<const Op*>(), atype<pfes*>(), atype<pfes*>()) {}
     E_F0* code(const basicAC_F0& args) const {
-      return new Op(t[0]->CastTo(args[0]), t[1]->CastTo(args[1]));
+      return new Op(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]));
     }
   };
+  template<class MMesh>
+  basicAC_F0::name_and_type InterpolateDMat<MMesh>::Op::name_param[] = {{"outside", &typeid(string*)}};
 
   // keeps the two distributed meshes of an interpolation Mat alive (its exchange buffers use their communicator)
   struct DmeshPairRef : public RefCounter {
@@ -1915,7 +1923,9 @@ namespace PETSc {
         KN<long> num(Vs->NbOfDF), colGlobal;
         for (int i = 0; i < num.n; ++i) num[i] = MS._num[i];
         // local block: rows = local dof of Vh, columns = colGlobal (global numbers of the columns); real coefficients
-        std::unique_ptr<MatriceMorse<double>> mA(interpolationMatrixD<MMesh>(*Vs, *Vd, num, colGlobal));
+        const string* outside = I->nargs[0] ? GetAny<string*>((*I->nargs[0])(stack)) : nullptr;
+        std::unique_ptr<MatriceMorse<double>> mA(interpolationMatrixD<MMesh>(*Vs, *Vd, num, colGlobal,
+                                                                              outside ? outside->c_str() : nullptr));
         ffassert(mA && mA->n == Vd->NbOfDF && mA->m == colGlobal.n);
         mA->CSR();
         std::vector<PetscScalar> val(mA->aij, mA->aij + mA->nnz);   // real -> PetscScalar (complex plugin)

@@ -19,6 +19,25 @@ static double transferTolT = 0.0;
 static const int OCC_G = 32; // cellules par axe de la carte d'occupation
 static long transferOccupancy = 1; // 0 ; filtre historique (barycentre), pour comparer
 
+// outside = "nearest": the tags of the exchanges of the extrapolation (one per phase)
+static const int TAG_XFER_XPTS = 3004;    // points sent to the candidate ranks
+static const int TAG_XFER_XDIST = 3005;   // their distances to the closest owned element
+static const int TAG_XFER_XWIN = 3006;    // the rank chosen for each point
+static const int TAG_XFER_XVAL = 3007;    // the extrapolated values (replay)
+static const int TAG_XFER_XMCNT = 3008;   // matrix: number of coefficients of each extrapolated value
+static const int TAG_XFER_XMENT = 3009;   // matrix: the coefficients (global column, value)
+
+// default of the option outside= of the transfers (set by transferOutside("zero" | "nearest"))
+static long transferOutsideMode = XOUT_ZERO;
+
+static int parseTransferOutside(const std::string& v) {
+    if (v == "zero") return XOUT_ZERO;
+    if (v == "nearest") return XOUT_NEAREST;
+    ExecError("outside = \"" + v + "\": unknown value (accepted values: \"zero\", \"nearest\")");
+    return XOUT_ZERO;
+}
+static const char* transferOutsideName(long m) { return m == XOUT_NEAREST ? "nearest" : "zero"; }
+
 template<class Mesh>
 double localMaxEdgeLength(const Mesh& Th) {
     double hmax = 0;
@@ -136,6 +155,288 @@ struct OccGrid {
         }
         return false;
     }
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// outside = "nearest": the closest point of a source element (as the sequential Find of a point outside a mesh3,
+// meshS or meshL, which gives the projection of the point on the closest boundary element: EF23::Find, MeshS::Find,
+// MeshL::Find with GenericDataFindBoundary::Find; Mesh2::Find ends a walk on the boundary and may give a farther
+// boundary point)
+// ---------------------------------------------------------------------------------------------------------------
+static inline R3 asR3(const R2& p) { return R3(p.x, p.y, 0.); }
+static inline R3 asR3(const R3& p) { return p; }
+static inline void setHat(R1& p, const double* l) { p = R1(l[0]); }
+static inline void setHat(R2& p, const double* l) { p = R2(l[0], l[1]); }
+static inline void setHat(R3& p, const double* l) { p = R3(l[0], l[1], l[2]); }
+
+// squared distance from P to the segment [A, B]; l: barycentric coordinates of the closest point
+static double closestOnSegment(const R3& A, const R3& B, const R3& P, double* l) {
+    const R3 AB(A, B), AP(A, P);
+    const double ab2 = (AB, AB);
+    double t = ab2 > 0 ? (AP, AB) / ab2 : 0.0;
+    t = std::min(1.0, std::max(0.0, t));
+    l[0] = 1.0 - t; l[1] = t;
+    return R3(A + AB*t, P).norme2();
+}
+
+// squared distance from P to the triangle ABC (in R^3, or in the plane z = 0); l: barycentric coordinates of the
+// closest point (C. Ericson, Real-Time Collision Detection, 5.1.5: Voronoi regions of the vertices, edges, face)
+static double closestOnTriangle(const R3& A, const R3& B, const R3& C, const R3& P, double* l) {
+    const R3 AB(A, B), AC(A, C), AP(A, P);
+    const double d1 = (AB, AP), d2 = (AC, AP);
+    if (d1 <= 0 && d2 <= 0) { l[0] = 1; l[1] = l[2] = 0; return AP.norme2(); }
+    const R3 BP(B, P);
+    const double d3 = (AB, BP), d4 = (AC, BP);
+    if (d3 >= 0 && d4 <= d3) { l[1] = 1; l[0] = l[2] = 0; return BP.norme2(); }
+    const double vc = d1*d4 - d3*d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        const double v = d1 / (d1 - d3);
+        l[0] = 1 - v; l[1] = v; l[2] = 0;
+    } else {
+        const R3 CP(C, P);
+        const double d5 = (AB, CP), d6 = (AC, CP);
+        if (d6 >= 0 && d5 <= d6) { l[2] = 1; l[0] = l[1] = 0; return CP.norme2(); }
+        const double vb = d5*d2 - d1*d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+            const double w = d2 / (d2 - d6);
+            l[0] = 1 - w; l[1] = 0; l[2] = w;
+        } else {
+            const double va = d3*d6 - d5*d4;
+            if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+                const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                l[0] = 0; l[1] = 1 - w; l[2] = w;
+            } else {
+                const double den = 1.0 / (va + vb + vc);
+                l[1] = vb*den; l[2] = vc*den; l[0] = 1 - l[1] - l[2];
+            }
+        }
+    }
+    return R3(A*l[0] + B*l[1] + C*l[2], P).norme2();
+}
+
+// squared distance from P to the tetrahedron V; l: barycentric coordinates of the closest point
+static double closestOnTet(const R3* V, const R3& P, double* l) {
+    const double d = det(V[0], V[1], V[2], V[3]);
+    if (d != 0) {
+        l[1] = det(V[0], P, V[2], V[3]) / d;
+        l[2] = det(V[0], V[1], P, V[3]) / d;
+        l[3] = det(V[0], V[1], V[2], P) / d;
+        l[0] = 1 - l[1] - l[2] - l[3];
+        if (l[0] >= 0 && l[1] >= 0 && l[2] >= 0 && l[3] >= 0) return 0.0;
+    }
+    double best = 1e300;
+    for (int i = 0; i < 4; ++i) {        // the face opposite to the vertex i
+        const int a = (i + 1) % 4, b = (i + 2) % 4, c = (i + 3) % 4;
+        double lf[3];
+        const double d2 = closestOnTriangle(V[a], V[b], V[c], P, lf);
+        if (d2 < best) { best = d2; l[i] = 0; l[a] = lf[0]; l[b] = lf[1]; l[c] = lf[2]; }
+    }
+    return best;
+}
+
+template<class Element>
+static double closestOnElement(const Element& K, const R3& P, double* l) {
+    R3 V[4];
+    for (int i = 0; i < Element::nv; ++i) V[i] = asR3(K[i]);
+    if (Element::nv == 2) return closestOnSegment(V[0], V[1], P, l);
+    if (Element::nv == 3) return closestOnTriangle(V[0], V[1], V[2], P, l);
+    return closestOnTet(V, P, l);
+}
+
+// closest element of a set of elements of a mesh: a grid of cells, each one with the elements whose box meets it;
+// the search visits the cells by rings of increasing size around the cell of the point and stops when the rings
+// visited contain every point closer than the best distance found (ties: the smallest element number)
+template<class Mesh>
+struct NearestLocator {
+    const Mesh* Th = nullptr;
+    double org[3] = {0, 0, 0}, invh[3] = {0, 0, 0};
+    int nc[3] = {1, 1, 1};
+    std::vector<int> cellStart, cellElem;
+    mutable std::vector<int> stamp;
+    mutable int query = 0;
+
+    void build(const Mesh& T, const std::vector<char>& use) {
+        Th = &T;
+        cellStart.assign(1, 0); cellElem.clear();
+        const int dH = Mesh::Element::RdHat::d;
+        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300}, mes = 0.0;
+        long n = 0;
+        for (int k = 0; k < T.nt; ++k) {
+            if (!use[k]) continue;
+            ++n; mes += std::abs(T[k].mesure());
+            double a[3], b[3];
+            elementBox(T[k], a, b);
+            for (int d = 0; d < 3; ++d) { lo[d] = std::min(lo[d], a[d]); hi[d] = std::max(hi[d], b[d]); }
+        }
+        if (n == 0) return;
+        double ext[3], prodExt = 1.0, L2 = 0.0;
+        int nActive = 0;
+        for (int d = 0; d < 3; ++d) {
+            ext[d] = std::max(0.0, hi[d] - lo[d]);
+            L2 += ext[d]*ext[d];
+            if (ext[d] > 0) { ++nActive; prodExt *= ext[d]; }
+        }
+        double h = (mes > 0) ? std::pow(mes / (double)n, 1.0 / dH) : 0.0;
+        if (nActive > 0) {
+            const double hMin = std::pow(prodExt / (4.0*(double)n), 1.0 / nActive);
+            if (!(h > hMin)) h = hMin;
+        }
+        if (!(h > 0)) h = 1.0;
+        for (int d = 0; d < 3; ++d) {
+            org[d] = lo[d];
+            if (ext[d] > 0) {
+                const double t = ext[d]/h + 1.0;
+                nc[d] = (t > 1e7) ? 10000000 : std::max(1, (int)t);
+                invh[d] = nc[d] / ext[d];
+            } else { nc[d] = 1; invh[d] = 0.0; }
+        }
+        const double margin = 1e-12*std::sqrt(L2);
+        const long nCells = (long)nc[0]*nc[1]*nc[2];
+        cellStart.assign(nCells + 1, 0);
+        std::vector<int> fill;
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int k = 0; k < T.nt; ++k) {
+                if (!use[k]) continue;
+                double a[3], b[3];
+                int ca[3], cb[3];
+                elementBox(T[k], a, b);
+                for (int d = 0; d < 3; ++d) {
+                    ca[d] = std::max(0, std::min(nc[d] - 1, (int)std::floor((a[d] - margin - org[d])*invh[d])));
+                    cb[d] = std::max(ca[d], std::min(nc[d] - 1, (int)std::floor((b[d] + margin - org[d])*invh[d])));
+                }
+                for (int z = ca[2]; z <= cb[2]; ++z) for (int y = ca[1]; y <= cb[1]; ++y) for (int x = ca[0]; x <= cb[0]; ++x) {
+                    const long c = (long)x + nc[0]*((long)y + nc[1]*(long)z);
+                    if (pass == 0) cellStart[c + 1]++;
+                    else cellElem[fill[c]++] = k;
+                }
+            }
+            if (pass == 0) {
+                for (long c = 0; c < nCells; ++c) cellStart[c + 1] += cellStart[c];
+                cellElem.resize(cellStart[nCells]);
+                fill.assign(cellStart.begin(), cellStart.end() - 1);
+            }
+        }
+        stamp.assign(T.nt, -1);
+    }
+
+    // the closest element k to P (false if there is none), l: barycentric coordinates of the closest point, d2:
+    // squared distance
+    bool nearest(const R3& P, int& k, double* l, double& d2) const {
+        if (cellElem.empty()) return false;
+        if (++query == INT_MAX) { std::fill(stamp.begin(), stamp.end(), -1); query = 0; }
+        const double X[3] = {P.x, P.y, P.z};
+        int c0[3];
+        for (int d = 0; d < 3; ++d) {
+            c0[d] = invh[d] > 0 ? (int)std::floor((X[d] - org[d])*invh[d]) : 0;
+            c0[d] = std::max(0, std::min(nc[d] - 1, c0[d]));
+        }
+        double best = 1e300, lb[4] = {0, 0, 0, 0};
+        int kb = -1;
+        for (int r = 0; ; ++r) {
+            int a[3], b[3];
+            bool whole = true;
+            for (int d = 0; d < 3; ++d) {
+                a[d] = std::max(c0[d] - r, 0); b[d] = std::min(c0[d] + r, nc[d] - 1);
+                if (a[d] > 0 || b[d] < nc[d] - 1) whole = false;
+            }
+            for (int z = a[2]; z <= b[2]; ++z) for (int y = a[1]; y <= b[1]; ++y) for (int x = a[0]; x <= b[0]; ++x) {
+                if (std::max(std::abs(x - c0[0]), std::max(std::abs(y - c0[1]), std::abs(z - c0[2]))) != r) continue;
+                const long c = (long)x + nc[0]*((long)y + nc[1]*(long)z);
+                for (int q = cellStart[c]; q < cellStart[c + 1]; ++q) {
+                    const int kk = cellElem[q];
+                    if (stamp[kk] == query) continue;
+                    stamp[kk] = query;
+                    double ll[4] = {0, 0, 0, 0};
+                    const double dd = closestOnElement((*Th)[kk], P, ll);
+                    if (dd < best || (dd == best && kk < kb)) { best = dd; kb = kk; for (int i = 0; i < 4; ++i) lb[i] = ll[i]; }
+                }
+            }
+            if (whole) break;
+            if (kb >= 0) {     // lower bound of the distance to the elements not yet seen
+                double LB = 1e300;
+                for (int d = 0; d < 3; ++d) {
+                    if (a[d] > 0) LB = std::min(LB, X[d] - (org[d] + a[d] / invh[d]));
+                    if (b[d] < nc[d] - 1) LB = std::min(LB, org[d] + (b[d] + 1) / invh[d] - X[d]);
+                }
+                if (LB > 0 && best <= LB*LB) break;
+            }
+        }
+        if (kb < 0) return false;
+        k = kb; d2 = best;
+        for (int i = 0; i < 4; ++i) l[i] = lb[i];
+        return true;
+    }
+};
+
+// squared distances from P to the closest and to the farthest point of the box b
+static double boxMinDist2(const BBox& b, const R3& P) {
+    const double X[3] = {P.x, P.y, P.z};
+    double s = 0;
+    for (int d = 0; d < 3; ++d) { const double e = std::max(0.0, std::max(b.pmin[d] - X[d], X[d] - b.pmax[d])); s += e*e; }
+    return s;
+}
+static double boxMaxDist2(const BBox& b, const R3& P) {
+    const double X[3] = {P.x, P.y, P.z};
+    double s = 0;
+    for (int d = 0; d < 3; ++d) { const double e = std::max(std::abs(X[d] - b.pmin[d]), std::abs(X[d] - b.pmax[d])); s += e*e; }
+    return s;
+}
+
+// the sequential evaluation of a FE function at a point outside the mesh gives 0 for these elements (lgmesh3.cpp:
+// pf2r2R for the 2D mesh: no dof on the vertices and edges; pf3r2R, pfSr2R, pfLr2R: the flag discontinue)
+template<class Mesh>
+static bool zeroOutside(const GTypeOfFE<Mesh>& t) { return t.discontinue; }
+static bool zeroOutside(const GTypeOfFE<Mesh2>& t) { return !t.ndfonVertex && !t.ndfonEdge; }
+
+// sends snd[i] to the rank to[i] and receives from the rank from[j] the part [off[j], off[j+1]) of rcv (the sizes
+// are known by both sides); the messages of a phase have their own tag
+template<class T>
+static void exchangeKnown(pcommworld comm, const std::vector<int>& to, const std::vector<std::vector<T> >& snd,
+                          const std::vector<int>& from, const std::vector<long>& off, std::vector<T>& rcv, int tag) {
+    ffassert(snd.size() == to.size() && off.size() == from.size() + 1);
+    rcv.assign(off.back(), T());
+#ifdef PARALLELE
+    MPI_Comm cw = ffComm(comm);
+    std::vector<MPI_Request> rq;
+    rq.reserve(to.size() + from.size());            // no reallocation: the requests keep their address
+    for (size_t j = 0; j < from.size(); ++j) {      // all the Irecv before the Isend
+        const long n = off[j + 1] - off[j];
+        if (n == 0) continue;
+        ffassert(n*(long)sizeof(T) < (long)INT_MAX);
+        rq.resize(rq.size() + 1);
+        MPI_Irecv(rcv.data() + off[j], (int)(n*sizeof(T)), MPI_BYTE, from[j], tag, cw, &rq.back());
+    }
+    for (size_t i = 0; i < to.size(); ++i) {
+        if (snd[i].empty()) continue;
+        ffassert((long)snd[i].size()*(long)sizeof(T) < (long)INT_MAX);
+        rq.resize(rq.size() + 1);
+        MPI_Isend((void*)snd[i].data(), (int)(snd[i].size()*sizeof(T)), MPI_BYTE, to[i], tag, cw, &rq.back());
+    }
+    if (!rq.empty()) MPI_Waitall((int)rq.size(), rq.data(), MPI_STATUSES_IGNORE);
+#else
+    for (size_t j = 0; j < from.size(); ++j)
+        for (size_t i = 0; i < to.size(); ++i)
+            if (to[i] == from[j]) {
+                ffassert((long)snd[i].size() == off[j + 1] - off[j]);
+                std::copy(snd[i].begin(), snd[i].end(), rcv.begin() + off[j]);
+            }
+#endif
+}
+
+static void allToAllCounts(pcommworld comm, const std::vector<int>& s, std::vector<int>& r) {
+    r.assign(s.size(), 0);
+#ifdef PARALLELE
+    MPI_Alltoall(const_cast<int*>(s.data()), 1, MPI_INT, r.data(), 1, MPI_INT, ffComm(comm));
+#else
+    r = s;
+#endif
+}
+
+// the destination points found in no source fragment (outside = "nearest") and their interpolation coefficients
+struct ExtrapEntry { int row, slot, comp, ldf; double coef, covw; };
+struct ExtrapRequest {
+    std::vector<R3> pts;
+    std::vector<ExtrapEntry> ent;
 };
 
 struct CoverStats {
@@ -879,7 +1180,8 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
                                    const std::vector<KN<double> >& dofIn,
                                    const int* data,
                                    TransferOp& A, std::vector<int>& ndFrag, std::vector<int>& colOffset,
-                                   KN<double>& cover, double epsNRequested = 0.0, double epsTRequested = 0.0, const FragLocator<Mesh>* preBuilt = nullptr)
+                                   KN<double>& cover, double epsNRequested = 0.0, double epsTRequested = 0.0, const FragLocator<Mesh>* preBuilt = nullptr,
+                                   ExtrapRequest* xr = nullptr)
 {
     typedef typename Mesh::Element          Element;
     typedef typename Element::RdHat         RdHat;
@@ -953,6 +1255,7 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
     std::vector<int>   jf(nbp, -1), kf(nbp, -1);
     std::vector<char>  found(nbp, 0);
     std::vector<RdHat> xh(nbp);
+    std::vector<int>   slotOf(nbp, -1);      // outside = "nearest": the point p of the element in xr->pts
 
     KN<bool> fait(dstVh.NbOfDF); fait = false;
 
@@ -984,6 +1287,8 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             }
         }
         if (!nodal) { rowAbs.assign(KU.NbDoF(), 0.0); rowCov.assign(KU.NbDoF(), 0.0); }
+        const size_t e0 = xr ? xr->ent.size() : 0;
+        if (xr) std::fill(slotOf.begin(), slotOf.end(), -1);
 
         for (int i = 0; i < ipmat.ncoef; ++i) {
             const int dfu = KU(ipmat.dofe[i]);
@@ -994,7 +1299,13 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
             if (jV < 0 || jV >= NVh) continue;
             const double aipj = ipmat.coef[i];
             if (!nodal) rowAbs[ipmat.dofe[i]] += std::abs(aipj);
-            if (!found[p]) continue;                 // remplace le test intV[p] (inside)
+            if (!found[p]) {                         // remplace le test intV[p] (inside)
+                if (xr) {                            // outside = "nearest": extrapolated later
+                    if (slotOf[p] < 0) { slotOf[p] = (int)xr->pts.size(); xr->pts.push_back(asR3(TU(ipmat.P[p]))); }
+                    xr->ent.push_back({dfu, slotOf[p], jV, ipmat.dofe[i], aipj, aipj});
+                }
+                continue;
+            }
             const int j = jf[p], k = kf[p];
             FElement KV = (*fragVh[j])[k];
             KNMK_<double> fb(v + p*sfb1, nbdfVK, NVh, last_operatortype);
@@ -1015,6 +1326,13 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
         if (!nodal)
             for (int l = 0; l < KU.NbDoF(); ++l)
                 if (!fait[KU(l)] && rowAbs[l] > 0.0) cover[KU(l)] = rowCov[l] / rowAbs[l];
+        // the weight in cover of an extrapolated point (added if a source element is found): as a point found
+        // with weights 1 (nodal: the coefficient, the source basis functions sum to 1)
+        if (xr && !nodal)
+            for (size_t e = e0; e < xr->ent.size(); ++e) {
+                const int l = xr->ent[e].ldf;
+                xr->ent[e].covw = rowAbs[l] > 0.0 ? std::abs(xr->ent[e].coef) / rowAbs[l] : 0.0;
+            }
 
         // vidage du tampon : tri par comptage STABLE sur le DDL local, puis
         // une ligne CSR par DDL local touche (l'ordre interne de la ligne est conserve)
@@ -1114,8 +1432,227 @@ static void morseToTransferOp(const MatriceMorse<double>& M, TransferOp& A) {
         if (cnt[r + 1] > cnt[r]) { A.rowId.push_back(r); A.start.push_back(cnt[r + 1]); }
 }
 
+// outside = "nearest": for each point of xr (destination points found in no source fragment), the closest owned
+// source element over all the processes (the smallest distance; ties: the smallest rank, then the smallest element
+// number); its rank evaluates the source basis functions at the closest point of the element (the barycentric
+// coordinates of the projection, as the sequential Find of a point outside the mesh; the elements for which the
+// sequential evaluation gives 0 outside (zeroOutside) give 0). Stores in P the evaluation operators (source side), the operator of the
+// extrapolated values (destination side), and adds their weights to cover. Collective on the communicator of Dsrc.
+// The points are sent only to the ranks whose box of owned elements may contain the closest element (closer than
+// the farthest point of the closest box).
 template<class Mesh>
-static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, const GFESpace<Mesh>& srcVh, const DistributedMesh<Mesh>& Ddst, const GFESpace<Mesh>& dstVh)
+static void buildExtrapolation(TransferPlan<Mesh>& P, const DistributedMesh<Mesh>& Dsrc, const GFESpace<Mesh>& srcVh,
+                               const ExtrapRequest& xr, KN<double>& cover)
+{
+    typedef typename Mesh::Element          Element;
+    typedef typename Element::RdHat         RdHat;
+    typedef typename GFESpace<Mesh>::FElement FElement;
+    const double inf = std::numeric_limits<double>::infinity();
+    pcommworld comm = Dsrc.comm;
+    const int np = commSize(comm);
+    const Mesh& Th = srcVh.Th;
+    ffassert(srcVh.TFE.N() == 1);
+    const GTypeOfFE<Mesh>* tfe = srcVh.TFE[0];
+    const int N = tfe->N, nbdf = tfe->NbDoF;
+
+    // 1. the owned elements of the local source mesh (as the fragments: no element twice with overlap)
+    std::vector<char> own(Th.nt, 1);
+    if (Dsrc.CoverMesh && Dsrc.coverPartition.n == Dsrc.CoverMesh->nt) {
+        own.assign(Th.nt, 0);
+        for (int k = 0; k < Dsrc.localToCoverElement.n && k < Th.nt; ++k) {
+            const int kc = Dsrc.localToCoverElement[k];
+            if (kc >= 0 && kc < Dsrc.coverPartition.n && Dsrc.coverPartition[kc] == Dsrc.rank) own[k] = 1;
+        }
+    }
+    NearestLocator<Mesh> NL;
+    NL.build(Th, own);
+    BBox mine = {};
+    mine.empty = true;
+    for (int d = 0; d < 3; ++d) { mine.pmin[d] = 1e300; mine.pmax[d] = -1e300; }
+    for (int k = 0; k < Th.nt; ++k)
+        if (own[k]) {
+            double a[3], b[3];
+            elementBox(Th[k], a, b);
+            mine.empty = false;
+            for (int d = 0; d < 3; ++d) { mine.pmin[d] = std::min(mine.pmin[d], a[d]); mine.pmax[d] = std::max(mine.pmax[d], b[d]); }
+        }
+    std::vector<BBox> boxes(np);
+#ifdef PARALLELE
+    MPI_Allgather(&mine, (int)sizeof(BBox), MPI_BYTE, boxes.data(), (int)sizeof(BBox), MPI_BYTE, ffComm(comm));
+#else
+    boxes[0] = mine;
+#endif
+
+    // 2. the candidate ranks of each point
+    const int ns = (int)xr.pts.size();
+    std::vector<std::vector<int> > req(np);
+    for (int sl = 0; sl < ns; ++sl) {
+        const R3& X = xr.pts[sl];
+        double U = inf;
+        for (int r = 0; r < np; ++r) if (!boxes[r].empty) U = std::min(U, boxMaxDist2(boxes[r], X));
+        for (int r = 0; r < np; ++r)
+            if (!boxes[r].empty && boxMinDist2(boxes[r], X) <= U*(1 + 1e-10) + 1e-300) req[r].push_back(sl);
+    }
+    std::vector<int> sendCnt(np), recvCnt;
+    for (int r = 0; r < np; ++r) sendCnt[r] = (int)req[r].size();
+    allToAllCounts(comm, sendCnt, recvCnt);
+    std::vector<int> to, from;
+    std::vector<long> offTo(1, 0), offFrom(1, 0);
+    for (int r = 0; r < np; ++r) {
+        if (sendCnt[r]) { to.push_back(r); offTo.push_back(offTo.back() + sendCnt[r]); }
+        if (recvCnt[r]) { from.push_back(r); offFrom.push_back(offFrom.back() + recvCnt[r]); }
+    }
+
+    // 3. the points to the candidates, which return the squared distance to their closest owned element
+    std::vector<std::vector<double> > sPts(to.size());
+    for (size_t i = 0; i < to.size(); ++i)
+        for (int sl : req[to[i]]) { const R3& X = xr.pts[sl]; sPts[i].push_back(X.x); sPts[i].push_back(X.y); sPts[i].push_back(X.z); }
+    std::vector<long> off3(offFrom);
+    for (size_t j = 0; j < off3.size(); ++j) off3[j] *= 3;
+    std::vector<double> rPts;
+    exchangeKnown(comm, to, sPts, from, off3, rPts, TAG_XFER_XPTS);
+    const long nIn = offFrom.back();
+    std::vector<int> kIn(nIn, -1);
+    std::vector<double> lIn(4*nIn, 0.0);
+    std::vector<std::vector<double> > sDist(from.size());
+    for (size_t j = 0; j < from.size(); ++j)
+        for (long t = offFrom[j]; t < offFrom[j + 1]; ++t) {
+            double d2 = inf;
+            int k = -1;
+            if (!NL.nearest(R3(rPts[3*t], rPts[3*t + 1], rPts[3*t + 2]), k, &lIn[4*t], d2)) { k = -1; d2 = inf; }
+            kIn[t] = k;
+            sDist[j].push_back(d2);
+        }
+    std::vector<double> rDist;
+    exchangeKnown(comm, from, sDist, to, offTo, rDist, TAG_XFER_XDIST);
+
+    // 4. the chosen rank of each point: the smallest distance, then the smallest rank
+    std::vector<int> win(ns, -1);
+    std::vector<double> bestd(ns, inf);
+    for (size_t i = 0; i < to.size(); ++i)
+        for (int t = 0; t < sendCnt[to[i]]; ++t) {
+            const int sl = req[to[i]][t];
+            const double d = rDist[offTo[i] + t];
+            if (d < bestd[sl]) { bestd[sl] = d; win[sl] = to[i]; }
+        }
+    std::vector<std::vector<int> > sWin(to.size());
+    for (size_t i = 0; i < to.size(); ++i)
+        for (int sl : req[to[i]]) sWin[i].push_back(win[sl] == to[i] ? 1 : 0);
+    std::vector<int> rWin;
+    exchangeKnown(comm, to, sWin, from, offFrom, rWin, TAG_XFER_XWIN);
+
+    // 5. source side: the evaluation operators of the points chosen here (rows: point * N + component)
+    const int op = op_id;
+    const What_d whatd = (What_d)(1 << op);
+    const int sfb1 = N*last_operatortype*nbdf;
+    KN<double> kv(sfb1);
+    std::vector<int> xTo;
+    P.xEval.clear();
+    for (size_t j = 0; j < from.size(); ++j) {
+        TransferOp A;
+        int nw = 0;
+        A.start.push_back(0);
+        for (long t = offFrom[j]; t < offFrom[j + 1]; ++t) {
+            if (!rWin[t]) continue;
+            const int k = kIn[t];
+            ffassert(k >= 0);
+            if (!zeroOutside(*tfe)) {
+                RdHat Phat;
+                setHat(Phat, &lIn[4*t + 1]);        // (lambda_1, ..., lambda_dHat)
+                KNMK_<double> fb((double*)kv, nbdf, N, last_operatortype);
+                tfe->FB(whatd, Th, Th[k], Phat, fb);
+                FElement KV = srcVh[k];
+                for (int c = 0; c < N; ++c) {
+                    KN_<double> fbc(fb('.', c, op));
+                    bool any = false;
+                    for (int idf = 0; idf < nbdf; ++idf)
+                        if (fbc[idf] != 0.0) { A.col.push_back(KV(idf)); A.val.push_back(fbc[idf]); any = true; }
+                    if (any) { A.rowId.push_back(nw*N + c); A.start.push_back((int)A.col.size()); }
+                }
+            }
+            ++nw;
+        }
+        if (nw == 0) continue;
+        A.nrow = nw*N; A.ncol = srcVh.NbOfDF;
+        xTo.push_back(from[j]);
+        P.xEval.push_back(A);
+    }
+    P.xSendTo.resize(xTo.size());
+    for (int i = 0; i < (int)xTo.size(); ++i) P.xSendTo[i] = xTo[i];
+
+    // 6. destination side: the values of rank xRecvFrom[j] in the order of the points (increasing slot)
+    std::vector<int> nWon(np, 0), rankIdx(np, -1), xFrom;
+    for (int sl = 0; sl < ns; ++sl) if (win[sl] >= 0) nWon[win[sl]]++;
+    P.xOffset.assign(1, 0);
+    for (int r = 0; r < np; ++r)
+        if (nWon[r]) { rankIdx[r] = (int)xFrom.size(); xFrom.push_back(r); P.xOffset.push_back(P.xOffset.back() + nWon[r]*N); }
+    P.xRecvFrom.resize(xFrom.size());
+    for (int j = 0; j < (int)xFrom.size(); ++j) P.xRecvFrom[j] = xFrom[j];
+    std::vector<int> base(ns, -1), fillAt(xFrom.size(), 0);
+    long nX = 0;
+    for (int sl = 0; sl < ns; ++sl)
+        if (win[sl] >= 0) { const int j = rankIdx[win[sl]]; base[sl] = P.xOffset[j] + (fillAt[j]++)*N; ++nX; }
+    P.nExtrap = nX;
+
+    std::vector<int> cnt(cover.n + 1, 0);
+    for (const ExtrapEntry& e : xr.ent) if (base[e.slot] >= 0) cnt[e.row + 1]++;
+    for (int r = 0; r < cover.n; ++r) cnt[r + 1] += cnt[r];
+    std::vector<int> at(cnt.begin(), cnt.end() - 1), col(cnt[cover.n]);
+    std::vector<double> val(cnt[cover.n]);
+    for (const ExtrapEntry& e : xr.ent)
+        if (base[e.slot] >= 0) {
+            const int q = at[e.row]++;
+            col[q] = base[e.slot] + e.comp; val[q] = e.coef;
+            cover[e.row] += e.covw;
+        }
+    TransferOp& X = P.xop;
+    X = TransferOp(); X.nrow = cover.n; X.ncol = P.xOffset.back();
+    X.col = col; X.val = val;
+    X.start.push_back(0);
+    for (int r = 0; r < cover.n; ++r)
+        if (cnt[r + 1] > cnt[r]) { X.rowId.push_back(r); X.start.push_back(cnt[r + 1]); }
+
+    long g = nX;
+#ifdef PARALLELE
+    MPI_Allreduce(&nX, &g, 1, MPI_LONG, MPI_SUM, ffComm(comm));
+#endif
+    if (verbosity > 1 && commRank(comm) == 0 && g > 0)
+        cout << " -- transferPlan: " << g << " destination point(s) found in no source element: value at the closest"
+                " point of the closest source element (outside = \"nearest\")" << endl;
+}
+
+// the extrapolated values (outside = "nearest"): dstU += xop * (values of the source function at the points)
+template<class Mesh, class R>
+static void applyExtrapolation(const TransferPlan<Mesh>& P, const KN<R>& srcU, KN<R>& dstU)
+{
+    std::vector<int> to(P.xSendTo.n), from(P.xRecvFrom.n);
+    for (int i = 0; i < P.xSendTo.n; ++i) to[i] = P.xSendTo[i];
+    for (int j = 0; j < P.xRecvFrom.n; ++j) from[j] = P.xRecvFrom[j];
+    std::vector<std::vector<R> > snd(to.size());
+    for (size_t i = 0; i < to.size(); ++i) {
+        const TransferOp& A = P.xEval[i];
+        snd[i].assign(A.nrow, R());
+        for (size_t b = 0; b < A.rowId.size(); ++b) {
+            R acc = R();
+            for (int q = A.start[b]; q < A.start[b + 1]; ++q) acc += A.val[q] * srcU[A.col[q]];
+            snd[i][A.rowId[b]] = acc;
+        }
+    }
+    std::vector<long> off(P.xOffset.begin(), P.xOffset.end());
+    if (off.empty()) off.assign(1, 0);
+    std::vector<R> xv;
+    exchangeKnown(P.comm, to, snd, from, off, xv, TAG_XFER_XVAL);
+    const TransferOp& X = P.xop;
+    for (size_t b = 0; b < X.rowId.size(); ++b) {
+        R acc = R();
+        for (int q = X.start[b]; q < X.start[b + 1]; ++q) acc += X.val[q] * xv[X.col[q]];
+        dstU[X.rowId[b]] += acc;
+    }
+}
+
+template<class Mesh>
+static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, const GFESpace<Mesh>& srcVh, const DistributedMesh<Mesh>& Ddst, const GFESpace<Mesh>& dstVh,
+                                             int outside)
 {
 
     ffassert(srcVh.N == dstVh.N);
@@ -1127,6 +1664,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     P->nSrcDof = srcVh.NbOfDF;
     P->nDstDof = dstVh.NbOfDF;
     P->comm = Dsrc.comm;
+    P->outside = outside;
 
     KN<int> data = dataInterpolate(dstVh.N);
 
@@ -1146,12 +1684,18 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     #ifdef PARALLELE
     if (commSize(Dsrc.comm) > 1) {
         MPI_Comm cw = ffComm(Dsrc.comm);
-        double t[2] = {tolN, tolT}, g[2];
-        MPI_Allreduce(&t, g, 2, MPI_DOUBLE, MPI_MAX, cw);
+        double t[4] = {tolN, tolT, (double)outside, -(double)outside}, g[4];   // outside: max and min
+        MPI_Allreduce(&t, g, 4, MPI_DOUBLE, MPI_MAX, cw);
         tolN = g[0];
         tolT = g[1];
+        if (g[2] != -g[3]) {
+            P->destroy();
+            distributedError(Dsrc.comm, "transfer between distributed meshes: the option outside= differs between the processes");
+        }
     }
     #endif
+    const bool nearest = (outside == XOUT_NEAREST);
+    ExtrapRequest xr;
 
     const bool autoTol = (tolN <= 0.0 && tolT <= 0.0);
     if (autoTol) {
@@ -1165,7 +1709,9 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
         std::vector<Mesh*> one1(1, const_cast<Mesh*>(&srcVh.Th));
         std::vector<KN<double>> mask1(1);
         mask1[0].resize(srcVh.NbOfDF); mask1[0] = P->chi;
-        buildFragmentOperators(dstVh, srcVh, one1, mask1, data, P->op, P->ndFrag, P->colOffset, P->cover, tolN, tolT);
+        buildFragmentOperators(dstVh, srcVh, one1, mask1, data, P->op, P->ndFrag, P->colOffset, P->cover, tolN, tolT,
+                               (const FragLocator<Mesh>*)nullptr, nearest ? &xr : nullptr);
+        if (nearest) { buildExtrapolation(*P, Dsrc, srcVh, xr, P->cover); P->hasExtrap = true; }
         reportCoverage(coverageOf(P->cover), P->comm, "interpolateD");
         P->path = XFER_SINGLE_RANK;
         return P;        
@@ -1243,7 +1789,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     try {
         buildFragmentOperators(dstVh, srcVh, keepFrags, keepDof, data,
                                P->op, P->ndFrag, P->colOffset, P->cover,
-                               tolN, tolT);
+                               tolN, tolT, (const FragLocator<Mesh>*)nullptr, nearest ? &xr : nullptr);
     }
     catch (...) {
         for (size_t j = 0; j < keepFrags.size(); ++j)
@@ -1260,6 +1806,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
     ffassert((int)P->colOffset.size() == P->recvFromRanks.n+1);
     ffassert((int)P->ndFrag.size() == P->recvFromRanks.n);
 
+    if (nearest) { buildExtrapolation(*P, Dsrc, srcVh, xr, P->cover); P->hasExtrap = true; }
     reportCoverage(coverageOf(P->cover), P->comm, "transferPlan");
     P->path = XFER_GENERAL;
     return P;
@@ -1297,6 +1844,7 @@ static void applyTransferPlan(const TransferPlan<Mesh>& P, const KN<R>& srcU, KN
         exchangeDofOnly(P.comm, P.sendToRanks, P.recvFromRanks, subOut, ndSend, P.colOffset, xcat);
         applyOp(P.op, xcat, dstU);
     }
+    if (P.hasExtrap) applyExtrapolation(P, srcU, dstU);     // outside = "nearest"
 
     for (int i = 0; i < dstU.n; ++i)
         if (std::abs(P.cover[i]) > COVER_EMPTY_TOL) dstU[i] /= P.cover[i];
@@ -1329,6 +1877,44 @@ namespace {
     }
 }
 
+// outside = "nearest": the coefficients of the extrapolated values in the global source numbering, added to T
+// (rows: destination dof). Collective (the plan's extrapolation pattern).
+struct XGlobCoef { long g; double c; };
+template<class Mesh>
+static void extrapolationTriplets(const TransferPlan<Mesh>& P, const KN<long>& srcNumbering, std::vector<XTrip>& T) {
+    std::vector<int> to(P.xSendTo.n), from(P.xRecvFrom.n);
+    for (int i = 0; i < P.xSendTo.n; ++i) to[i] = P.xSendTo[i];
+    for (int j = 0; j < P.xRecvFrom.n; ++j) from[j] = P.xRecvFrom[j];
+    std::vector<std::vector<int> > sCnt(to.size());
+    std::vector<std::vector<XGlobCoef> > sEnt(to.size());
+    for (size_t i = 0; i < to.size(); ++i) {
+        const TransferOp& A = P.xEval[i];
+        sCnt[i].assign(A.nrow, 0);
+        for (size_t b = 0; b < A.rowId.size(); ++b) {     // rowId increasing
+            sCnt[i][A.rowId[b]] = A.start[b + 1] - A.start[b];
+            for (int q = A.start[b]; q < A.start[b + 1]; ++q) sEnt[i].push_back({srcNumbering[A.col[q]], A.val[q]});
+        }
+    }
+    std::vector<long> off(P.xOffset.begin(), P.xOffset.end());
+    if (off.empty()) off.assign(1, 0);
+    std::vector<int> rCnt;
+    exchangeKnown(P.comm, to, sCnt, from, off, rCnt, TAG_XFER_XMCNT);
+    std::vector<long> vStart(rCnt.size() + 1, 0), offE(from.size() + 1, 0);
+    for (size_t v = 0; v < rCnt.size(); ++v) vStart[v + 1] = vStart[v] + rCnt[v];
+    for (size_t j = 0; j < from.size(); ++j) offE[j + 1] = vStart[off[j + 1]];
+    std::vector<XGlobCoef> rEnt;
+    exchangeKnown(P.comm, to, sEnt, from, offE, rEnt, TAG_XFER_XMENT);
+    const TransferOp& X = P.xop;
+    for (size_t b = 0; b < X.rowId.size(); ++b)
+        for (int q = X.start[b]; q < X.start[b + 1]; ++q) {
+            const int v = X.col[q];
+            for (long e = vStart[v]; e < vStart[v + 1]; ++e) {
+                XTrip t; t.i = X.rowId[b]; t.g = rEnt[e].g; t.v = X.val[q]*rEnt[e].c;
+                T.push_back(t);
+            }
+        }
+}
+
 template<class Mesh>
 static MatriceMorse<double>* assembleTransferMatrix(const TransferPlan<Mesh>& P, const KN<long>& srcNumbering, KN<long>& colGlobal) {
     ffassert(srcNumbering.n == P.nSrcDof);
@@ -1348,6 +1934,7 @@ static MatriceMorse<double>* assembleTransferMatrix(const TransferPlan<Mesh>& P,
             XTrip t; t.i = Op.rowId[s]; t.g = g; t.v = Op.val[q] * w;
             T.push_back(t);
         }
+    if (P.hasExtrap) extrapolationTriplets(P, srcNumbering, T);     // outside = "nearest"
 
     std::sort(T.begin(), T.end(), xtripLess);
 
@@ -1397,14 +1984,14 @@ template<class Mesh, class R>
 static int interpolateDistributed(const DistributedMesh<Mesh>& Dsrc,
                                    const GFESpace<Mesh>& srcVh, const KN<R>& srcU,
                                    const DistributedMesh<Mesh>& Ddst,
-                                   const GFESpace<Mesh>& dstVh, KN<R>& dstU)
+                                   const GFESpace<Mesh>& dstVh, KN<R>& dstU, int outside)
 {
     ffassert(srcVh.N == dstVh.N);
     ffassert(srcVh.TFE.N() == 1 && dstVh.TFE.N() == 1);
     ffassert(srcU.n == srcVh.NbOfDF);
     ffassert(dstU.n == dstVh.NbOfDF);
 
-    TransferPlan<Mesh>* P = buildTransferPlan(Dsrc, srcVh, Ddst, dstVh);
+    TransferPlan<Mesh>* P = buildTransferPlan(Dsrc, srcVh, Ddst, dstVh, outside);
     applyTransferPlan(*P, srcU, dstU);
     const int path = P->path;
     P->destroy();
@@ -1455,24 +2042,24 @@ long transferP1(const DistributedMesh<Mesh>** const & Dsrc, KN<double>* const & 
     GFESpace<Mesh> dstVh(*(**Ddst).LocalMesh, DataFE<Mesh>::P1);
     ffassert(uSrc->n == srcVh.NbOfDF);
     uDst->resize(dstVh.NbOfDF);            // resize, pas operator= : cf. le bug du jalon 2
-    int xfer = interpolateDistributed(**Dsrc, srcVh, *uSrc, **Ddst, dstVh, *uDst);
+    int xfer = interpolateDistributed(**Dsrc, srcVh, *uSrc, **Ddst, dstVh, *uDst, (int)transferOutsideMode);
     return (long)xfer;
 }
 
 template<class Mesh, class R>
-static int interpolateFE(const GFESpace<Mesh>& srcVh, const KN<R>& uSrc, const GFESpace<Mesh>& dstVh, KN<R>& uDst){
+static int interpolateFE(const GFESpace<Mesh>& srcVh, const KN<R>& uSrc, const GFESpace<Mesh>& dstVh, KN<R>& uDst, int outside){
     const DistributedMesh<Mesh>& Ds = dist(srcVh).DTh();
     const DistributedMesh<Mesh>& Dd = dist(dstVh).DTh();
     if (!sameComm(Ds.comm, Dd.comm))
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
     ffassert(uSrc.n == srcVh.NbOfDF && uDst.n == dstVh.NbOfDF);
-    return interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst);
+    return interpolateDistributed(Ds, srcVh, uSrc, Dd, dstVh, uDst, outside);
 }
 
 template<class Mesh, class R>
 long interpolateD(v_dfes<Mesh>** const & ppSrc, KN<R>* const & uSrc,
-                  v_dfes<Mesh>** const & ppDst, KN<R>* const & uDst)
+                  v_dfes<Mesh>** const & ppDst, KN<R>* const & uDst, int outside)
 {
     throwassert(ppSrc && *ppSrc && ppDst && *ppDst && uSrc && uDst);
     v_dfes<Mesh>* pSrc = *ppSrc;
@@ -1480,13 +2067,13 @@ long interpolateD(v_dfes<Mesh>** const & ppSrc, KN<R>* const & uSrc,
     const GFESpace<Mesh>* Vs = *pSrc; const GFESpace<Mesh>* Vd = *pDst;
     throwassert(Vs && Vd);
 
-    int xfer = interpolateFE(*Vs, *uSrc, *Vd, *uDst);
+    int xfer = interpolateFE(*Vs, *uSrc, *Vd, *uDst, outside);
     return (long)xfer;
 }
 
 template<class Mesh>
 const TransferPlan<Mesh>* makeTransferPlan(v_dfes<Mesh>** const& ppSrc,
-                                           v_dfes<Mesh>** const& ppDst)
+                                           v_dfes<Mesh>** const& ppDst, int outside)
 {
     throwassert(ppSrc && *ppSrc && ppDst && *ppDst);
     v_dfes<Mesh>* pSrc = *ppSrc;
@@ -1500,7 +2087,7 @@ const TransferPlan<Mesh>* makeTransferPlan(v_dfes<Mesh>** const& ppSrc,
     if (!sameComm(Ds.comm, Dd.comm))
         distributedError(Ds.comm, "transfer between distributed meshes on different communicators "
                   "(they must have the same ranks in the same order)");
-    return buildTransferPlan(Ds, *Vs, Dd, *Vd);
+    return buildTransferPlan(Ds, *Vs, Dd, *Vd, outside);
 }
 
 template<class Mesh, class R>
@@ -1577,9 +2164,10 @@ long interpolateMat(const TransferPlan<Mesh>** const & ppP, KN<long>* const& src
 // interpolateMat on a temporary plan (see DistributedMesh.hpp): the matrix of Mat P = interpolateD(Uh, Vh)
 template<class Mesh>
 MatriceMorse<double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh,
-                                           const KN<long>& srcNumbering, KN<long>& colGlobal) {
+                                           const KN<long>& srcNumbering, KN<long>& colGlobal, const char* outside) {
     FF_DIST_FORWARD(FFH_interpolationMatrixD + ffDistMeshIndex<Mesh>(), interpolationMatrixD<Mesh>,
-                    srcVh, dstVh, srcNumbering, colGlobal);
+                    srcVh, dstVh, srcNumbering, colGlobal, outside);
+    const int mode = outside ? parseTransferOutside(outside) : (int)transferOutsideMode;
     const DistributedMesh<Mesh>& Ds = dist(srcVh).DTh();
     const DistributedMesh<Mesh>& Dd = dist(dstVh).DTh();
     if (!sameComm(Ds.comm, Dd.comm))
@@ -1589,7 +2177,7 @@ MatriceMorse<double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GF
     bad = agreeOnStatus(bad, Ds.comm);
     if (bad == 1) distributedError(Ds.comm, "interpolateD(Uh, Vh): the two fespaces have different numbers of components");
     if (bad) distributedError(Ds.comm, "interpolateD(Uh, Vh): the global numbering does not match the source fespace");
-    TransferPlan<Mesh>* P = buildTransferPlan(Ds, srcVh, Dd, dstVh);
+    TransferPlan<Mesh>* P = buildTransferPlan(Ds, srcVh, Dd, dstVh, mode);
     MatriceMorse<double>* A = nullptr;
     try { A = assembleTransferMatrix(*P, srcNumbering, colGlobal); }
     catch (...) { P->destroy(); throw; }
@@ -1597,10 +2185,10 @@ MatriceMorse<double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GF
     return A;
 }
 
-template MatriceMorse<double>* interpolationMatrixD<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<long>&, KN<long>&);
-template MatriceMorse<double>* interpolationMatrixD<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<long>&, KN<long>&);
-template MatriceMorse<double>* interpolationMatrixD<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<long>&, KN<long>&);
-template MatriceMorse<double>* interpolationMatrixD<Mesh2>(const GFESpace<Mesh2>&, const GFESpace<Mesh2>&, const KN<long>&, KN<long>&);
+template MatriceMorse<double>* interpolationMatrixD<Mesh3>(const GFESpace<Mesh3>&, const GFESpace<Mesh3>&, const KN<long>&, KN<long>&, const char*);
+template MatriceMorse<double>* interpolationMatrixD<MeshS>(const GFESpace<MeshS>&, const GFESpace<MeshS>&, const KN<long>&, KN<long>&, const char*);
+template MatriceMorse<double>* interpolationMatrixD<MeshL>(const GFESpace<MeshL>&, const GFESpace<MeshL>&, const KN<long>&, KN<long>&, const char*);
+template MatriceMorse<double>* interpolationMatrixD<Mesh2>(const GFESpace<Mesh2>&, const GFESpace<Mesh2>&, const KN<long>&, KN<long>&, const char*);
 
 template<class Mesh>
 static bool sameDistributedSpace(const v_dfes<Mesh>* a, const GFESpace<Mesh>& Va, const v_dfes<Mesh>* b, const GFESpace<Mesh>& Vb) {
@@ -1641,7 +2229,7 @@ static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<M
     }
 
     KN<R>* y = new KN<R>(VhD.NbOfDF);
-    try { interpolateFE(VhS, *xs, VhD, *y); }
+    try { interpolateFE(VhS, *xs, VhD, *y, (int)transferOutsideMode); }
     catch (...) { delete y; throw; }
     *dst = y;
     return;
@@ -1700,6 +2288,81 @@ template Expression newAssignFEDistributed<Mesh2, Complex>(Expression, Expressio
 
 
 
+// transferOutside("zero" | "nearest"): the default of the option outside= of the transfers between distributed
+// fespaces (also used by u2 = u1, which has no named parameter); returns the previous value
+static string* setTransferOutside(Stack stack, string* const& v) {
+    ffassert(v);
+    const long prev = transferOutsideMode;
+    transferOutsideMode = parseTransferOutside(*v);
+    return Add2StackOfPtr2Free(stack, newstring(transferOutsideName(prev)));
+}
+
+// the value of the named parameter outside= (nullptr: the default set by transferOutside)
+static int outsideArg(Expression e, Stack stack) {
+    if (!e) return (int)transferOutsideMode;
+    string* v = GetAny<string*>((*e)(stack));
+    ffassert(v);
+    return parseTransferOutside(*v);
+}
+
+// transferPlan(Uh, Vh, outside = "zero" | "nearest")
+template<class Mesh>
+class TransferPlanOp : public OneOperator {
+public:
+    typedef const TransferPlan<Mesh>* TP;
+    typedef v_dfes<Mesh>** PF;
+    class Op : public E_F0mps {
+    public:
+        Expression a, b;
+        static const int n_name_param = 1;
+        static basicAC_F0::name_and_type name_param[];
+        Expression nargs[n_name_param];
+        Op(const basicAC_F0& args, Expression aa, Expression bb) : a(aa), b(bb) { args.SetNameParam(n_name_param, name_param, nargs); }
+        AnyType operator()(Stack s) const {
+            const int mode = outsideArg(nargs[0], s);
+            PF pa = GetAny<PF>((*a)(s));
+            PF pb = GetAny<PF>((*b)(s));
+            return SetAny<TP>(Add2StackOfPtr2FreeRC(s, makeTransferPlan<Mesh>(pa, pb, mode)));
+        }
+        operator aType() const { return atype<TP>(); }
+    };
+    TransferPlanOp() : OneOperator(atype<TP>(), atype<PF>(), atype<PF>()) {}
+    E_F0* code(const basicAC_F0& args) const { return new Op(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1])); }
+};
+template<class Mesh>
+basicAC_F0::name_and_type TransferPlanOp<Mesh>::Op::name_param[] = {{"outside", &typeid(string*)}};
+
+// interpolateD(Uh, u[], Vh, v[], outside = "zero" | "nearest")
+template<class Mesh, class R>
+class InterpolateDOp : public OneOperator {
+public:
+    typedef v_dfes<Mesh>** PF;
+    class Op : public E_F0mps {
+    public:
+        Expression a, u, b, v;
+        static const int n_name_param = 1;
+        static basicAC_F0::name_and_type name_param[];
+        Expression nargs[n_name_param];
+        Op(const basicAC_F0& args, Expression aa, Expression uu, Expression bb, Expression vv)
+            : a(aa), u(uu), b(bb), v(vv) { args.SetNameParam(n_name_param, name_param, nargs); }
+        AnyType operator()(Stack s) const {
+            const int mode = outsideArg(nargs[0], s);
+            PF pa = GetAny<PF>((*a)(s));
+            KN<R>* pu = GetAny<KN<R>*>((*u)(s));
+            PF pb = GetAny<PF>((*b)(s));
+            KN<R>* pv = GetAny<KN<R>*>((*v)(s));
+            return SetAny<long>(interpolateD<Mesh, R>(pa, pu, pb, pv, mode));
+        }
+        operator aType() const { return atype<long>(); }
+    };
+    InterpolateDOp() : OneOperator(atype<long>(), atype<PF>(), atype<KN<R>*>(), atype<PF>(), atype<KN<R>*>()) {}
+    E_F0* code(const basicAC_F0& args) const {
+        return new Op(args, t[0]->CastTo(args[0]), t[1]->CastTo(args[1]), t[2]->CastTo(args[2]), t[3]->CastTo(args[3]));
+    }
+};
+template<class Mesh, class R>
+basicAC_F0::name_and_type InterpolateDOp<Mesh, R>::Op::name_param[] = {{"outside", &typeid(string*)}};
+
 static void registerTransferGlobals() {
         static bool done = false;
         if (done) return;
@@ -1707,6 +2370,7 @@ static void registerTransferGlobals() {
         Global.New("transferTolN", CPValue<double>(transferTolN));
         Global.New("transferTolT", CPValue<double>(transferTolT));
         Global.New("transferOccupancy", CPValue<long>(transferOccupancy));
+        Global.Add("transferOutside", "(", new OneOperator1s_<string*, string*>(setTransferOutside));
     }
 
 template<class Mesh>
@@ -1720,12 +2384,8 @@ void registerTransferInterpolateOps() {
         new OneOperator4_<long, DMP, DMP, KN<long>*, KN<long>*>(transferFragmentCounts<Mesh>));
     Global.Add("transferP1", "(",
         new OneOperator4_<long, DMP, KN<double>*, DMP, KN<double>*>(transferP1<Mesh>));
-    Global.Add("interpolateD", "(",
-        new OneOperator4_<long, v_dfes<Mesh>**, KN<double>*, v_dfes<Mesh>**, KN<double>*>(
-            interpolateD<Mesh,double>));
-    Global.Add("interpolateD", "(",
-        new OneOperator4_<long, v_dfes<Mesh>**, KN<Complex>*, v_dfes<Mesh>**, KN<Complex>*>(
-            interpolateD<Mesh,Complex>));
+    Global.Add("interpolateD", "(", new InterpolateDOp<Mesh, double>);
+    Global.Add("interpolateD", "(", new InterpolateDOp<Mesh, Complex>);
 
     typedef const TransferPlan<Mesh>*  TP;
     typedef const TransferPlan<Mesh>** TPP;
@@ -1733,10 +2393,7 @@ void registerTransferInterpolateOps() {
     TheOperators->Add("<-", new OneOperator2_<TP*, TP*, TP>(&set_copy_incr));
     TheOperators->Add("=",  new OneOperator2 <TP*, TP*, TP>(&set_eqdestroy_incr));
 
-    Global.Add("transferPlan", "(",
-        new OneOperator2_<TP, v_dfes<Mesh>**, v_dfes<Mesh>**,
-                          E_F_F0F0_Add2RC<TP, v_dfes<Mesh>**, v_dfes<Mesh>**> >(
-            makeTransferPlan<Mesh>));
+    Global.Add("transferPlan", "(", new TransferPlanOp<Mesh>);
 
     Global.Add("interpolateD", "(",
         new OneOperator3_<long, TPP, KN<double>*,  KN<double>* >(interpolateDPlan<Mesh,double>));

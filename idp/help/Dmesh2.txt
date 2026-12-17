@@ -53,6 +53,9 @@ also help("distribute").
     Dtransfer2 P = transferPlan(Udh1, Udh2);  interpolateD(P, u1[], u2[]);
     Mat I = interpolateD(Udh1, Udh2);   // the interpolation matrix (PETSc):
                                         // u2[] = I * u1[], see help("interpolateD")
+  Destination points outside the source: 0 (default) or, with outside = "nearest"
+  (transferPlan, interpolateD, Mat) or transferOutside("nearest") (u2 = u1), the
+  value at the closest point of the source; see help("transferOutside")
   To the global mesh (keepGlobal=true): with Udh.loc2glob and Udh.D,
     acc[l2g[i]] += D[i] * u[][i], then mpiAllReduce(acc, ug[], ...).
 

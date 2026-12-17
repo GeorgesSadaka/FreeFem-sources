@@ -19,6 +19,11 @@ void localError(const char* msg); // ExecError local sur ce rang seul
 
 enum DistributionMode {DM_SCATTER = 0, DM_REPLICATED = 1 };
 enum TransferPath { XFER_GENERAL = 0, XFER_SINGLE_RANK = 1, XFER_LOCAL = 2 };
+// Value given by the transfers between distributed fespaces to a destination interpolation point found in no source
+// element (option outside= of transferPlan / interpolateD, default set by transferOutside): zero, or the value of the
+// source function at the closest point of the closest source element over all the processes (as the sequential
+// Vh v = u on mesh3, meshS, meshL; the sequential 2D Find does not always give the closest point)
+enum TransferOutside { XOUT_ZERO = 0, XOUT_NEAREST = 1 };
 
 template <class Mesh>
 class DistributedMesh : public RefCounter {
@@ -112,6 +117,21 @@ struct TransferPlan : public RefCounter {
     KN<double> chi;
     KN<double> cover;
 
+    // outside = "nearest" (path != XFER_LOCAL): the destination points found in no source fragment take the value
+    // of the source function at the closest point of the closest owned source element over all the processes
+    int  outside = XOUT_ZERO;
+    bool hasExtrap = false;          // the replay exchanges the extrapolated values (same on all the processes)
+    long nExtrap = 0;                // local number of extrapolated points
+    // source side: xEval[i] gives the values asked by rank xSendTo[i] (rows: point * N + component, columns: local
+    // source dof)
+    KN<int> xSendTo;
+    std::vector<TransferOp> xEval;
+    // destination side: the values of rank xRecvFrom[j] are [xOffset[j], xOffset[j+1]) of the concatenated values;
+    // xop: rows = destination dof, columns = concatenated values (interpolation coefficients)
+    KN<int> xRecvFrom;
+    std::vector<int> xOffset;
+    TransferOp xop;
+
     TransferPlan() {};
     ~TransferPlan() {
         if (Dsrc) Dsrc->destroy();
@@ -180,12 +200,14 @@ Expression newAssignFEDistributed(Expression dst, Expression src);
 // Local block of the interpolation matrix from srcVh to dstVh (two distributed fespaces on the same communicator),
 // as built by transferPlan + interpolateMat: rows = the local dof of dstVh, columns = colGlobal.n local columns,
 // colGlobal[c] = the global number (in srcNumbering) of column c; srcNumbering = the global numbering of the
-// local dof of srcVh (GlobalNumbering of Mat(srcVh)). Collective. The caller deletes the matrix.
-// Used by the PETSc plugin (Mat P = interpolateD(Uh, Vh)). HashMatrix<int, double> is MatriceMorse<double>.
+// local dof of srcVh (GlobalNumbering of Mat(srcVh)); outside: "zero", "nearest" or nullptr (the default set by
+// transferOutside). Collective. The caller deletes the matrix.
+// Used by the PETSc plugin (Mat P = interpolateD(Uh, Vh, outside=)). HashMatrix<int, double> is MatriceMorse<double>.
 template<class TypeIndex, class TypeScalaire> class HashMatrix;
 template<class Mesh>
 HashMatrix<int, double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const GFESpace<Mesh>& dstVh,
-                                           const KN<long>& srcNumbering, KN<long>& colGlobal);
+                                           const KN<long>& srcNumbering, KN<long>& colGlobal,
+                                           const char* outside = nullptr);
 
 // Partition globale
 // the core of distribute (msh3.cpp): pTh on all the processes of commIn or on its process 0 only (scatter, nullptr
