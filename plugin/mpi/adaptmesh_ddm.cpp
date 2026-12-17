@@ -5404,7 +5404,10 @@ static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const 
 // DTh = adaptmeshddm(DTh, u, ...): DTh a Dmesh2 or a DmeshL; its local mesh adapted as adaptmeshddm(DTh.local, u, ...,
 // owned=DTh.owned, comm=) (each process its own elements), then the overlap of the new mesh built by the neighbours
 // (buildDistributedMeshFromPieces, as distribute(ThNew, pieces=true)): no global mesh; the same overlap as DTh.
-// owned= and comm= are given by DTh. The FE functions on DTh are transferred at their next use in a collective
+// owned= (optional): replaces DTh.owned, P0 (one value per element) or P1 (one per vertex, e.g. A.D of a Mat on a P1
+// fespace of DTh), as for a mesh (the same check that the owned elements cover the domain once); the overlap is
+// rebuilt from these owned elements. comm= (optional): must be the communicator of DTh. nomeshgeneration=1: only the
+// metric arrays, DTh returned unchanged. The FE functions on DTh are transferred at their next use in a collective
 // operation (or by u = u); for a conservative transfer: remapP0ddmBuild(ThOld, own, DTh.local, ...) with
 // mesh ThOld = DTh.local and real[int] own = DTh.owned taken before.
 template<class Mesh, class Base, int iOwned, int iComm>
@@ -5413,19 +5416,35 @@ class AdaptationDDMD : public E_F0mps {
   typedef const DistributedMesh<Mesh> *Result;
   Base *base;
   Expression edmesh;
-  AdaptationDDMD(const basicAC_F0 &args) : base(new Base(args, true)), edmesh(args[0]) {
-    if (base->nargs[iOwned] || base->nargs[iComm])
-      CompileError("adaptmeshddm(DTh, ...): owned= and comm= are given by the distributed mesh");
-  }
+  AdaptationDDMD(const basicAC_F0 &args) : base(new Base(args, true)), edmesh(args[0]) {}
   static ArrayOfaType typeargs( ) { return ArrayOfaType(atype< const DistributedMesh<Mesh> ** >( ), true); }
   static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDMD(args); }
   AnyType operator( )(Stack stack) const {
     const DistributedMesh<Mesh> *D = *GetAny< const DistributedMesh<Mesh> ** >((*edmesh)(stack));
     if (!D || !D->LocalMesh) ExecError("adaptmeshddm(DTh, ...): the distributed mesh is not defined");
     const Mesh &Th = *D->LocalMesh;
-    KN<double> own(Th.nt);    // the elements of this process (DTh.owned)
-    for (int k = 0; k < Th.nt; ++k) own[k] = D->coverPartition[D->localToCoverElement[k]] == D->rank ? 1. : 0.;
+    if (base->nargs[iComm]) {// comm=: the communicator of DTh only
+      pcommworld c = GetAny< pcommworld >((*base->nargs[iComm])(stack));
+      if (agreeOnStatus(sameComm(c, D->comm) ? 0 : 1, D->comm))
+        distributedError(D->comm, "adaptmeshddm(DTh, ..., comm=): comm= must be the communicator of the distributed mesh");
+    }
+    KN<double> own;    // owned=, or the elements of this process (DTh.owned)
+    if (base->nargs[iOwned]) {
+      const KN<double> *pown = GetAny< KN<double> * >((*base->nargs[iOwned])(stack));
+      if (agreeOnStatus(!pown || (pown->N() != Th.nt && pown->N() != Th.nv) ? 1 : 0, D->comm))
+        distributedError(D->comm, "adaptmeshddm(DTh, ..., owned=): owned= must have one value per element (P0) or per vertex (P1) of DTh.local");
+      own.resize(pown->N());
+      own = *pown;
+    } else {
+      own.resize(Th.nt);
+      for (int k = 0; k < Th.nt; ++k) own[k] = D->coverPartition[D->localToCoverElement[k]] == D->rank ? 1. : 0.;
+    }
     const Mesh *piece = GetAny< const Mesh * >(Run(base, stack, own, D->comm));
+    if (piece == D->LocalMesh) {// nomeshgeneration=1: the metric arrays only, DTh unchanged
+      D->increment();
+      Add2StackOfPtr2FreeRC(stack, D);
+      return SetAny< Result >(D);
+    }
     DistributedMesh<Mesh> *ND = buildDistributedMeshFromPieces<Mesh>(piece, -111111, duplicateComm(D->comm), D->overlap,
                                                                      1e-7, 1, true, false);
     Add2StackOfPtr2FreeRC(stack, ND);

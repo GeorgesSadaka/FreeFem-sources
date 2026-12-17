@@ -105,10 +105,20 @@ also help("distribute").
   DTh2 = DTh1 (copy of a variable), an exact partition of unity for RT0
   with overlap >= 1 (as on Dmesh3).
   Adaptation of a distributed mesh in one call (no global mesh; the same
-  overlap; owned= and comm= are given by DTh):
+  overlap; owned= and comm= are taken from DTh):
     DTh = adaptmeshddm(DTh, u, err=0.01, ...);      // Dmesh2, DmeshL
     DTh = parmmgs(DTh, u, err=0.01, ...);           // DmeshS
     DTh = parmmg3d(DTh, u, err=0.05, ...);          // Dmesh3
+  adaptmeshddm on a Dmesh2 or a DmeshL also accepts owned= (it replaces
+  DTh.owned: P0, one value per element, or P1, one per vertex, e.g. A.D of
+  Mat A(Wh1) with fespace Wh1(DTh, P1); the same check as for a mesh that
+  the owned elements cover the domain once: Wh1.D, smooth, is refused; the
+  overlap is rebuilt from these owned elements) and comm= (it must be the
+  communicator of DTh); with nomeshgeneration=1 only the metric arrays are
+  set and DTh is returned unchanged:
+    adaptmeshddm(DTh, T, metric=[m11[], m12[], m22[]], nomeshgeneration=1,
+                 err=0.01, owned=Aex.D, comm=mpiCommWorld);
+    DTh = adaptmeshddm(DTh, metric=[m11[], m12[], m22[]], owned=Aex.D);
   the local mesh of each process adapted (its own elements), the overlap
   built by the neighbours (as distribute(..., pieces=true)). The FE functions
   on DTh are transferred (interpolation) at their next use in a collective
