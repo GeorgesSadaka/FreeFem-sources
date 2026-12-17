@@ -8050,8 +8050,18 @@ aType typeFESpace(const basicAC_F0 &args) {
     else if (dm == 20)
       ret = atype<pdfes2*>();    // 2D fespace (distributed)
     else {
-      cerr << " typeFESpace:: bug dim: maes/EZFv mesh dim :" << dm << " type FE " << id + 2 << endl;
-      ffassert(0);
+      // no mesh variable: a mesh value (DTh.local, DTh.cover, a function returning a mesh) or no mesh at all
+      bool meshValue = false;
+      for (int i = 0; i < args.size( ); i++) {
+        aType t = args[i].left( );
+        if (t == atype< pmesh2 >( ) || t == atype< pmesh3 >( ) || t == atype< pmeshS >( ) || t == atype< pmeshL >( ))
+          meshValue = true;
+      }
+      if (meshValue)
+        CompileError("fespace: the mesh must be a mesh variable, not a mesh value (e.g. DTh.local): "
+                     "mesh ThL = DTh.local; fespace Vh(ThL, P1);  (or fespace Vh(DTh, P1) for the distributed space)");
+      CompileError("fespace: the first argument must be a mesh variable (mesh, mesh3, meshS, meshL) or a distributed "
+                   "mesh (Dmesh2, Dmesh3, DmeshS, DmeshL)");
     }
     if (verbosity > 99) cout << " typeFESpace " << id << " " << ret->name( ) << endl;
     return ret;
