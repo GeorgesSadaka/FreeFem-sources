@@ -1222,8 +1222,9 @@ namespace Fem2D {
 
     // 18 edge dofs
     for (int ee = 0; ee < Element::ne; ee++) {    // loop on the edges
-      R3 E = K.EdgeOrientation(ee) * K.Edge(ee);
+      // the edge oriented from the smallest to the largest global vertex number, as in FB
       int eo = K.EdgeOrientation(ee);
+      R3 E = K.Edge(ee);
       if (eo < 0) {
         E = -E;
       }
@@ -5106,13 +5107,16 @@ namespace Fem2D {
 
          
           // 2dofs per edges
+          // |K.N(e)| = 2|K| |e|: the dof are those of RT1 in 2D (independent of the triangle that computes them)
+          const R h = 1. / (2. * K.mesure( ));
           for (int e = 0; e < 3; e++) {
-              R3 N=K.N(e);
+              R3 N=K.N(e) * h;
             R s = K.EdgeOrientation(e) ;
             for (int q = 0; q < QFE.n; ++q) {
                 R l0 = QFE[q].x, l1 = 1 - QFE[q].x;
                 R p[2] = { (2 * l0 - l1) * 2, (2 * l1 - l0) * 2 } ;     // poly othogonaux to \lambda_1, to \lambda_0
-                R cp[2] = { s * p[0] * QFE[q].a, s * p[1] * QFE[q].a};
+                // dof 0 of the edge: moment with the polynomial orthogonal to lambda_0 (as RT1 in 2D and FB)
+                R cp[2] = { s * p[1] * QFE[q].a, s * p[0] * QFE[q].a};
            
               if (s < 0)
                 swap(cp[0], cp[1]);
@@ -5124,8 +5128,8 @@ namespace Fem2D {
           }
 
          // 2 dofs on the triangle
-         double CK = -K.mesure( );    // dof U= [u1,u2,u3] > |K| int_K ( B_i.U )
-          R3 N[2] = {K.N(1), K.N(2)};
+         double CK = -0.5;    // dof U= [u1,u2,u3] > |K| int_K ( B_i.U )
+          R3 N[2] = {K.N(1) * h, K.N(2) * h};
          for (int q = 0; q < QFK.n; ++q) {
            double w = QFK[q].a * CK;
            for (int l = 0; l < 2; ++l) {
@@ -5166,7 +5170,7 @@ namespace Fem2D {
           int lI[8][3];    // store l_k
           R cI[8][3];      // store c_k
           int df = 0;
-          R CKK = 2 * K.mesure();
+          R CKK = 1.;    // the phi[i] are already divided by 2|K|
 
           for (int e = 0; e < 3; ++e) {
             int i = e;
@@ -5232,7 +5236,7 @@ namespace Fem2D {
                 R3 fd(0., 0.,0.);
 
                 for (int k = 0; k < 3; ++k)
-                  fd += cI[df][k] * (D[lI[df][k]].x * phi[pI[df][k]] + l[lI[df][k]] * Dphix[k]);
+                  fd += cI[df][k] * (D[lI[df][k]].x * phi[pI[df][k]] + l[lI[df][k]] * Dphix[pI[df][k]]);
                 val(df, 0, op_dx) = fd.x;
                 val(df, 1, op_dx) = fd.y;
                 val(df, 2, op_dx) = fd.z;
@@ -5247,7 +5251,7 @@ namespace Fem2D {
                 R3 fd(0., 0.,0.);
 
                 for (int k = 0; k < 3; ++k)
-                  fd += cI[df][k] * (D[lI[df][k]].y * phi[pI[df][k]] + l[lI[df][k]] * Dphiy[k]);
+                  fd += cI[df][k] * (D[lI[df][k]].y * phi[pI[df][k]] + l[lI[df][k]] * Dphiy[pI[df][k]]);
                 val(df, 0, op_dy) = fd.x;
                 val(df, 1, op_dy) = fd.y;
                 val(df, 2, op_dy) = fd.z;
@@ -5262,7 +5266,7 @@ namespace Fem2D {
                 R3 fd(0., 0.,0.);
 
               for (int k = 0; k < 3; ++k)
-                  fd += cI[df][k] * (D[lI[df][k]].z * phi[pI[df][k]] + l[lI[df][k]] * Dphiz[k]);
+                  fd += cI[df][k] * (D[lI[df][k]].z * phi[pI[df][k]] + l[lI[df][k]] * Dphiz[pI[df][k]]);
               
               val(df, 0, op_dz) = fd.x;
               val(df, 1, op_dz) = fd.y;
