@@ -1663,7 +1663,7 @@ AnyType set_fe3 (Stack s,Expression ppfe, Expression e)
   const E_F0 & ff(* (const  E_F0 *) e ) ;
  //   cout << "Vh.isFEMesh() :" <<Vh.isFEMesh() << endl;
   // 2D mesh: always the loop on the elements, also for fespace Vh(Th,P1) (the vertex loop
-  // changes the number of evaluations, so the number of point locations and the use of rand() in the search)
+  // changes the number of evaluations, so the number of point locations and the tie-breaking of the search)
   if (Vh.isFEMesh() && !std::is_same<Mesh, Fem2D::Mesh2>::value)
     {
       
@@ -1832,7 +1832,7 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
   KN<K>  Vdf(Vh.MaxNbDFPerElement);
   
   // 2D mesh: always the loop on the elements, also for fespace Vh(Th,P1) (the vertex loop
-  // changes the number of evaluations, so the number of point locations and the use of rand() in the search)
+  // changes the number of evaluations, so the number of point locations and the tie-breaking of the search)
   if (Vh.isFEMesh() && !std::is_same<Mesh, Fem2D::Mesh2>::value)
     {
       // crrect bug 29/08/2011 (thanks to rychet@fzu.cz)

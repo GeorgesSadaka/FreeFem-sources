@@ -375,14 +375,22 @@ void GSave2(FILE * ff,const Mesh & Th)
 //  boundary.  The triangle, the reference point and the outside flag returned for a point on an edge, on a
 //  vertex or outside are part of the results of the scripts: this algorithm must not change.
 // ---------------------------------------------------------------------------------------------------------
-static inline int BinaryRandFind() {    // one value of the sequence of rand() by call (reproducible results)
-#ifdef RAND_MAX
-  const long HalfRandMax = RAND_MAX/2;
-  return rand() < HalfRandMax;
-#else
-  return rand() & 16384;
-#endif
-}
+// Ties of the walk (a point outside two edges of the current triangle, e.g. on an edge or a vertex) are broken
+// by a pseudo-random choice, which prevents cycles of the walk.  The generator is private to Find: a xorshift32
+// (G. Marsaglia, 2003), independent of the C library rand() (used by solvers, partitioners, plugins...), of the
+// script functions randinit / randint32 / randreal and of randwalk (3D searches).  Its state is a local variable
+// of Find, reset at each call: the answer of Find depends only on the mesh, the point and the starting
+// triangle, neither on the other users of rand() nor on the previous searches (any order of the queries gives
+// the same answers).  No shared state, so this part is reentrant.
+struct FindRandom {
+  unsigned int x = 2463534242u;    // the seed of Marsaglia's paper (any nonzero value)
+  int Binary() {    // one pseudo-random bit: the high bit of the next value
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x >> 31;
+  }
+};
 
 struct Mesh2::FindData {
   typedef Fem2D::Vertex OVertex;    // a vertex with its exterior normal: the points of FQuadTree
@@ -635,6 +643,7 @@ const Mesh2::Element * Mesh2::Find(R2 P, R2 & Phat, bool & outside, const Elemen
   FindData & fd = *finddata;
   const Element *triangles = elements;
   int CasePichon = 0;
+  FindRandom rnd;    // tie-breaking of the walk, reset at each call
   int securesearch = 0;
   // it00 (starting triangle given by the quadtree) is not set when tstart is given,
   // and it is read after a search that ends outside (test "it != it00" below): it then has
@@ -685,7 +694,7 @@ RESTART:
     else if (n == 1)
       kk = 0;
     else
-      kk = BinaryRandFind() ? 1 : 0;
+      kk = rnd.Binary();
 
     j = nl[kk];
 

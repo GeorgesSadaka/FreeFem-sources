@@ -174,7 +174,7 @@ namespace Fem2D {
   // Box of the quadtree used by the point location (Mesh2::Find) when it is not the bounding box of the vertices.
   // A mesh built by splitting another one (trunc, splitmesh) uses the quadtree made during
   // the split, on the bounding box of the mesh it comes from; the vertex nearest to a point outside the mesh
-  // (the start of the search), so the triangle returned and the use of rand(), depend on this box.  So
+  // (the start of the search), so the triangle returned and the tie-breaking draws, depend on this box.  So
   // the tools which build such a mesh give this box (before the first Find on the mesh):
   //   SetFindBox(Th, Pmin, Pmax): the quadtree of FQuadTree(.., Pmin, Pmax, ..)
   //   SetFindQuadTreeBox(Th, cMin, cMax, coef): the box of an existing FQuadTree
