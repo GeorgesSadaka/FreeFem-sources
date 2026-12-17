@@ -2235,15 +2235,105 @@ static void assignFEDistributed(FEbase<R, v_dfes<Mesh>>* dst, FEbase<R, v_dfes<M
     return;
 }
 
+// c = c: a distributed FE function still on the previous mesh of its Dmesh variable (DTh = distribute(...) since its
+// last assignment) transferred to the current one; nothing if it is up to date. Collective. Also used by the
+// collective operations (int(DTh), varf -> Mat or rhs, formulas on DTh) for the functions found late (lgmesh3.cpp)
+template<class Mesh, class R>
+void refreshFEDistributed(FEbase<R, v_dfes<Mesh>>* fe) {
+    FF_DIST_FORWARD_T(FFH_refreshFEDistributed + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>(), void (*)(FEbase<R, v_dfes<Mesh>>*), fe);
+    assignFEDistributed<Mesh, R>(fe, fe);
+}
+template void refreshFEDistributed<Mesh3, double >(FEbase<double,  v_dfes<Mesh3>>*);
+template void refreshFEDistributed<Mesh3, Complex>(FEbase<Complex, v_dfes<Mesh3>>*);
+template void refreshFEDistributed<MeshS, double >(FEbase<double,  v_dfes<MeshS>>*);
+template void refreshFEDistributed<MeshS, Complex>(FEbase<Complex, v_dfes<MeshS>>*);
+template void refreshFEDistributed<MeshL, double >(FEbase<double,  v_dfes<MeshL>>*);
+template void refreshFEDistributed<MeshL, Complex>(FEbase<Complex, v_dfes<MeshL>>*);
+template void refreshFEDistributed<Mesh2, double >(FEbase<double,  v_dfes<Mesh2>>*);
+template void refreshFEDistributed<Mesh2, Complex>(FEbase<Complex, v_dfes<Mesh2>>*);
+
+// The finite element of the component c of Vh (scalar: one component), nullptr if it is not a scalar element
+template<class Mesh>
+static const GTypeOfFE<Mesh>* componentFE(const GFESpace<Mesh>& Vh, int c) {
+    if (Vh.TFE.N() == Vh.N) return Vh.TFE[c]->N == 1 ? Vh.TFE[c] : nullptr;
+    if (Vh.TFE.N() != 1) return nullptr;
+    const GTypeOfFE<Mesh>* t = Vh.TFE[0];
+    const int b = t->dim_which_sub_fem[c];
+    const GTypeOfFE<Mesh>* sub = t->Sub_ToFE[b];
+    return (sub && sub->N == 1) ? sub : nullptr;
+}
+
+// yD = the FE function xD of VhD (nullptr: zero) with its component cD replaced by the component cS of the FE function
+// xS of VhS; VhS and VhD on the same local mesh: as the formula [..., 1.*uS, ...] (the component cS evaluated in the
+// same triangle at the interpolation points of VhD), the other components unchanged (their own interpolation)
+template<class Mesh, class R>
+static void localComponent(const GFESpace<Mesh>& VhS, const KN<R>& xS, int cS, const GFESpace<Mesh>& VhD, const KN<R>* xD,
+                           int cD, KN<R>& yD) {
+    typedef typename Mesh::RdHat RdHat;
+    ffassert(&VhS.Th == &VhD.Th && VhS.NbOfElements == VhD.NbOfElements);
+    InterpolationMatrix<RdHat> ipmat(VhD);
+    KNM<R> Vp(VhD.maxNbPtforInterpolation, VhD.N);
+    KN<R> Vdf(VhD.MaxNbDFPerElement);
+    yD.resize(VhD.NbOfDF);
+    for (int t = 0; t < VhD.NbOfElements; ++t) {
+        GFElement<Mesh> KD(VhD[t]), KS(VhS[t]);
+        ipmat.set(KD);
+        for (int p = 0; p < ipmat.np; ++p)
+            for (int j = 0; j < VhD.N; ++j)
+                Vp(p, j) = j == cD ? KS(ipmat.P[p], xS, cS, op_id) : xD ? KD(ipmat.P[p], *xD, j, op_id) : R();
+        KD.Pi_h(Vp, Vdf, ipmat);
+        for (int df = 0; df < KD.NbDoF(); ++df) yD[KD(df)] = Vdf[df];
+    }
+}
+
+// b = a with a component of a vector FE function on one side (Wh1 a = T; a = u1; [u1, ...] of Wh, T its 4th
+// component): the component, as the formula a = 1.*T: on the same Dmesh the local interpolation of this component;
+// on another Dmesh the transfer of this component (through scalar spaces of its finite element on the two Dmesh)
+template<class Mesh, class R>
+static void assignComponentDistributed(FEbase<R, v_dfes<Mesh>>* dst, int cD, FEbase<R, v_dfes<Mesh>>* src, int cS) {
+    GFESpace<Mesh>* fS = **src->pVh;
+    ffassert(fS);
+    pcommworld comm = dist(*fS).DTh().comm;
+    refreshFEDistributed<Mesh, R>(src);    // a source still on the previous mesh of its Dmesh: c = c first
+    const GFESpace<Mesh>& VhS = *src->newVh();
+    const GFESpace<Mesh>& VhD = *dst->newVh();
+    const KN<R>* xS0 = src->x();
+    KN<R> zero;
+    if (!xS0) { zero.resize(VhS.NbOfDF); zero = R(); xS0 = &zero; }
+    const KN<R>& xS = *xS0;
+    // the current values of the destination (the other components), if it is already on VhD
+    const KN<R>* xD = (dst->x() && dst->Vh == &VhD && dst->x()->N() == VhD.NbOfDF) ? dst->x() : nullptr;
+    int bad = (cS < 0 || cS >= VhS.N || cD < 0 || cD >= VhD.N) ? 1 : (xS.N() != VhS.NbOfDF) ? 2 : 0;
+    bad = agreeOnStatus(bad, comm);
+    if (bad == 1) distributedError(comm, "b = a: component out of range");
+    if (bad) distributedError(comm, "b = a: inconsistent source FE function (values do not match its own fespace)");
+    KN<R>* y = new KN<R>(VhD.NbOfDF);
+    try {
+        const DistributedMesh<Mesh>& DS = dist(VhS).DTh();
+        const DistributedMesh<Mesh>& DD = dist(VhD).DTh();
+        if (&DS == &DD) localComponent<Mesh, R>(VhS, xS, cS, VhD, xD, cD, *y);
+        else {
+            const GTypeOfFE<Mesh>* tfe = componentFE(VhD, cD);
+            if (agreeOnStatus(tfe ? 0 : 1, comm))
+                distributedError(comm, "b = a between two Dmesh: the component of the destination is not a scalar finite element");
+            DGFESpace<Mesh> TS(DS, *tfe), TD(DD, *tfe);   // the scalar spaces of this element on the two Dmesh
+            KN<R> xT(TS.NbOfDF), xU(TD.NbOfDF);
+            localComponent<Mesh, R>(VhS, xS, cS, TS, nullptr, 0, xT);
+            interpolateFE(TS, xT, TD, xU, (int)transferOutsideMode);
+            localComponent<Mesh, R>(TD, xU, 0, VhD, xD, cD, *y);
+        }
+    }
+    catch (...) { delete y; throw; }
+    *dst = y;
+}
+
 template<class Mesh, class R>
 static std::pair<FEbase<R, v_dfes<Mesh>>*, int>
 setFEDistributed(const std::pair<FEbase<R, v_dfes<Mesh>>*, int>& dst, const std::pair<FEbase<R, v_dfes<Mesh>>*, int>& src) {
-    if ((*src.first->pVh)->N != 1 || (*dst.first->pVh)->N != 1) {
-        GFESpace<Mesh>* fS = **src.first->pVh;
-        ffassert(fS);
-        distributedError(dist(*fS).DTh().comm, "b1 = a1 on a vector FE function: use [b1,...]=[a1,...]");
-    }
-    assignFEDistributed<Mesh, R>(dst.first, src.first);
+    if ((*src.first->pVh)->N != 1 || (*dst.first->pVh)->N != 1)// a component of a vector FE function: as b = 1.*a
+        assignComponentDistributed<Mesh, R>(dst.first, dst.second, src.first, src.second);
+    else
+        assignFEDistributed<Mesh, R>(dst.first, src.first);
     return dst;
 }
 
@@ -2435,6 +2525,8 @@ template<class Mesh> static void ffDistRegisterTransfer() {
   ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<double>(), &newAssignFEDistributed<Mesh, double>);
   ffDistSet(FFH_newAssignFEDistributed + 2*m + ffDistRIndex<Complex>(), &newAssignFEDistributed<Mesh, Complex>);
   ffDistSet(FFH_interpolationMatrixD + m, &interpolationMatrixD<Mesh>);
+  ffDistSet(FFH_refreshFEDistributed + 2*m + ffDistRIndex<double>(), &refreshFEDistributed<Mesh, double>);
+  ffDistSet(FFH_refreshFEDistributed + 2*m + ffDistRIndex<Complex>(), &refreshFEDistributed<Mesh, Complex>);
 }
 static struct FFDistRegisterTransferInterpolate {
   FFDistRegisterTransferInterpolate() {

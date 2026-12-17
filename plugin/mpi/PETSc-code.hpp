@@ -701,16 +701,17 @@ namespace PETSc {
   typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value >::type
   assembleWithoutOverlap(Dmat&, typename fes1::pfes*, MatriceMorse<R>*) {}
 
+  // true: late functions of the Dmesh of Uh transferred (c = c), the assembly must be done again
   template<class MMesh, class fes1>
-  typename std::enable_if< std::is_same<fes1, v_dfes<MMesh> >::value >::type
+  typename std::enable_if< std::is_same<fes1, v_dfes<MMesh> >::value, bool >::type
   checkDistributedEval(DistributedEvalScope& scope, typename fes1::pfes* pUh) {
     GFESpace<MMesh>* fes = **pUh;
-    scope.check(fes ? dist(*fes).DTh().comm : nullptr);
+    return scope.check(fes ? dist(*fes).DTh().comm : nullptr, fes ? &dist(*fes).DTh() : nullptr);
   }
 
   template<class MMesh, class fes1>
-  typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value >::type
-  checkDistributedEval(DistributedEvalScope&, typename fes1::pfes*) {}
+  typename std::enable_if< !std::is_same<fes1, v_dfes<MMesh> >::value, bool >::type
+  checkDistributedEval(DistributedEvalScope&, typename fes1::pfes*) { return false; }
 
   template<class K, class MMesh, class fes1, class fes2>
   AnyType varfToMat<K, MMesh, fes1, fes2>::Op::operator()(Stack stack) const {
@@ -748,6 +749,7 @@ namespace PETSc {
     int VFBEM = -1;
 #endif
     if (VFBEM == -1) {
+     for (;;) {    // once, or again after the transfer of late functions (checkDistributedEval)
       Matrice_Creuse<upscaled_type<K>> A;
       A.init();
       if(same) {
@@ -778,7 +780,8 @@ namespace PETSc {
         if(bc)
           AssembleBC<upscaled_type<K>>(stack, *((MMesh*)&PUh->Th), Uh, Vh, ds.sym, A.A, nullptr, nullptr, b->largs, ds.tgv);
       }
-      checkDistributedEval<MMesh, fes1>(dscope, pUh);   // avant changeOperatorSimple (collectif)
+      if (checkDistributedEval<MMesh, fes1>(dscope, pUh))   // avant changeOperatorSimple (collectif)
+        continue;    // late functions transferred (c = c): the assembly again
       applyVarfSparams<MMesh, fes1>(B, ds);
       changeOperatorSimple(&B, &A);
       assembleWithoutOverlap<MMesh, fes1>(B, pUh,
@@ -786,6 +789,8 @@ namespace PETSc {
 
       if(B._A)
           B._A->setMatrix(nullptr);
+      break;
+     }
     }
 #if defined(WITH_bemtool) && defined(WITH_htool) && defined(PETSC_HAVE_HTOOL)
     else {

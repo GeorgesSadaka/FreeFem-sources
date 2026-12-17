@@ -63,6 +63,24 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
   distribute, fespace(DTh, ...), int2d(DTh)(...), the global plot (comm=, global=, byrank),
   Mat A = vPb(Udh, Udh), problem/solve on DTh are collective too.
 
+  Evaluation of a distributed FE function (on the local mesh of the rank):
+    a = T;  Vh1 b = u1;  T = a;   a component of a vector FE function
+                         ([u1, u2, p, T] of Wh, Vh1 a scalar fespace): as the formula a = 1.*T
+                         (on another Dmesh: the transfer of this component)
+    real v = a(0.3, 0.5);  T(0.3, 0.5)   evaluated on DTh.local of this rank,
+                         as a sequential FE function: a point outside the
+                         local mesh gives the value of the closest element
+                         (as in sequential); a profile on a line: weight by
+                         DTh.owned (or Udh.D) and sum with mpiAllReduce
+    real v = a;  cout << a;   refused (arbitrary current point)
+  Function on a previous mesh of its Dmesh (DTh = distribute(...), also
+  distribute(ThNew, pieces=true), since its last assignment): in a collective
+  operation on this Dmesh (int2d(DTh), varf -> Mat or rhs, convect in a varf,
+  formula Vh1 f = 2*c), it is transferred first, as c = c, then the operation
+  is done (the same functions on all the processes); a function of another
+  Dmesh is still refused. Elsewhere (u(x,y), u[]) it stays on its old mesh:
+  c = c to transfer it.
+
   Transfer between two distributed meshes:
     Dtransfer3 P = transferPlan(Udh1, Udh2); interpolateD(P, u1[], u2[]);
     or u2 = u1;   (DtransferS, DtransferL, Dtransfer2 for DmeshS, DmeshL, Dmesh2)

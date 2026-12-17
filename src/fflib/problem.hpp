@@ -1441,15 +1441,16 @@ void distributedExchangeDispatch(v_dfes<MMesh>* f, KN_<R>& xx) {
   g_distributedBackend->exchange(a);
 }
 
+// true: late functions of the Dmesh of f transferred (c = c), the assembly must be done again
 template<class MMesh, class v_fes>
-typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value >::type
-maybeDistributedEvalCheck(v_fes* const&, DistributedEvalScope&) {}
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedEvalCheck(v_fes* const&, DistributedEvalScope&) { return false; }
 
 template<class MMesh, class v_fes>
-typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
 maybeDistributedEvalCheck(v_fes* const& f, DistributedEvalScope& scope) {
   GFESpace<MMesh>* fes = *f;
-  scope.check(fes ? dist(*fes).DTh().comm : nullptr);
+  return scope.check(fes ? dist(*fes).DTh().comm : nullptr, fes ? &dist(*fes).DTh() : nullptr);
 }
 
 // solve/problem on a distributed fespace: the solver is PETSc (solver = petsc, the default),
@@ -1540,6 +1541,8 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
             continue;
         }
     }
+  KN<R> xx0;    // += on a distributed fespace: the vector before, if the assembly is done again (late functions)
+  if (IsDistributedFE<v_fes>::value && !zero && NbOfDF) { xx0.resize(xx.n); xx0 = xx; }
   if(zero && NbOfDF)
     xx=R();
   else if(!zero && NbOfDF && ret) {
@@ -1558,7 +1561,10 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
     else
       AssembleBC<R,MMesh,FESpaceT,FESpaceT>(stack,Vh.Th,Vh,Vh,false,0,&xx,0,l->largs,tgv);
   }
-  maybeDistributedEvalCheck<MMesh, v_fes>(pp, dscope);   // avant l'echange
+  if (maybeDistributedEvalCheck<MMesh, v_fes>(pp, dscope)) {   // avant l'echange
+    if (xx0.N()) xx = xx0;
+    return (*this)(stack);    // late functions transferred (c = c): the assembly again
+  }
   maybeDistributedExchange<MMesh, v_fes>(pp, xx);
   return SetAny<KN_<R> >(xx);
 }

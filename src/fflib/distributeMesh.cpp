@@ -444,16 +444,22 @@ void gatherPlotBuffers(const std::vector<char>& mine, int root, pcommworld comm,
 
 // Garde-fou de l'evaluation d'une fonction EF distribuee
 static int g_devalDepth = 0;           // scopes ouverts
+static int g_devalLateDepth = 0;       // scopes lateOnly ouverts (formules)
 static long g_devalFail = 0;           // refus depuis l'ouverture du scope externe
 static int g_devalStatus = DEVAL_OK;   // premier refus
 static double g_devalP[3] = {0., 0., 0.};
+static int g_devalRetry = 0;           // operations refaites (functions found late, then transferred)
+struct LateFE { void* fe; const void* DTh; void (*refresh)(void*); };
+static std::vector<LateFE> g_devalLate;   // the late functions noted, in the order of the evaluations
 
 const char* distributedEvalMessage(int status){
   switch (status) {
     case DEVAL_OUTSIDE:
       return "a distributed FE function is evaluated outside its local mesh (other mesh or other Dmesh): transfer it first, e.g. Vdh w = u;";
     case DEVAL_NOPOINT:
-      return "a distributed FE function cannot be evaluated at an arbitrary point (u(x,y,z), cout << u, real a = u)";
+      return "a distributed FE function cannot be evaluated at an arbitrary point (real a = u, cout << u; u(x,y,z): on the local mesh)";
+    case DEVAL_LATE:
+      return "a distributed FE function is on a previous mesh of its Dmesh: transfer it first, e.g. u = u;";
     default:
       return "distributed FE function: evaluation refused";
   }
@@ -474,23 +480,69 @@ void distributedEvalFailure(int status, double x, double y, double z){
 
 bool distributedEvalDeferred(){ return g_devalDepth > 0; }
 
-DistributedEvalScope::DistributedEvalScope(bool active) : act(active), nFail0(g_devalFail){
-  if (act) ++g_devalDepth;
+bool distributedEvalMarkLate(void* fe, const void* DTh, void (*refresh)(void*)){
+  if (g_devalDepth == 0 && g_devalLateDepth == 0) return false;
+  for (const LateFE& l : g_devalLate) if (l.fe == fe) return true;
+  g_devalLate.push_back(LateFE{fe, DTh, refresh});
+  return true;
+}
+
+DistributedEvalScope::DistributedEvalScope(bool active, bool late)
+  : act(active), lateOnly(late), nFail0(g_devalFail), nLate0(g_devalLate.size()){
+  if (act) { if (lateOnly) ++g_devalLateDepth; else ++g_devalDepth; }
 }
 
 DistributedEvalScope::~DistributedEvalScope(){
-  if (act && --g_devalDepth == 0) { g_devalFail = 0; g_devalStatus = DEVAL_OK; }
+  if (!act) return;
+  if (lateOnly) --g_devalLateDepth;
+  else if (--g_devalDepth == 0) { g_devalFail = 0; g_devalStatus = DEVAL_OK; }
+  if (g_devalLate.size() > nLate0) g_devalLate.resize(nLate0);
+  if (g_devalDepth == 0 && g_devalLateDepth == 0) { g_devalRetry = 0; g_devalLate.clear(); }
 }
 
-void DistributedEvalScope::check(pcommworld comm){
-  if (!act) return;
+// the late functions noted since nLate0: those of the Dmesh DTh transferred (c = c) in the order of the evaluations
+// (the same on all the processes: the same operation); false if one is of another Dmesh (refused)
+static bool transferLate(size_t nLate0, const void* DTh, pcommworld comm){
+  std::vector<LateFE> late(g_devalLate.begin() + nLate0, g_devalLate.end());
+  g_devalLate.resize(nLate0);
+  const int n = late.size();
+  int other = 0;
+  for (const LateFE& l : late) if (!DTh || l.DTh != DTh) other = 1;
+  if (agreeOnStatus(other, comm)) return false;
+  if (agreeOnStatus(n, comm) != -agreeOnStatus(-n, comm))
+    distributedError(comm, "distributed FE functions on a previous mesh of their Dmesh, not the same on all the processes: transfer them first, e.g. u = u;");
+  if (++g_devalRetry > 4) distributedError(comm, "distributed FE functions on a previous mesh of their Dmesh: transfer them first, e.g. u = u;");
+  for (const LateFE& l : late) l.refresh(l.fe);
+  return true;
+}
+
+bool DistributedEvalScope::check(pcommworld comm, const void* DTh){
+  if (!act) return false;
   int local = (g_devalFail > nFail0) ? g_devalStatus : DEVAL_OK;
+  if (local == DEVAL_OK && g_devalLate.size() > nLate0) local = DEVAL_LATE;
   int global = agreeOnStatus(local, comm);   // MPI_MAX
-  if (global == DEVAL_OK) return;
+  if (global == DEVAL_OK) return false;
+  if (global == DEVAL_LATE) {
+    if (transferLate(nLate0, DTh, comm)) { g_devalFail = nFail0; return true; }
+    local = (g_devalLate.size() > nLate0 || local == DEVAL_LATE) ? DEVAL_OUTSIDE : local;
+    global = DEVAL_OUTSIDE;
+  }
   if (local != DEVAL_OK)
     cerr << "[rank " << mpirank << "] " << distributedEvalMessage(local) << " (first point "
          << g_devalP[0] << ", " << g_devalP[1] << ", " << g_devalP[2] << ")" << endl;
   ExecError(distributedEvalMessage(global));
+  return false;
+}
+
+bool DistributedEvalScope::checkLate(pcommworld comm, const void* DTh){
+  if (!act || g_devalLate.size() == nLate0) return false;   // nothing late: no communication
+  for (size_t i = nLate0; i < g_devalLate.size(); ++i)
+    if (g_devalLate[i].DTh != DTh) {   // a late function of another Dmesh: refused (immediate, as before)
+      g_devalLate.resize(nLate0);
+      cerr << "[rank " << mpirank << "] " << distributedEvalMessage(DEVAL_OUTSIDE) << endl;
+      ExecError(distributedEvalMessage(DEVAL_OUTSIDE));
+    }
+  return transferLate(nLate0, DTh, comm);
 }
 
 

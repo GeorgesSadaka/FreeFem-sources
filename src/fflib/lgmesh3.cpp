@@ -1786,6 +1786,16 @@ E_set_fev3<K,v_fes>::E_set_fev3(const E_Array * a,Expression pp)
    }
 
 
+// the communicator and the Dmesh of a distributed fespace (nullptr otherwise): the late functions of a formula
+template<class v_fes> struct DistFormulaInfo {
+  template<class FES> static pcommworld comm(const FES &) { return nullptr; }
+  template<class FES> static const void *DTh(const FES &) { return nullptr; }
+};
+template<class Mesh> struct DistFormulaInfo< v_dfes<Mesh> > {
+  static pcommworld comm(const GFESpace<Mesh> &Vh) { return dist(Vh).DTh( ).comm; }
+  static const void *DTh(const GFESpace<Mesh> &Vh) { return &dist(Vh).DTh( ); }
+};
+
 template<class K,class v_fes>   
 AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
 {  
@@ -1795,6 +1805,9 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
   FEbase<K,v_fes> & fe(**pp);
   const FESpace *pVho = fe.Vh;
   const FESpace & Vh(*fe.newVh());
+  // a formula on a distributed fespace: a function of the formula still on the previous mesh of this Dmesh is
+  // transferred (c = c) and the formula evaluated again; no communication if there is none
+  DistributedEvalScope lateScope(IsDistributedFE<v_fes>::value, true);
  // KN<K> gg(Vh.MaximalNbOfDF()); 
   
   const  Mesh & Th(Vh.Th); 
@@ -1900,6 +1913,12 @@ AnyType E_set_fev3<K,v_fes>::operator()(Stack s)  const
     if (copt) delete [] copt;
     *mps = mp;
     throw;
+  }
+  if (lateScope.checkLate(DistFormulaInfo<v_fes>::comm(Vh), DistFormulaInfo<v_fes>::DTh(Vh))) {
+    delete y;
+    if (copt) delete [] copt;
+    *mps = mp;
+    return (*this)(s);    // the late functions transferred: the formula again
   }
   if(change) fe = y;// change the array pointeur
   else {
@@ -2425,6 +2444,30 @@ pmesh2 pVh2d_Th(pfes2d * p)
 { throwassert(p && *p);
     FESpace2 *fes=**p; ;  return &fes->Th ;}
 
+// u(x, y[, z]) of a distributed FE function (the operators "(" below): evaluated on the local mesh of this process as
+// a sequential FE function (a point outside the local mesh: the closest element, as in sequential); the other
+// evaluations at an arbitrary point stay refused (real a = u, cout << u)
+static int g_dPointEval = 0;
+struct DPointEvalGuard {
+  bool on;
+  explicit DPointEvalGuard(bool b) : on(b) { if (on) ++g_dPointEval; }
+  ~DPointEvalGuard( ) { if (on) --g_dPointEval; }
+};
+
+// a distributed FE function still on the previous mesh of its Dmesh variable, met in a collective operation
+// (int(DTh), varf -> Mat or rhs, formula on DTh): noted (distributedEvalMarkLate), the operation transfers it (c = c)
+// and is done again
+template<class v_fes, class K> struct LateDistributedFE { static bool mark(FEbase<K, v_fes> &) { return false; } };
+template<class Mesh, class K> struct LateDistributedFE<v_dfes<Mesh>, K> {
+  static void refresh(void *p) { refreshFEDistributed<Mesh, K>((FEbase<K, v_dfes<Mesh> > *)p); }
+  static bool mark(FEbase<K, v_dfes<Mesh> > &fe) {
+    v_dfes<Mesh> *f = *fe.pVh;
+    GFESpace<Mesh> *cur = *f;
+    if (!cur || !fe.Vh || cur == (GFESpace<Mesh> *)fe.Vh) return false;
+    return distributedEvalMarkLate(&fe, *f->ppDTh, refresh);
+  }
+};
+
 template<class R>
 static AnyType refuseDistributedEval(MeshPoint &mp, int status) {
   const R3 P = mp.P;
@@ -2457,6 +2500,8 @@ AnyType pf3r2R(Stack s,const AnyType &a)
     }
   }
   
+  if (LateDistributedFE<v_fes, R>::mark(fe)) return SetAny<R>(R());// late: transferred by the operation
+  
   const FESpace & Vh(*fe.Vh);
   const Mesh & Th(Vh.Th);
   MeshPoint & mp = *MeshPointStack(s);
@@ -2470,7 +2515,7 @@ AnyType pf3r2R(Stack s,const AnyType &a)
      K=mp.T3;
      PHat=mp.PHat;
    }
-  else if (IsDistributedFE<v_fes>::value && !mp.T)
+  else if (IsDistributedFE<v_fes>::value && !mp.T && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_NOPOINT);
   else if ( mp.other.Th3 
             && (mp.other.Th3 == &Th)
@@ -2485,7 +2530,7 @@ AnyType pf3r2R(Stack s,const AnyType &a)
     K=Th.Find(mp.P,PHat,outside);
     mp.other.set(Th,mp.P,PHat,*K,0,outside);
   }
-  if (IsDistributedFE<v_fes>::value && outside)
+  if (IsDistributedFE<v_fes>::value && outside && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_OUTSIDE);
   if(verbosity>1000)
     {
@@ -2562,6 +2607,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
   FEbase<R,v_fes> & fe( *ppfe.first);
   int componante=ppfe.second;
   if ( !fe.x()) return   SetAny<R>(0.0);
+  if (LateDistributedFE<v_fes, R>::mark(fe)) return SetAny<R>(R());// late: transferred by the operation
   const FESpace & Vh(*fe.Vh);
   const Mesh & Th(Vh.Th);
   MeshPoint & mp = *MeshPointStack(s);
@@ -2576,7 +2622,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
      PHat.x = mp.PHat.x;
      PHat.y = mp.PHat.y;
    }
-  else if (IsDistributedFE<v_fes>::value && !mp.T)
+  else if (IsDistributedFE<v_fes>::value && !mp.T && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_NOPOINT);
   else if (mp.other.ThS
             && (mp.other.ThS == &Th)
@@ -2592,7 +2638,7 @@ AnyType pfSr2R(Stack s,const AnyType &a)
     K=Th.Find(mp.P,PHat,outside);
     mp.other.set(Th,mp.P,PHat,*K,0,outside);
   }
-  if (IsDistributedFE<v_fes>::value && outside)
+  if (IsDistributedFE<v_fes>::value && outside && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_OUTSIDE);
   if(verbosity>1000)
     {
@@ -2641,6 +2687,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
   FEbase<R,v_fes> & fe( *ppfe.first);
   int componante=ppfe.second;
   if ( !fe.x()) return   SetAny<R>(0.0);
+  if (LateDistributedFE<v_fes, R>::mark(fe)) return SetAny<R>(R());// late: transferred by the operation
   const FESpace & Vh(*fe.Vh);
   const Mesh & Th(Vh.Th);
   MeshPoint & mp = *MeshPointStack(s);
@@ -2655,7 +2702,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
      PHat.x = mp.PHat.x;
      PHat.y = mp.PHat.y;
    }
-  else if (IsDistributedFE<v_fes>::value && !mp.T)
+  else if (IsDistributedFE<v_fes>::value && !mp.T && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_NOPOINT);
   else if (mp.other.d == 2 && mp.other.T2
             && (mp.other.Th2 == &Th)
@@ -2672,7 +2719,7 @@ AnyType pf2r2R(Stack s,const AnyType &a)
     K=Th.Find(P2,PHat,outside);
     mp.other.set(Th,P2,PHat,*K,0,outside);
   }
-  if (IsDistributedFE<v_fes>::value && outside)
+  if (IsDistributedFE<v_fes>::value && outside && !g_dPointEval)
     return refuseDistributedEval<R>(mp, DEVAL_OUTSIDE);
   if(verbosity>1000)
     {
@@ -2725,6 +2772,8 @@ AnyType pfLr2R(Stack s,const AnyType &a)
         }
     }
     
+    if (LateDistributedFE<v_fes, R>::mark(fe)) return SetAny<R>(R());// late: transferred by the operation
+    
     const FESpace & Vh(*fe.Vh);
     const Mesh & Th(Vh.Th);
     MeshPoint & mp = *MeshPointStack(s);
@@ -2738,7 +2787,7 @@ AnyType pfLr2R(Stack s,const AnyType &a)
         K=mp.TL;
         PHat.x = mp.PHat.x;
     }
-    else if (IsDistributedFE<v_fes>::value && !mp.T)
+    else if (IsDistributedFE<v_fes>::value && !mp.T && !g_dPointEval)
       return refuseDistributedEval<R>(mp, DEVAL_NOPOINT);
     else if (mp.other.ThL
              && (mp.other.ThL == &Th)
@@ -2753,7 +2802,7 @@ AnyType pfLr2R(Stack s,const AnyType &a)
         K=Th.Find(mp.P,PHat,outside);
         mp.other.set(Th,mp.P,PHat,*K,0,outside);
     }
-    if (IsDistributedFE<v_fes>::value && outside)
+    if (IsDistributedFE<v_fes>::value && outside && !g_dPointEval)
       return refuseDistributedEval<R>(mp, DEVAL_OUTSIDE);
     if(verbosity>1000)
     {
@@ -2836,6 +2885,7 @@ class Op4_pf32K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { pu
 	R yy(GetAny<R>((*c)(s)));
 	R zz(GetAny<R>((*d)(s)));
 	MeshPoint & mp = *MeshPointStack(s),mps=mp;
+	DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
 	mp.set(xx,yy,zz);
 	AnyType ret = pf3r2R<K,0,v_fes>(s,(*a)(s));
 	mp=mps;
@@ -2859,6 +2909,7 @@ class Op4_pfS2K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { pu
     R yy(GetAny<R>((*c)(s)));
     R zz(GetAny<R>((*d)(s)));
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pfSr2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2883,6 +2934,7 @@ class Op4_pfL2K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { pu
     R yy(GetAny<R>((*c)(s)));
     R zz(GetAny<R>((*d)(s)));
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pfLr2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2906,6 +2958,7 @@ class Op4_pf2d2K : public quad_function<pair<FEbase<K,v_fes> *,int>,R,R,R,K> { p
     R yy(GetAny<R>((*c)(s)));
     R zz(GetAny<R>((*d)(s)));
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2928,6 +2981,7 @@ class Op3_pfL2K : public ternary_function<pair<FEbase<K,v_fes> *,int>,R,R,K> { p
     R yy(GetAny<R>((*c)(s)));
     R zz=R();
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pfLr2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2951,6 +3005,7 @@ class Op3_pf2d2K : public ternary_function<pair<FEbase<K,v_fes> *,int>,R,R,K> { 
     R yy(GetAny<R>((*c)(s)));
     R zz=R();
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2973,6 +3028,7 @@ class Op2_pfL2K : public mybinary_function<pair<FEbase<K,v_fes> *,int>,R,K> { pu
     R yy=R();
     R zz=R();
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pfLr2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -2996,6 +3052,7 @@ class Op2_pf2d2K : public mybinary_function<pair<FEbase<K,v_fes> *,int>,R,K> { p
     R yy=R();
     R zz=R();
     MeshPoint & mp = *MeshPointStack(s),mps=mp;
+    DPointEvalGuard pointEval(IsDistributedFE<v_fes>::value);// u(x,y,z): on the local mesh
     mp.set(xx,yy,zz);
     AnyType ret = pf2r2R<K,0,v_fes>(s,(*a)(s));
     mp=mps;
@@ -3696,6 +3753,21 @@ void init_lgmesh3() {
   Add<pdfLc>("[]",".",new OneOperator1<KN<Complex> *,pdfLc>(pf3r2vect<Complex,v_dfesL>));
   Add<pdf2r>("[]",".",new OneOperator1<KN<double> *,pdf2r>(pf3r2vect<R,v_dfes2>));    // distributed 2D mesh
   Add<pdf2c>("[]",".",new OneOperator1<KN<Complex> *,pdf2c>(pf3r2vect<Complex,v_dfes2>));
+  // u(x, y[, z]) of a distributed FE function: on the local mesh of this process (DPointEvalGuard)
+  Add<pdf3r>("(","",new OneQuadOperator<Op4_pf32K<R,v_dfes3>,Op4_pf32K<R,v_dfes3>::Op> );
+  Add<pdf3c>("(","",new OneQuadOperator<Op4_pf32K<Complex,v_dfes3>,Op4_pf32K<Complex,v_dfes3>::Op> );
+  Add<pdfSr>("(","",new OneQuadOperator<Op4_pfS2K<R,v_dfesS>,Op4_pfS2K<R,v_dfesS>::Op> );
+  Add<pdfSc>("(","",new OneQuadOperator<Op4_pfS2K<Complex,v_dfesS>,Op4_pfS2K<Complex,v_dfesS>::Op> );
+  Add<pdfLr>("(","",new OneQuadOperator<Op4_pfL2K<R,v_dfesL>,Op4_pfL2K<R,v_dfesL>::Op> );
+  Add<pdfLc>("(","",new OneQuadOperator<Op4_pfL2K<Complex,v_dfesL>,Op4_pfL2K<Complex,v_dfesL>::Op> );
+  Add<pdfLr>("(","",new OneTernaryOperator<Op3_pfL2K<R,v_dfesL>,Op3_pfL2K<R,v_dfesL>::Op> );
+  Add<pdfLc>("(","",new OneTernaryOperator<Op3_pfL2K<Complex,v_dfesL>,Op3_pfL2K<Complex,v_dfesL>::Op> );
+  Add<pdfLr>("(","",new OneBinaryOperatorCode<Op2_pfL2K<R,v_dfesL>,Op2_pfL2K<R,v_dfesL>::Op> );
+  Add<pdfLc>("(","",new OneBinaryOperatorCode<Op2_pfL2K<Complex,v_dfesL>,Op2_pfL2K<Complex,v_dfesL>::Op> );
+  Add<pdf2r>("(","",new OneQuadOperator<Op4_pf2d2K<R,v_dfes2>,Op4_pf2d2K<R,v_dfes2>::Op> );
+  Add<pdf2c>("(","",new OneQuadOperator<Op4_pf2d2K<Complex,v_dfes2>,Op4_pf2d2K<Complex,v_dfes2>::Op> );
+  Add<pdf2r>("(","",new OneTernaryOperator<Op3_pf2d2K<R,v_dfes2>,Op3_pf2d2K<R,v_dfes2>::Op> );
+  Add<pdf2c>("(","",new OneTernaryOperator<Op3_pf2d2K<Complex,v_dfes2>,Op3_pf2d2K<Complex,v_dfes2>::Op> );
 
   //3D volume
   TheOperators->Add("<-", new OneOperator2_<pmesh3*,pmesh3*,string* >(&initMesh));

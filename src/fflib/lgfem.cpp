@@ -3433,17 +3433,19 @@ AnyType IntFunction< R >::operator( )(Stack stack) const {
   *MeshPointStack(stack) = mp;
   if (di->DTh) {
     pcommworld comm = nullptr;
+    const void *D = nullptr;    // the Dmesh of the integral (its late functions: transferred, the integral again)
     if (di->d == 3 && di->dHat == 3)
-      comm = (**GetAny< const DistributedMesh<Mesh3> **>((*di->DTh)(stack))).comm;
+      { D = *GetAny< const DistributedMesh<Mesh3> **>((*di->DTh)(stack)); comm = ((const DistributedMesh<Mesh3> *)D)->comm; }
     else if (di->d == 3 && di->dHat == 2)
-      comm = (**GetAny< const DistributedMesh<MeshS> **>((*di->DTh)(stack))).comm;
+      { D = *GetAny< const DistributedMesh<MeshS> **>((*di->DTh)(stack)); comm = ((const DistributedMesh<MeshS> *)D)->comm; }
     else if (di->d == 3 && di->dHat == 1)
-      comm = (**GetAny< const DistributedMesh<MeshL> **>((*di->DTh)(stack))).comm;
+      { D = *GetAny< const DistributedMesh<MeshL> **>((*di->DTh)(stack)); comm = ((const DistributedMesh<MeshL> *)D)->comm; }
     else if (di->d == 2)    // distributed 2D mesh
-      comm = (**GetAny< const DistributedMesh<Mesh2> **>((*di->DTh)(stack))).comm;
+      { D = *GetAny< const DistributedMesh<Mesh2> **>((*di->DTh)(stack)); comm = ((const DistributedMesh<Mesh2> *)D)->comm; }
     else
       ffassert(0);
-    dscope.check(comm);   // avant la reduction : tous les rangs levent l'erreur ensemble
+    if (dscope.check(comm, D))   // avant la reduction : tous les rangs levent l'erreur ensemble
+      return (*this)(stack);     // late functions transferred (c = c): the integral again
     r = distributedReduce<R>(comm, r);
   }
 

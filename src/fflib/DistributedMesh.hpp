@@ -197,6 +197,13 @@ void registerTransferInterpolateOps();
 template<class Mesh, class R>
 Expression newAssignFEDistributed(Expression dst, Expression src);
 
+// c = c (transferInterpolate.cpp): a distributed FE function on the previous mesh of its Dmesh variable transferred to
+// the current one, nothing if it is up to date. Collective.
+template<class R, class v_fes> class FEbase;
+template<class Mesh> class v_dfes;
+template<class Mesh, class R>
+void refreshFEDistributed(FEbase<R, v_dfes<Mesh>>* fe);
+
 // Local block of the interpolation matrix from srcVh to dstVh (two distributed fespaces on the same communicator),
 // as built by transferPlan + interpolateMat: rows = the local dof of dstVh, columns = colGlobal.n local columns,
 // colGlobal[c] = the global number (in srcNumbering) of column c; srcNumbering = the global numbering of the
@@ -318,7 +325,8 @@ enum FFDistHookId {
   FFH_newAssignFEDistributed = FFH_registerTransferInterpolateOps + 4, // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
   FFH_interpolationMatrixD = FFH_newAssignFEDistributed + 8,          // + ffDistMeshIndex<Mesh>()
   FFH_gatherPiecesCover = FFH_interpolationMatrixD + 4,              // + ffDistMeshIndex<Mesh>()
-  FFH_N = FFH_gatherPiecesCover + 4
+  FFH_refreshFEDistributed = FFH_gatherPiecesCover + 4,              // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
+  FFH_N = FFH_refreshFEDistributed + 8
 };
 static_assert(FFH_N <= FF_DIST_HOOKS_MAX, "FF_DIST_HOOKS_MAX too small");
 

@@ -318,8 +318,9 @@ template<class Mesh> struct IsDistributedFE< v_dfes<Mesh> > { static const bool 
 
 enum DistributedEvalStatus {
   DEVAL_OK = 0,
-  DEVAL_OUTSIDE = 1,  // point hors du maillage local de la fonction
-  DEVAL_NOPOINT = 2   // point arbitraire : u(x,y,z), cout << u, real a = u
+  DEVAL_LATE = 1,     // fonction en retard (Dmesh change depuis son affectation) : transferee puis operation refaite
+  DEVAL_OUTSIDE = 2,  // point hors du maillage local de la fonction
+  DEVAL_NOPOINT = 3   // point arbitraire : cout << u, real a = u (u(x,y,z) : sur le maillage local)
 };
 const char* distributedEvalMessage(int status);
 
@@ -328,17 +329,29 @@ const char* distributedEvalMessage(int status);
 void distributedEvalFailure(int status, double x, double y, double z);
 bool distributedEvalDeferred();   // vrai a l'interieur d'un DistributedEvalScope
 
+// A distributed FE function still on the previous mesh of its Dmesh variable (late: DTh = distribute(...) since its
+// last assignment), met in a collective operation (inside a DistributedEvalScope): noted with the current Dmesh of its
+// variable and its transfer (c = c), the evaluation gives 0; true if noted (false outside a scope: evaluated as before)
+bool distributedEvalMarkLate(void* fe, const void* DTh, void (*refresh)(void*));
+
 // Ouvert autour d'une operation collective (int3d(DTh), varf -> Mat ou rhs) :
 // les refus sont differes, puis rendus collectifs par check().
+// lateOnly (formula on a distributed fespace, not collective): only the late functions are noted, the other refusals
+// stay immediate; checkLate() is collective only if late functions were noted.
 class DistributedEvalScope {
  public:
-  explicit DistributedEvalScope(bool active = true);
+  explicit DistributedEvalScope(bool active = true, bool lateOnly = false);
   ~DistributedEvalScope();        // pas de MPI : peut etre appele pendant une exception
   bool active() const { return act; }
-  void check(pcommworld comm);    // collectif : ExecError sur tous les rangs
+  // collectif : ExecError sur tous les rangs ; DTh: the Dmesh of the operation: the late functions of this Dmesh
+  // variable are transferred (c = c, in the same order on all the processes) and true is returned: the caller does the
+  // operation again; the late functions of another Dmesh are refused
+  bool check(pcommworld comm, const void* DTh = nullptr);
+  bool checkLate(pcommworld comm, const void* DTh);   // lateOnly: true: transferred, the formula again
  private:
-  bool act;
+  bool act, lateOnly;
   long nFail0;
+  size_t nLate0;
   DistributedEvalScope(const DistributedEvalScope &);
   void operator=(const DistributedEvalScope &);
 };
