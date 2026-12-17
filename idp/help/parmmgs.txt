@@ -34,8 +34,9 @@ parmmgs(Th, u [, v, ...], ...) : parallel adaptation of a DISTRIBUTED
   On a distributed mesh (DmeshS, overlap >= 1, see help("distribute")):
     DTh = parmmgs(DTh, u, ...) or DTh = parmmgs(DTh, metric=h[], ...)
   the owned triangles of the local mesh of DTh adapted (owned= and comm=
-  given by DTh), the pieces gathered on process 0, glued and distributed
-  again with the same overlap (the partition: the rebalancing above);
+  given by DTh), the overlap of the new mesh built by the neighbours (no
+  global mesh, as distribute(..., pieces=true)), the same overlap (the
+  partition: the rebalancing above);
   u, h: functions on DTh (fespace Ph(DTh, P1); Ph h = ...); then u = u
   transfers a function on the new mesh; periodic= not available.
   angle=1 keeps the corners of a planar domain (angle=0: they can move).
