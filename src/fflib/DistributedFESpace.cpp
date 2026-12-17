@@ -122,6 +122,72 @@ KN<long> buildLoc2globDof(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& 
 }
 }
 
+// P1 function u (one value per vertex of the mesh of K) at the point PHat of the reference element of K
+template<class Mesh>
+static double p1ValueAt(const Mesh& Th, const typename Mesh::Element& K, const typename Mesh::Element::RdHat& PHat,
+                        const KN<double>& u) {
+    const int dHat = Mesh::Element::RdHat::d;
+    double l0 = 1.0, s = 0.0;
+    for (int j = 0; j < dHat; ++j) { l0 -= PHat[j]; s += PHat[j] * u[Th(K[j + 1])]; }
+    return s + l0 * u[Th(K[0])];
+}
+
+template<class Mesh>
+bool nodalFESpace(const GFESpace<Mesh>& Vh) {
+    typedef typename Mesh::Element::RdHat RdHat;
+    if (Vh.NbOfElements == 0) return true;
+    InterpolationMatrix<RdHat> ipmat(Vh);
+    typename GFESpace<Mesh>::FElement K = Vh[0];
+    ipmat.set(K);
+    KN<int> nrow(K.NbDoF());
+    nrow = 0;
+    for (int i = 0; i < ipmat.ncoef; ++i) {
+        if (ipmat.coef[i] != 1.0) return false;
+        ++nrow[ipmat.dofe[i]];
+    }
+    for (int l = 0; l < K.NbDoF(); ++l) if (nrow[l] != 1) return false;
+    return true;
+}
+
+template<class Mesh>
+KN<double> distributedPoU(const DistributedMesh<Mesh>& D, const GFESpace<Mesh>& Vh) {
+    typedef typename Mesh::Element::RdHat RdHat;
+    KN<double> chi = interpolatePoU(D, Vh);
+    if (nodalFESpace(Vh)) return chi;
+    const Mesh& Th = Vh.Th;
+    const KN<double>& pou = D.partitionOfUnity;
+    ffassert(pou.N() == Th.nv);
+    InterpolationMatrix<RdHat> ipmat(Vh);
+    KN<double> chiP(ipmat.np);
+    std::vector<double> sumc, mincoef, suma, wsum;
+    std::vector<char> done(Vh.NbOfDF, 0);
+    for (int k = 0; k < Vh.NbOfElements; ++k) {
+        typename GFESpace<Mesh>::FElement K = Vh[k];
+        const int nl = K.NbDoF();
+        bool todo = false;
+        for (int l = 0; l < nl; ++l) if (!done[K(l)]) { todo = true; break; }
+        if (!todo) continue;
+        ipmat.set(K);
+        for (int p = 0; p < ipmat.np; ++p) chiP[p] = p1ValueAt(Th, Th[k], ipmat.P[p], pou);
+        sumc.assign(nl, 0.0); mincoef.assign(nl, 0.0); suma.assign(nl, 0.0); wsum.assign(nl, 0.0);
+        for (int i = 0; i < ipmat.ncoef; ++i) {
+            const int l = ipmat.dofe[i];
+            const double c = ipmat.coef[i];
+            sumc[l] += c; mincoef[l] = std::min(mincoef[l], c);
+            suma[l] += std::abs(c); wsum[l] += std::abs(c) * chiP[ipmat.p[i]];
+        }
+        for (int l = 0; l < nl; ++l) {
+            const int d = K(l);
+            if (done[d]) continue;
+            done[d] = 1;
+            // a convex combination of point values keeps the interpolated value
+            const bool convex = (mincoef[l] >= 0.0 && std::abs(sumc[l] - 1.0) <= 1e-10);
+            if (!convex && suma[l] > 0.0) chi[d] = wsum[l] / suma[l];
+        }
+    }
+    return chi;
+}
+
 // buildDistributedDofData() needed for the constructor
 template<class Mesh>
 void DGFESpace<Mesh>::buildDistributedDofData(){
@@ -139,7 +205,7 @@ void DGFESpace<Mesh>::buildDistributedDofData(){
         for (int d = 0; d < this->NbOfDF; ++d) Ddof[d] = 1.0 / Ddof[d];
     }
     else {
-        Ddof = interpolatePoU(D, *this);
+        Ddof = distributedPoU(D, *this);
     }
 
     if (collective){ 
@@ -224,3 +290,11 @@ template class DGFESpace<Mesh2>;
 template const DGFESpace<Mesh2>& dist(const GFESpace<Mesh2>& Vh);
 template GFESpace<Mesh2>* newDistributedFESpace(const DistributedMesh<Mesh2>& DTh, const GTypeOfFE<Mesh2>& tfe, int nbequibe, int* equibe);
 
+template KN<double> distributedPoU<Mesh3>(const DistributedMesh<Mesh3>&, const GFESpace<Mesh3>&);
+template bool nodalFESpace<Mesh3>(const GFESpace<Mesh3>&);
+template KN<double> distributedPoU<MeshS>(const DistributedMesh<MeshS>&, const GFESpace<MeshS>&);
+template bool nodalFESpace<MeshS>(const GFESpace<MeshS>&);
+template KN<double> distributedPoU<MeshL>(const DistributedMesh<MeshL>&, const GFESpace<MeshL>&);
+template bool nodalFESpace<MeshL>(const GFESpace<MeshL>&);
+template KN<double> distributedPoU<Mesh2>(const DistributedMesh<Mesh2>&, const GFESpace<Mesh2>&);
+template bool nodalFESpace<Mesh2>(const GFESpace<Mesh2>&);

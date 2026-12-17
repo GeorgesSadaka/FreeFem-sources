@@ -153,6 +153,17 @@ KN<int> n2oFromSplit(const Mesh& parent, const Mesh& sub, const KN<int>& splitMa
 
 template<class Mesh>
 KN<double> interpolatePoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Uh_target);
+// Partition of unity on the dof of Vh (a fespace on DTh.LocalMesh): interpolatePoU for the dof whose interpolation
+// is a convex combination of point values (Lagrange-like dof: nonnegative coefficients of sum 1, kept unchanged);
+// for the other dof (moments of H(div) / H(curl) elements: fluxes, circulations, derivatives) the mean of the P1
+// partition of unity at the interpolation points of the dof, weighted by |coefficient| (DistributedFESpace.cpp)
+template<class Mesh>
+KN<double> distributedPoU(const DistributedMesh<Mesh>& DTh, const GFESpace<Mesh>& Vh);
+
+// true if every dof of Vh is a point value (one interpolation coefficient, equal to 1): the interpolation of a
+// source whose basis functions sum to 1 is then normalized by the interpolation of the weights (transferPlan)
+template<class Mesh>
+bool nodalFESpace(const GFESpace<Mesh>& Vh);
 
 template<class Mesh>
 KN<long> restrictDOFPartial(const GFESpace<Mesh>& Wh, const GFESpace<Mesh>& Vhi, const KN<int>& n2o);

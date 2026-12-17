@@ -956,6 +956,13 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
 
     KN<bool> fait(dstVh.NbOfDF); fait = false;
 
+    // Lagrange source and destination: cover = interpolation of the weights (the source basis functions sum to 1).
+    // Otherwise (moments: H(div), H(curl) ...) the basis functions do not sum to 1: cover = mean over the rows of
+    // the dof, weighted by |coefficient|, of the weight of each found point (mean over the source dof used there,
+    // weighted by |basis function|), 0 for a point not found; exactly 1 when every point is found with weights 1
+    const bool nodal = nodalFESpace(dstVh) && nodalFESpace(srcVh);
+    std::vector<double> rowAbs, rowCov;
+
     for (int it = 0; it < dstVh.Th.nt; ++it) {
         FElement KU = dstVh[it];
 
@@ -976,29 +983,38 @@ static void buildFragmentOperators(const GFESpace<Mesh>& dstVh, const GFESpace<M
                 tfeSrc->FB(whatd, *frags[j], (*frags[j])[k], xh[p], fb);
             }
         }
+        if (!nodal) { rowAbs.assign(KU.NbDoF(), 0.0); rowCov.assign(KU.NbDoF(), 0.0); }
 
         for (int i = 0; i < ipmat.ncoef; ++i) {
             const int dfu = KU(ipmat.dofe[i]);
             if (fait[dfu]) continue;
             const int p = ipmat.p[i];
-            if (!found[p]) continue;                 // remplace le test intV[p] (inside)
             const int jU = ipmat.comp[i];
             const int jV = iU2V ? iU2V[jU] : jU;
             if (jV < 0 || jV >= NVh) continue;
             const double aipj = ipmat.coef[i];
+            if (!nodal) rowAbs[ipmat.dofe[i]] += std::abs(aipj);
+            if (!found[p]) continue;                 // remplace le test intV[p] (inside)
             const int j = jf[p], k = kf[p];
             FElement KV = (*fragVh[j])[k];
             KNMK_<double> fb(v + p*sfb1, nbdfVK, NVh, last_operatortype);
             KN_<double> fbj(fb('.', jV, op));
+            double sa = 0.0, sw = 0.0;
             for (int idfv = 0; idfv < nbdfVK; ++idfv)
                 if (std::abs(fbj[idfv]) > eps) {
+                    const double w = wFrag[j] ? wFrag[j][KV(idfv)] : 1.0;
+                    sa += std::abs(fbj[idfv]); sw += std::abs(fbj[idfv]) * w;
                     const double c = fbj[idfv] * aipj;
                     if (std::abs(c) > eps) {
                         stage.push_back({ipmat.dofe[i], colOffset[j] + KV(idfv), c});
-                        cover[dfu] += c * (wFrag[j] ? wFrag[j][KV(idfv)] : 1.0);
+                        if (nodal) cover[dfu] += c * w;
                     }
                 }
+            if (!nodal) rowCov[ipmat.dofe[i]] += std::abs(aipj) * (sa > 0.0 ? sw / sa : 1.0);
         }
+        if (!nodal)
+            for (int l = 0; l < KU.NbDoF(); ++l)
+                if (!fait[KU(l)] && rowAbs[l] > 0.0) cover[KU(l)] = rowCov[l] / rowAbs[l];
 
         // vidage du tampon : tri par comptage STABLE sur le DDL local, puis
         // une ligne CSR par DDL local touche (l'ordre interne de la ligne est conserve)
@@ -1145,7 +1161,7 @@ static TransferPlan<Mesh>* buildTransferPlan(const DistributedMesh<Mesh>& Dsrc, 
 
     const int nproc = commSize(Dsrc.comm);
     if (nproc == 1) {
-        P->chi = interpolatePoU(Dsrc, srcVh);
+        P->chi = distributedPoU(Dsrc, srcVh);
         std::vector<Mesh*> one1(1, const_cast<Mesh*>(&srcVh.Th));
         std::vector<KN<double>> mask1(1);
         mask1[0].resize(srcVh.NbOfDF); mask1[0] = P->chi;
