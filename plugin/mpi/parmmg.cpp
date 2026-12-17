@@ -1529,7 +1529,8 @@ class parmmgs_ff : public OneOperator {
   E_F0 *code(const basicAC_F0 &args) const { return new parmmgs_Op(args, t[0]->CastTo(args[0])); }
 };
 // DTh = parmmgs(DTh, u, ...): DTh a DmeshS (overlap >= 1), the owned triangles of its local mesh adapted, the result
-// distributed again with the same overlap (the partition: the rebalancing of parmmgs)
+// distributed again with the same overlap (the partition: the rebalancing of parmmgs; the overlap built by the
+// neighbours from the pieces, buildDistributedMeshFromPieces: no global mesh)
 typedef const DistributedMesh< MeshS > *pDmeshS;
 class parmmgsD_ff : public OneOperator {
  public:
@@ -1750,26 +1751,11 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     MPI_Allreduce(&vide, &gvide, 1, MPI_INT, MPI_MAX, comm);
     if (gvide) ExecError("parmmgs: a process has no triangle (mesh too small for the number of processes)");
   }
-  if (dmesh) {// the pieces gathered on process 0 (the process of each triangle in its label), glued, distributed again
-    for (int k = 0; k < P.nt( ); ++k) P.tlab[k] = P.tlab[k]*size + rank;
-    std::vector< int > tgt(P.nt( ), 0);
-    SPiece F, B;
-    MigrateS(P, tgt, comm, tol, F, B);
-    MeshS *G = nullptr;
-    KN< long > part;
-    if (rank == 0) {
-      part.resize(B.nt( ));
-      for (int k = 0; k < B.nt( ); ++k) {
-        const int r = ((B.tlab[k]%size) + size)%size;
-        part[k] = r;
-        B.tlab[k] = (B.tlab[k] - r)/size;
-      }
-      G = ToMeshS(B, labi);
-      G->BuildGTree( );
-    }
-    DistributedMesh< MeshS > *ND = buildDistributedMesh< MeshS >(G, rank == 0 ? &part : nullptr, duplicateComm(DTh->comm), "metis",
-                                                                 DTh->overlap, false, 0, 1e-7, 1, true, false);
-    if (G) G->destroy( );
+  if (dmesh) {// the piece of each process (interfaces -111111): the overlap built by the neighbours, no global mesh
+    MeshS *piece = ToMeshS(P, labi);
+    DistributedMesh< MeshS > *ND = buildDistributedMeshFromPieces< MeshS >(piece, -111111, duplicateComm(DTh->comm), DTh->overlap,
+                                                                           1e-7, 1, true, false);
+    piece->destroy( );
     Add2StackOfPtr2FreeRC(stack, ND);
     return SetAny< pDmeshS >(ND);
   }

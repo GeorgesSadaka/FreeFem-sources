@@ -14,11 +14,26 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
     scatter=     true: the mesh is only needed on rank 0 of comm
     keepGlobal=  true: keep the global mesh (needed by Udh.loc2glob)
     partworkers= number of processes used by parmetis
+    pieces=      true: Th is the piece of this process (its own elements, no
+                 overlap, the interfaces of label -111111: the meshes of
+                 adaptmeshddm, parmmg3d, parmmgs with owned=); the overlap is
+                 built by the neighbours, no global mesh (the adaptation of a
+                 distributed mesh):
+                   mesh ThNew = adaptmeshddm(ThL, u, ..., owned=DTh.owned);
+                   DTh = distribute(ThNew, overlap=2, pieces=true);
+                 (ThL = DTh.local, its cut edges relabelled -111111)
 
   Members of the distributed mesh:
     DTh.local       the local mesh (with overlap); a DmeshS is also cast to it
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
+    DTh.owned       real[int], one value per element of DTh.local: 1 on the
+                    elements of this process, 0 on the overlap (the exact P0
+                    partition of unity of the finite volumes; Udh.D of a P0
+                    fespace is smooth): owned= of adaptmeshddm, parmmg3d,
+                    parmmgs, remapP0ddmBuild, Mat A(Ph.ndof, Ph.intersection,
+                    DTh.owned) (exchange: the overlap cells take the value of
+                    their process)
 
   Distributed finite element space:
     fespace Udh(DTh, P1);              // also [P2, P2, P1], Udh<complex>

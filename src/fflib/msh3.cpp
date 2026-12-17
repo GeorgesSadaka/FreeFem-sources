@@ -11825,7 +11825,7 @@ template <class Mesh>
 class DistributeMesh_Op : public E_F0mps {
 public:
 	Expression eTh;
-	static const int n_name_param = 15;
+	static const int n_name_param = 16;
 	static basicAC_F0::name_and_type name_param[];
 	Expression nargs[n_name_param], xx, yy, zz;
 
@@ -11875,7 +11875,8 @@ basicAC_F0::name_and_type DistributeMesh_Op<Mesh>::name_param[] = {
 {"comm", &typeid(pcommworld)},
 {"scatter", &typeid(bool)},
 {"keepGlobal", &typeid(bool)},
-{"partworkers", &typeid(long)}
+{"partworkers", &typeid(long)},
+{"pieces", &typeid(bool)}          // 15: Th the piece of this process (no overlap, interfaces -111111)
 };
 
 inline long overlapLayers(long s) {
@@ -12071,65 +12072,16 @@ static int methodCode(std::string& method) {
   else return 3;
 }
 
-// The core of distribute (also used by adaptmeshddm on a DmeshS, plugin adaptmesh_ddm): pTh the global mesh on all
-// the processes of comm (replicated) or on its process 0 only (scatter, nullptr elsewhere); puserpart: the partition
-// of the elements (on the processes which have pTh), or nullptr (method); comm is adopted (released on error)
+// The end of distribute (buildDistributedMesh, buildDistributedMeshFromPieces): pWork a mesh with the elements of this
+// process and those around them (the global mesh, or a cover), globalPartition the process of each of its elements;
+// the cover of the overlap, the local mesh, the border mesh, the partition of unity; owned: the communicator, adopted
 template <class Mesh>
-DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
-                                            std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
-                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate) {
-  OwnedComm owned(commIn);
+static DistributedMesh<Mesh>* assembleDistributedMesh(const Mesh *pWork, bool workIsScriptMesh, const KN<int> &globalPartition,
+                                                      const Mesh *trueGlobal, OwnedComm &owned, long sizeoverlaps,
+                                                      double precis_mesh, long orientation, bool cleanmesh,
+                                                      bool removeduplicate) {
   pcommworld comm = owned.c;
   const int crank = commRank(comm), csize = commSize(comm);
-  const int mode = detectDistributionMode(pTh ? pTh->nt : 0, comm);
-  int status = DIST_OK;
-  struct RecvdGuard { Mesh *m = nullptr; ~RecvdGuard() { if (m) m->destroy(); } } recvdGuard;// the received cover
-  const Mesh* pWork = nullptr;
-  const Mesh* trueGlobal = nullptr;
-  KN<int> globalPartition;
-  int bad = 0;
-
-  if (mode == DM_REPLICATED || crank == 0){
-    ffassert(pTh);
-    pWork = pTh;
-    if (mode == DM_REPLICATED && keepGlobal) {trueGlobal = pTh;}
-    globalPartition.resize(pTh->nt);
-    if (puserpart){
-      const KN_<long> &userpart = *puserpart;
-      if (userpart.N() != pTh->nt){
-        status = DIST_PART_SIZE;
-      }
-      else {
-        for (int k = 0; k< globalPartition.n; k++){
-          globalPartition[k] = (int)userpart[k];
-        }
-      }
-    }
-    else {
-      status = computeGlobalPartition(*pTh, globalPartition, method, comm, mode == DM_REPLICATED, nWorkers);
-    }
-    if (!status) status = checkPartitionUsable(globalPartition, pTh->nt, csize);
-  }
-
-  status = agreeOnStatus(status, comm);
-  if (status) distributedError(comm, distributeStatusMessage(status));
-  
-  if (mode == DM_REPLICATED && checkPartitionConsistency(comm, globalPartition)){
-    distributedError(comm, "distribute: global partition differs between the ranks");
-  }
-
-  if (mode == DM_SCATTER){
-    if (crank == 0){
-      scatterGlobalMesh(*pTh, globalPartition, sizeoverlaps, precis_mesh, orientation, cleanmesh, removeduplicate, comm);
-    }
-    else {
-      Mesh* recvd = recvMesh<Mesh>(0, comm);
-      recvdGuard.m = recvd;
-      globalPartition = recvPartition(recvd->nt, 0, comm);
-      pWork = recvd;
-    }
-  }
-
   const Mesh* pCover = nullptr;
   KN<int> n2oCover, coverPartition;
   {
@@ -12137,7 +12089,6 @@ DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *pu
     KN<int> mask;
     const int nKept = overlapCoverMask(Tw, globalPartition, crank, sizeoverlaps, mask);
 
-    const bool workIsScriptMesh = (pWork == pTh);
     if (nKept == 0 || (nKept == Tw.nt && !workIsScriptMesh)) {
       pCover = pWork;
       n2oCover.resize(Tw.nt);
@@ -12338,6 +12289,89 @@ DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *pu
   return DTh;
 }
 
+// The core of distribute (also used by adaptmeshddm on a DmeshS, plugin adaptmesh_ddm): pTh the global mesh on all
+// the processes of comm (replicated) or on its process 0 only (scatter, nullptr elsewhere); puserpart: the partition
+// of the elements (on the processes which have pTh), or nullptr (method); comm is adopted (released on error)
+template <class Mesh>
+DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
+                                            std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
+                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate) {
+  OwnedComm owned(commIn);
+  pcommworld comm = owned.c;
+  const int crank = commRank(comm), csize = commSize(comm);
+  const int mode = detectDistributionMode(pTh ? pTh->nt : 0, comm);
+  int status = DIST_OK;
+  struct RecvdGuard { Mesh *m = nullptr; ~RecvdGuard() { if (m) m->destroy(); } } recvdGuard;// the received cover
+  const Mesh* pWork = nullptr;
+  const Mesh* trueGlobal = nullptr;
+  KN<int> globalPartition;
+  int bad = 0;
+
+  if (mode == DM_REPLICATED || crank == 0){
+    ffassert(pTh);
+    pWork = pTh;
+    if (mode == DM_REPLICATED && keepGlobal) {trueGlobal = pTh;}
+    globalPartition.resize(pTh->nt);
+    if (puserpart){
+      const KN_<long> &userpart = *puserpart;
+      if (userpart.N() != pTh->nt){
+        status = DIST_PART_SIZE;
+      }
+      else {
+        for (int k = 0; k< globalPartition.n; k++){
+          globalPartition[k] = (int)userpart[k];
+        }
+      }
+    }
+    else {
+      status = computeGlobalPartition(*pTh, globalPartition, method, comm, mode == DM_REPLICATED, nWorkers);
+    }
+    if (!status) status = checkPartitionUsable(globalPartition, pTh->nt, csize);
+  }
+
+  status = agreeOnStatus(status, comm);
+  if (status) distributedError(comm, distributeStatusMessage(status));
+  
+  if (mode == DM_REPLICATED && checkPartitionConsistency(comm, globalPartition)){
+    distributedError(comm, "distribute: global partition differs between the ranks");
+  }
+
+  if (mode == DM_SCATTER){
+    if (crank == 0){
+      scatterGlobalMesh(*pTh, globalPartition, sizeoverlaps, precis_mesh, orientation, cleanmesh, removeduplicate, comm);
+    }
+    else {
+      Mesh* recvd = recvMesh<Mesh>(0, comm);
+      recvdGuard.m = recvd;
+      globalPartition = recvPartition(recvd->nt, 0, comm);
+      pWork = recvd;
+    }
+  }
+
+  return assembleDistributedMesh<Mesh>(pWork, pWork == pTh, globalPartition, trueGlobal, owned, sizeoverlaps, precis_mesh,
+                                       orientation, cleanmesh, removeduplicate);
+}
+
+// distribute(Th, pieces=true) and the adaptation of a distributed mesh: piece the elements of this process (no overlap),
+// ilab the label of its border elements on the interfaces; the cover built by the neighbours (gatherPiecesCover,
+// no global mesh), then as distribute; commIn adopted
+template <class Mesh>
+DistributedMesh<Mesh>* buildDistributedMeshFromPieces(const Mesh *piece, int ilab, pcommworld commIn, long sizeoverlaps,
+                                                      double precis_mesh, long orientation, bool cleanmesh,
+                                                      bool removeduplicate) {
+  OwnedComm owned(commIn);
+  pcommworld comm = owned.c;
+  if (agreeOnStatus(!piece || piece->nt == 0 ? DIST_PART_EMPTY : DIST_OK, comm))
+    distributedError(comm, "distribute(..., pieces=true): a process has no element");
+  KN<int> part;
+  Mesh *G = gatherPiecesCover<Mesh>(*piece, ilab, overlapLayers(sizeoverlaps) + 2, comm, part);
+  G->BuildGTree();
+  DistributedMesh<Mesh> *DTh = assembleDistributedMesh<Mesh>(G, false, part, nullptr, owned, sizeoverlaps, precis_mesh,
+                                                             orientation, cleanmesh, removeduplicate);
+  G->destroy();
+  return DTh;
+}
+
 template <class Mesh>
 AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
   Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
@@ -12355,6 +12389,19 @@ AnyType DistributeMesh_Op<Mesh>::operator( )(Stack stack) const {
 
   string* ppart = nargs[10] ? GetAny<string*>((*nargs[10])(stack)) : 0;
   std::string method = ppart ? *ppart : "metis";
+
+  // pieces=true: Th the piece of this process (the meshes of adaptmeshddm, parmmg3d, parmmgs with owned=), the overlap
+  // built by the neighbours, no global mesh
+  if (arg(15, stack, false)) {
+    if (nargs[9] || nargs[10] || nargs[12] || nargs[13] || nargs[14])
+      distributedError(comm, "distribute(..., pieces=true): partition=, partmethod=, scatter=, keepGlobal=, partworkers= not available");
+    const int s = (int)sizeoverlaps;
+    if (agreeOnStatus(s, comm) != -agreeOnStatus(-s, comm)) distributedError(comm, distributeStatusMessage(DIST_ARG_OVERLAP));
+    DistributedMesh<Mesh>* DTh = buildDistributedMeshFromPieces<Mesh>(pTh, -111111, owned.release(), sizeoverlaps, precis_mesh,
+                                                                     orientation, cleanmesh, removeduplicate);
+    Add2StackOfPtr2FreeRC(stack, DTh);
+    return DTh;
+  }
   
   int localNt = (pTh) ? pTh->nt : 0;
   int mode = detectDistributionMode(localNt, comm);
@@ -12430,6 +12477,10 @@ template DistributedMesh<MeshL>* buildDistributedMesh<MeshL>(const MeshL *, cons
                                                               long, double, long, bool, bool);
 template DistributedMesh<Mesh2>* buildDistributedMesh<Mesh2>(const Mesh2 *, const KN_<long> *, pcommworld, std::string, long, bool,
                                                               long, double, long, bool, bool);
+template DistributedMesh<MeshS>* buildDistributedMeshFromPieces<MeshS>(const MeshS *, int, pcommworld, long, double, long, bool, bool);
+template DistributedMesh<Mesh3>* buildDistributedMeshFromPieces<Mesh3>(const Mesh3 *, int, pcommworld, long, double, long, bool, bool);
+template DistributedMesh<MeshL>* buildDistributedMeshFromPieces<MeshL>(const MeshL *, int, pcommworld, long, double, long, bool, bool);
+template DistributedMesh<Mesh2>* buildDistributedMeshFromPieces<Mesh2>(const Mesh2 *, int, pcommworld, long, double, long, bool, bool);
 
 template<class Mesh>
 const Mesh* get_localmesh(Stack stack, const DistributedMesh<Mesh>** const & DTh)
@@ -12453,6 +12504,22 @@ const Mesh* get_covermesh(Stack stack, const DistributedMesh<Mesh>** const & DTh
   return Th;
 }
 
+// DTh.owned: one value per element of the local mesh, 1 on the elements owned by this process (its partition), 0 on
+// the overlap: the exact P0 partition of unity of the finite volumes (each cell counted once), as A.D of
+// MatCreate(Th, A, P0) in macro_ddm.idp (the P0 partition of unity of fespace(DTh, P0) is smooth, as the P1 one);
+// for owned= of adaptmeshddm, parmmg3d, parmmgs, the transfers remapP0ddm, exchange (Mat A(Ph.ndof, Ph.intersection,
+// DTh.owned): the overlap cells take the value of their process)
+template<class Mesh>
+KN<double>* get_ownedelements(Stack stack, const DistributedMesh<Mesh>** const & DTh) {
+  throwassert(DTh && *DTh);
+  const DistributedMesh<Mesh> &D = **DTh;
+  throwassert(D.LocalMesh);
+  KN<double> *own = new KN<double>(D.LocalMesh->nt);
+  for (int k = 0; k < own->N(); ++k) (*own)[k] = D.coverPartition[D.localToCoverElement[k]] == D.rank ? 1. : 0.;
+  Add2StackOfPtr2Free(stack, own);
+  return own;
+}
+
 // Enregistre <- / = / local / distributed pour Distributed Meshh
 template<class Mesh>
 static void registerDistributedMeshOps() {
@@ -12463,6 +12530,7 @@ static void registerDistributedMeshOps() {
   atype<const Mesh*>()->AddCast(new OneOperator1s_<const Mesh*, DM*>(get_localmesh<Mesh>));
   Add<DM*>("bordermesh", ".", new OneOperator1s_<const Mesh*, DM*>(get_bordermesh<Mesh>));
   Add<DM*>("cover", ".", new OneOperator1s_<const Mesh*, DM*>(get_covermesh<Mesh>));
+  Add<DM*>("owned", ".", new OneOperator1s_<KN<double>*, DM*>(get_ownedelements<Mesh>));
   Global.Add("distribute", "(", new DistributeMesh<Mesh>);
   Global.Add("distribute", "(", new DistributeMesh<Mesh>(1));
 }

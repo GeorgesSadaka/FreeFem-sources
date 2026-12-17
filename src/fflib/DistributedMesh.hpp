@@ -216,6 +216,17 @@ template <class Mesh>
 DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
                                             std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
                                             double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate);
+// distribute(Th, pieces=true) and the adaptation of a distributed mesh (distributeMesh.cpp): the cover of this process
+// built from the pieces of the processes (piece: its own elements, no overlap; ilab: the label of its border elements
+// on the interfaces), no global mesh: the neighbours exchange the elements at most depth layers from their interfaces;
+// coverPart: the process of each element. Collective. The caller destroys the mesh.
+template<class Mesh>
+Mesh* gatherPiecesCover(const Mesh& piece, int ilab, long depth, pcommworld comm, KN<int>& coverPart);
+// the distributed mesh from the pieces of the processes (msh3.cpp), commIn adopted
+template <class Mesh>
+DistributedMesh<Mesh>* buildDistributedMeshFromPieces(const Mesh *piece, int ilab, pcommworld commIn, long sizeoverlaps,
+                                                      double precis_mesh, long orientation, bool cleanmesh,
+                                                      bool removeduplicate);
 template<class Mesh>
 int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0);
 
@@ -306,7 +317,8 @@ enum FFDistHookId {
   FFH_registerTransferInterpolateOps = FFH_recvMesh + 4,              // + ffDistMeshIndex<Mesh>()
   FFH_newAssignFEDistributed = FFH_registerTransferInterpolateOps + 4, // + 2*ffDistMeshIndex<Mesh>() + ffDistRIndex<R>()
   FFH_interpolationMatrixD = FFH_newAssignFEDistributed + 8,          // + ffDistMeshIndex<Mesh>()
-  FFH_N = FFH_interpolationMatrixD + 4
+  FFH_gatherPiecesCover = FFH_interpolationMatrixD + 4,              // + ffDistMeshIndex<Mesh>()
+  FFH_N = FFH_gatherPiecesCover + 4
 };
 static_assert(FFH_N <= FF_DIST_HOOKS_MAX, "FF_DIST_HOOKS_MAX too small");
 

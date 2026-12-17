@@ -22,6 +22,7 @@ also help("distribute").
                     it: mesh ThL = DTh.local; savemesh(DTh.local, "f.msh");
     DTh.cover       the cover mesh
     DTh.bordermesh  the border mesh
+    DTh.owned       1 on the triangles of this process, 0 on the overlap
   The edges cut by the distribution have the label 10 in the local mesh
   (an edge of the mesh keeps its label, internal boundaries included).
 
@@ -74,9 +75,14 @@ also help("distribute").
 
   Not available on a Dmesh2: arrays of FE functions (Udh[int] u(n)),
   DTh2 = DTh1 (copy of a variable), an exact partition of unity for RT0
-  with overlap >= 1 (as on Dmesh3), remeshing of the distributed mesh
-  (adapt the global mesh and distribute again; or the local meshes of
-  macro_ddm.idp with adaptmeshddm).
+  with overlap >= 1 (as on Dmesh3).
+  Adaptation of the distributed mesh (no global mesh): adaptmeshddm on the
+  local mesh with owned=, then distribute(..., pieces=true):
+    int[int] lcut = [10, -111111];
+    mesh ThL = change(DTh.local, label=lcut);
+    real[int] own = DTh.owned;
+    mesh ThNew = adaptmeshddm(ThL, u, err=0.01, owned=own);
+    DTh = distribute(ThNew, overlap=2, pieces=true);
 
   Examples: examples/mpi/distributedmesh2.edp, test_distribute2d.edp,
   test_distributedSolver2d.edp, test_interpolationDMeshes2d.edp,

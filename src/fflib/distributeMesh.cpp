@@ -1,4 +1,8 @@
 #include "ff++.hpp"
+#include <map>
+#include <array>
+#include <limits>
+#include <algorithm>
 
 #ifdef FF_WITH_METIS
 #include "metis.h"
@@ -662,7 +666,304 @@ template Complex distributedReduce<Complex>(pcommworld, Complex);
 
 #endif
 
+// The cover of a distributed mesh built from the pieces of the processes (distribute(Th, pieces=true), the adaptation of
+// a distributed mesh): P the piece of this process (its own elements, no overlap), ilab the label of its border elements
+// on the interfaces with the other processes (not kept). No global mesh: the processes whose bounding boxes are at most
+// (depth + 1) hmax away exchange their boundary vertices (the vertices found on both sides: the interfaces), then the
+// elements at most depth layers from their interfaces. The cover: the piece and the elements received; coverPart: the
+// process of each element. The same order on all the processes (the distributed fespaces compare the intersections
+// dof by dof): the vertices sorted by their key (the lowest process which has the vertex, its number there), the
+// elements by (process, number in its piece). The boundary faces of the cover without border element: label 9999 (as
+// the cover of distribute).
+namespace {
+typedef std::pair<int, int> PieceKey;
+template<class Rd> inline void setCoords(Rd &X, const double *c) { for (int j = 0; j < Rd::d; ++j) X[j] = c[j]; }
+}
+
+template<class Mesh>
+Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN<int>& coverPart) {
+#ifndef PARALLELE
+  FF_DIST_FORWARD(FFH_gatherPiecesCover + ffDistMeshIndex<Mesh>(), gatherPiecesCover<Mesh>, P, ilab, depth, comm, coverPart);
+#endif
+  typedef typename Mesh::Element T;
+  typedef typename Mesh::BorderElement B;
+  typedef typename Mesh::Vertex V;
+  typedef typename Mesh::Rd Rd;
+  const int d = Rd::d, nve = T::nv, nvb = B::nv, nea = T::nea, nva = T::nva;
+  int rank = 0, size = 1;
+#ifdef PARALLELE
+  MPI_Comm cw = ffComm(comm);
+  MPI_Comm_rank(cw, &rank);
+  MPI_Comm_size(cw, &size);
+#endif
+  std::vector<PieceKey> key(P.nv);         // the key of each vertex of the piece
+  for (int i = 0; i < P.nv; ++i) key[i] = PieceKey(rank, i);
+  std::vector<std::vector<long long> > rI; // the messages received: integers, coordinates
+  std::vector<std::vector<double> > rX;
+  std::vector<int> rFrom;
+#ifdef PARALLELE
+  if (size > 1) {
+    const double inf = std::numeric_limits<double>::max();
+    std::vector<double> bb(2*d), bbAll(2*d*size);
+    for (int j = 0; j < d; ++j) { bb[j] = inf; bb[d + j] = -inf; }
+    double hloc = 0, hmax = 0;
+    for (int i = 0; i < P.nv; ++i) for (int j = 0; j < d; ++j) { bb[j] = std::min(bb[j], P(i)[j]); bb[d + j] = std::max(bb[d + j], P(i)[j]); }
+    for (int k = 0; k < P.nt; ++k) for (int a = 0; a < nve; ++a) for (int b = a + 1; b < nve; ++b)
+      hloc = std::max(hloc, ((Rd)P[k][a] - (Rd)P[k][b]).norme());
+    MPI_Allgather(bb.data(), 2*d, MPI_DOUBLE, bbAll.data(), 2*d, MPI_DOUBLE, cw);
+    MPI_Allreduce(&hloc, &hmax, 1, MPI_DOUBLE, MPI_MAX, cw);
+    double ext = 0;
+    {
+      std::vector<double> g(2*d);
+      for (int j = 0; j < d; ++j) { g[j] = inf; g[d + j] = -inf; }
+      for (int r = 0; r < size; ++r) for (int j = 0; j < d; ++j)
+        if (bbAll[2*d*r + j] <= bbAll[2*d*r + d + j]) { g[j] = std::min(g[j], bbAll[2*d*r + j]); g[d + j] = std::max(g[d + j], bbAll[2*d*r + d + j]); }
+      for (int j = 0; j < d; ++j) if (g[j] <= g[d + j]) ext = std::max(ext, g[d + j] - g[j]);
+    }
+    const double tol = 1e-9*std::max(ext, 1e-300), margin = (depth + 1)*hmax + tol;
+    auto near = [&](int r, const double *X, double m) {// X in the box of r enlarged by m
+      for (int j = 0; j < d; ++j) if (X[j] < bbAll[2*d*r + j] - m || X[j] > bbAll[2*d*r + d + j] + m) return false;
+      return true;
+    };
+    std::vector<int> nbr;                  // the candidate neighbours: the boxes at most margin away
+    for (int r = 0; r < size; ++r) {
+      if (r == rank || bbAll[2*d*r] > bbAll[2*d*r + d] || bb[0] > bb[d]) continue;
+      bool ok = true;
+      for (int j = 0; j < d; ++j) if (bbAll[2*d*r + d + j] < bb[j] - margin || bbAll[2*d*r + j] > bb[d + j] + margin) ok = false;
+      if (ok) nbr.push_back(r);
+    }
+    const int nn = nbr.size();
+    // the exchanges with the neighbours: Isend, then Probe + Recv (the sizes are not known)
+    auto exchangeD = [&](const std::vector<std::vector<double> > &out, std::vector<std::vector<double> > &in, int tag) {
+      std::vector<MPI_Request> rq(nn);
+      for (int q = 0; q < nn; ++q) MPI_Isend(out[q].data(), out[q].size(), MPI_DOUBLE, nbr[q], tag, cw, &rq[q]);
+      in.assign(nn, std::vector<double>());
+      for (int q = 0; q < nn; ++q) {
+        MPI_Status st; int n;
+        MPI_Probe(nbr[q], tag, cw, &st);
+        MPI_Get_count(&st, MPI_DOUBLE, &n);
+        in[q].resize(n);
+        MPI_Recv(in[q].data(), n, MPI_DOUBLE, nbr[q], tag, cw, MPI_STATUS_IGNORE);
+      }
+      MPI_Waitall(nn, rq.data(), MPI_STATUSES_IGNORE);
+    };
+    auto exchangeI = [&](const std::vector<std::vector<long long> > &out, std::vector<std::vector<long long> > &in, int tag) {
+      std::vector<MPI_Request> rq(nn);
+      for (int q = 0; q < nn; ++q) MPI_Isend(out[q].data(), out[q].size(), MPI_LONG_LONG, nbr[q], tag, cw, &rq[q]);
+      in.assign(nn, std::vector<long long>());
+      for (int q = 0; q < nn; ++q) {
+        MPI_Status st; int n;
+        MPI_Probe(nbr[q], tag, cw, &st);
+        MPI_Get_count(&st, MPI_LONG_LONG, &n);
+        in[q].resize(n);
+        MPI_Recv(in[q].data(), n, MPI_LONG_LONG, nbr[q], tag, cw, MPI_STATUS_IGNORE);
+      }
+      MPI_Waitall(nn, rq.data(), MPI_STATUSES_IGNORE);
+    };
+    // the boundary vertices of the piece (on a face of only one element)
+    std::vector<char> bv(P.nv, 0);
+    {
+      std::map<std::array<int, 3>, int> cnt;
+      for (int k = 0; k < P.nt; ++k) for (int f = 0; f < nea; ++f) {
+        std::array<int, 3> s = {-1, -1, -1};
+        for (int l = 0; l < nva; ++l) s[l] = P(k, T::nvadj[f][l]);
+        std::sort(s.begin(), s.begin() + nva);
+        cnt[s]++;
+      }
+      for (auto &c : cnt) if (c.second == 1) for (int l = 0; l < nva; ++l) bv[c.first[l]] = 1;
+    }
+    // they are sent to the neighbours (those in their box): number, coordinates
+    std::vector<std::vector<double> > out(nn), in;
+    for (int q = 0; q < nn; ++q)
+      for (int i = 0; i < P.nv; ++i) {
+        if (!bv[i]) continue;
+        double X[3] = {0, 0, 0};
+        for (int j = 0; j < d; ++j) X[j] = P(i)[j];
+        if (!near(nbr[q], X, tol)) continue;
+        out[q].push_back(i);
+        for (int j = 0; j < d; ++j) out[q].push_back(X[j]);
+      }
+    exchangeD(out, in, 2010);
+    // the vertices found on both sides: the interfaces; the key, the lowest (process, number)
+    std::vector<char> seed(P.nv, 0);
+    {
+      const double q = 4*tol;
+      std::map<std::array<long long, 3>, std::vector<int> > grid;
+      auto cell = [&](const double *X) { std::array<long long, 3> c = {0, 0, 0}; for (int j = 0; j < d; ++j) c[j] = (long long)std::floor(X[j]/q); return c; };
+      for (int i = 0; i < P.nv; ++i) if (bv[i]) {
+        double X[3] = {0, 0, 0};
+        for (int j = 0; j < d; ++j) X[j] = P(i)[j];
+        grid[cell(X)].push_back(i);
+      }
+      for (int qn = 0; qn < nn; ++qn)
+        for (size_t p = 0; p + d < in[qn].size() + 1; p += 1 + d) {
+          const int jr = (int)in[qn][p];
+          const double *X = &in[qn][p + 1];
+          std::array<long long, 3> c0 = cell(X);
+          for (int a = -1; a <= 1; ++a) for (int b = (d > 1 ? -1 : 0); b <= (d > 1 ? 1 : 0); ++b) for (int e = (d > 2 ? -1 : 0); e <= (d > 2 ? 1 : 0); ++e) {
+            std::array<long long, 3> c = {c0[0] + a, c0[1] + b, c0[2] + e};
+            auto it = grid.find(c);
+            if (it == grid.end()) continue;
+            for (int i : it->second) {
+              double dist = 0;
+              for (int j = 0; j < d; ++j) dist = std::max(dist, std::abs(P(i)[j] - X[j]));
+              if (dist > tol) continue;
+              seed[i] = 1;
+              key[i] = std::min(key[i], PieceKey(nbr[qn], jr));
+            }
+          }
+        }
+    }
+    // the elements at most depth layers from the interfaces
+    std::vector<char> em(P.nt, 0), vm(seed.begin(), seed.end());
+    for (long l = 0; l < depth; ++l) {
+      for (int k = 0; k < P.nt; ++k) if (!em[k]) for (int a = 0; a < nve; ++a) if (vm[P(k, a)]) { em[k] = 2; break; }
+      for (int k = 0; k < P.nt; ++k) if (em[k] == 2) { em[k] = 1; for (int a = 0; a < nve; ++a) vm[P(k, a)] = 1; }
+    }
+    // the message to each neighbour (the elements with a vertex at most margin from its box): the vertices (key,
+    // label, coordinates), the elements (number, label, vertices), the border elements not on the interfaces
+    std::vector<std::vector<long long> > oI(nn), iI;
+    for (int q = 0; q < nn; ++q) {
+      std::vector<int> vloc(P.nv, -1), ek;
+      for (int k = 0; k < P.nt; ++k) {
+        if (!em[k]) continue;
+        bool ok = false;
+        for (int a = 0; a < nve && !ok; ++a) {
+          double X[3] = {0, 0, 0};
+          for (int j = 0; j < d; ++j) X[j] = P[k][a][j];
+          ok = near(nbr[q], X, margin);
+        }
+        if (ok) ek.push_back(k);
+      }
+      std::vector<int> vl;
+      for (int k : ek) for (int a = 0; a < nve; ++a) { int i = P(k, a); if (vloc[i] < 0) { vloc[i] = vl.size(); vl.push_back(i); } }
+      std::vector<int> bl;
+      std::vector<char> ein(P.nt, 0);
+      for (int k : ek) ein[k] = 1;
+      for (int e = 0; e < P.nbe; ++e) {
+        if (P.be(e).lab == ilab) continue;
+        int ie, k = P.BoundaryElement(e, ie);
+        if (k >= 0 && k < P.nt && ein[k]) bl.push_back(e);
+      }
+      std::vector<long long> &I = oI[q];
+      out[q].clear();
+      I.push_back(vl.size()); I.push_back(ek.size()); I.push_back(bl.size());
+      for (int i : vl) { I.push_back(key[i].first); I.push_back(key[i].second); I.push_back(P(i).lab); for (int j = 0; j < d; ++j) out[q].push_back(P(i)[j]); }
+      for (int k : ek) { I.push_back(k); I.push_back(P[k].lab); for (int a = 0; a < nve; ++a) I.push_back(vloc[P(k, a)]); }
+      for (int e : bl) { I.push_back(P.be(e).lab); for (int a = 0; a < nvb; ++a) I.push_back(vloc[P(P.be(e)[a])]); }
+    }
+    exchangeI(oI, iI, 2011);
+    exchangeD(out, in, 2012);
+    rI = iI; rX = in; rFrom = nbr;
+  }
+#endif
+  // the cover: the vertices (sorted by key), the elements (sorted by process and number), the border elements
+  std::map<PieceKey, int> vnum;
+  std::map<PieceKey, std::pair<std::array<double, 3>, int> > vdat;
+  struct E { int r, k, lab; std::array<PieceKey, 4> v; };
+  struct BE { int r, lab; std::array<PieceKey, 3> v; };
+  std::vector<E> els;
+  std::map<std::array<PieceKey, 3>, BE> bes;
+  const PieceKey none(-1, -1);
+  auto addBE = [&](const BE &b) {
+    std::array<PieceKey, 3> s = {none, none, none};
+    for (int a = 0; a < nvb; ++a) s[a] = b.v[a];
+    std::sort(s.begin(), s.begin() + nvb);
+    auto it = bes.find(s);
+    if (it == bes.end() || b.r < it->second.r) bes[s] = b;// the orientation of the lowest process
+  };
+  for (int i = 0; i < P.nv; ++i) {
+    std::array<double, 3> X = {0, 0, 0};
+    for (int j = 0; j < d; ++j) X[j] = P(i)[j];
+    vdat.insert(std::make_pair(key[i], std::make_pair(X, (int)P(i).lab)));
+  }
+  for (int k = 0; k < P.nt; ++k) {
+    E e; e.r = rank; e.k = k; e.lab = P[k].lab;
+    for (int a = 0; a < nve; ++a) e.v[a] = key[P(k, a)];
+    els.push_back(e);
+  }
+  for (int e = 0; e < P.nbe; ++e) {
+    if (P.be(e).lab == ilab) continue;
+    BE b; b.r = rank; b.lab = P.be(e).lab;
+    for (int a = 0; a < nvb; ++a) b.v[a] = key[P(P.be(e)[a])];
+    addBE(b);
+  }
+  for (size_t q = 0; q < rI.size(); ++q) {
+    const std::vector<long long> &I = rI[q];
+    const std::vector<double> &X = rX[q];
+    if (I.size() < 3) continue;
+    const int nv = I[0], nt = I[1], nb = I[2];
+    size_t p = 3;
+    std::vector<PieceKey> vk(nv);
+    for (int i = 0; i < nv; ++i, p += 3) {
+      vk[i] = PieceKey((int)I[p], (int)I[p + 1]);
+      std::array<double, 3> c = {0, 0, 0};
+      for (int j = 0; j < d; ++j) c[j] = X[d*i + j];
+      vdat.insert(std::make_pair(vk[i], std::make_pair(c, (int)I[p + 2])));
+    }
+    for (int k = 0; k < nt; ++k, p += 2 + nve) {
+      E e; e.r = rFrom[q]; e.k = (int)I[p]; e.lab = (int)I[p + 1];
+      for (int a = 0; a < nve; ++a) e.v[a] = vk[I[p + 2 + a]];
+      els.push_back(e);
+    }
+    for (int e = 0; e < nb; ++e, p += 1 + nvb) {
+      BE b; b.r = rFrom[q]; b.lab = (int)I[p];
+      for (int a = 0; a < nvb; ++a) b.v[a] = vk[I[p + 1 + a]];
+      addBE(b);
+    }
+  }
+  std::sort(els.begin(), els.end(), [](const E &a, const E &b) { return a.r != b.r ? a.r < b.r : a.k < b.k; });
+  // the boundary faces of the cover without border element: label 9999
+  {
+    std::map<std::array<PieceKey, 3>, std::pair<int, int> > cnt;// face -> number of elements, (element, face)
+    for (size_t k = 0; k < els.size(); ++k) for (int f = 0; f < nea; ++f) {
+      std::array<PieceKey, 3> s = {none, none, none};
+      for (int l = 0; l < nva; ++l) s[l] = els[k].v[T::nvadj[f][l]];
+      std::sort(s.begin(), s.begin() + nva);
+      auto it = cnt.find(s);
+      if (it == cnt.end()) cnt[s] = std::make_pair(1, (int)(k*nea + f));
+      else it->second.first++;
+    }
+    for (auto &c : cnt) {
+      if (c.second.first != 1 || bes.count(c.first)) continue;
+      const int k = c.second.second/nea, f = c.second.second%nea;
+      BE b; b.r = size; b.lab = 9999;
+      for (int l = 0; l < nva; ++l) b.v[l] = els[k].v[T::nvadj[f][l]];
+      bes[c.first] = b;
+    }
+  }
+  const int nv = vdat.size(), nt = els.size(), nbe = bes.size();
+  V *vv = new V[nv];
+  int i = 0;
+  for (auto &v : vdat) {
+    vnum[v.first] = i;
+    setCoords((Rd &)vv[i], v.second.first.data());
+    vv[i].lab = v.second.second;
+    ++i;
+  }
+  T *tt = new T[nt];
+  coverPart.resize(nt);
+  for (int k = 0; k < nt; ++k) {
+    int iv[4];
+    for (int a = 0; a < nve; ++a) iv[a] = vnum[els[k].v[a]];
+    tt[k].set(vv, iv, els[k].lab);
+    coverPart[k] = els[k].r;
+  }
+  B *bb = new B[std::max(nbe, 1)];
+  int e = 0;
+  for (auto &b : bes) {
+    int iv[3];
+    for (int a = 0; a < nvb; ++a) iv[a] = vnum[b.second.v[a]];
+    bb[e++].set(vv, iv, b.second.lab);
+  }
+  return new Mesh(nv, nt, nbe, vv, tt, bb);
+}
+
 // Instanciations explicites (miroir de registerDistributedMeshOps<MeshS/Mesh3/MeshL>)
+template MeshS* gatherPiecesCover<MeshS>(const MeshS&, int, long, pcommworld, KN<int>&);
+template Mesh3* gatherPiecesCover<Mesh3>(const Mesh3&, int, long, pcommworld, KN<int>&);
+template MeshL* gatherPiecesCover<MeshL>(const MeshL&, int, long, pcommworld, KN<int>&);
+template Mesh2* gatherPiecesCover<Mesh2>(const Mesh2&, int, long, pcommworld, KN<int>&);
 template int computeGlobalPartition<MeshS>(const MeshS&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<Mesh3>(const Mesh3&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<MeshL>(const MeshL&, KN<int>&, const std::string&, pcommworld, bool, int);
@@ -685,6 +986,7 @@ template<class Mesh> static void ffDistRegisterMesh() {
   ffDistSet(FFH_computeGlobalPartition + m, &computeGlobalPartition<Mesh>);
   ffDistSet(FFH_sendMesh + m, &sendMesh<Mesh>);
   ffDistSet(FFH_recvMesh + m, &recvMesh<Mesh>);
+  ffDistSet(FFH_gatherPiecesCover + m, &gatherPiecesCover<Mesh>);
 }
 static struct FFDistRegisterDistributeMesh {
   FFDistRegisterDistributeMesh() {
