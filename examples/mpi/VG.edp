@@ -9,7 +9,7 @@ include "cube.idp"
 real ttgv=1e10;
 //string ssparams="nprow=1, npcol="+mpisize;
 
-int[int]  Nxyz=[40,8,8];
+int[int]  Nxyz=[20,4,4];// coarse: under the time limit of make check with the debug builds
 real [int,int]  Bxyz=[[0.,5.],[0.,1.],[0.,1.]];
 int [int,int]  Lxyz=[[1,1],[2,2],[2,2]];
 mesh3 Th=Cube(Nxyz,Bxyz,Lxyz);
