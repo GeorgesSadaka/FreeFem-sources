@@ -12,8 +12,10 @@
 //      d'erreur), pour chaque type d'item et chaque mode ;
 //   R  les erreurs sont refusees sur TOUS les rangs concernes.
 //
-//  Modes : plot(u) image globale (elements possedes, maillage fusionne),
-//  plot(u, byrank = 1) un plot par rang, plot(u, rank = r) un seul rang.
+//  Modes : plot(u) le maillage local du rang 0 du monde (comme un plot
+//  ordinaire, sans communication), plot(u, comm = c) image globale
+//  (elements possedes, maillage fusionne), plot(u, byrank = 1) un plot par
+//  rang, plot(u, rank = r) un seul rang.
 //
 //  COMMUNICATEURS (-np 4)
 //   W  mpiCommWorld
@@ -77,6 +79,7 @@ macro VOL(COMM, TG, OV, SCAT) {
     Wdh [w1, w2, w3] = [y - 0.5, 0.5 - x, 0.3];
     PASSES(COMM, TG, "plot(u)                  ", plot(u, wait = 0))
     PASSES(COMM, TG, "plot(u) deux fois (cache)", plot(u, wait = 0); plot(u, wait = 0))
+    PASSES(COMM, TG, "plot(u, comm = COMM)     ", plot(u, comm = COMM, wait = 0))
     PASSES(COMM, TG, "plot(u, byrank = 1)      ", plot(u, byrank = 1, wait = 0))
     PASSES(COMM, TG, "plot(u, rank = 1)        ", plot(u, rank = 1, wait = 0))
     PASSES(COMM, TG, "plot(DTh)                ", plot(DTh, wait = 0))
@@ -88,11 +91,11 @@ macro VOL(COMM, TG, OV, SCAT) {
     PASSES(COMM, TG, "plot(DTh.local) (classique)", plot(DTh.local, wait = 0))
     REFUSED(COMM, TG, "plot(u, rank = 7)        ", plot(u, rank = 7, wait = 0))
     Udh un;
-    REFUSED(COMM, TG, "fonction non initialisee ", plot(un, wait = 0))
+    REFUSED(COMM, TG, "fonction non initialisee ", plot(un, comm = COMM, wait = 0))
     Dmesh3 DTh2 = distribute(Th, overlap = OV, comm = COMM, scatter = SCAT);
     fespace Udh2(DTh2, P1);
     Udh2 v2 = x;
-    REFUSED(COMM, TG, "vecteur sur deux Dmesh   ", plot([w1, v2, w3], wait = 0))
+    REFUSED(COMM, TG, "vecteur sur deux Dmesh   ", plot([w1, v2, w3], comm = COMM, wait = 0))
   }
 }// EOM
 
@@ -160,7 +163,7 @@ if (mpirank == 0) cout << "===== M : types et communicateurs melanges" << endl;
   PASSES(mpiCommWorld, "M", "plot(D3, uS, DL)         ", plot(D3, uS, DL, wait = 0))
   PASSES(mpiCommWorld, "M", "idem byrank              ", plot(D3, uS, DL, byrank = 1, wait = 0))
   DmeshS DSn;
-  REFUSED(mpiCommWorld, "M", "Dmesh non distribue      ", plot(DSn, wait = 0))
+  REFUSED(mpiCommWorld, "M", "Dmesh non distribue      ", plot(DSn, comm = mpiCommWorld, wait = 0))
 }
 
 // tous les rangs du monde doivent arriver ici

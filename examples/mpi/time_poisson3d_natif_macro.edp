@@ -88,7 +88,10 @@ string sp = (solver == "lu")
           : "-ksp_type cg -pc_type gamg -ksp_rtol " + rtol + " -ksp_max_it " + maxit;
 
 /* Memoire residente (ko) lue dans /proc/self/status ; key = "VmRSS:" ou "VmHWM:". */
+// hasProc: /proc/self/status readable (Linux); else (macOS, Windows) the memory is not measured (-1)
+bool hasProc = (exec("test -r /proc/self/status") == 0);
 func real procKB(string key) {
+  if (!hasProc) return -1;
   ifstream fs("/proc/self/status");
   string w; real val = -1;
   for (int i = 0; i < 400; ++i) {
@@ -98,7 +101,7 @@ func real procKB(string key) {
   return val;
 }
 /* Remet VmHWM au niveau courant de VmRSS. */
-func int resetPeak() { ofstream g("/proc/self/clear_refs"); g << "5"; return 0; }
+func int resetPeak() { if (hasProc) { ofstream g("/proc/self/clear_refs"); g << "5"; } return 0; }
 
 real tMesh = 0, tDist = 0, tAsm = -1, tSetup = -1, tSol = 0, tSol2 = 0, tTotal = 0, err = 0;
 real rss0 = 0, hwm = 0;

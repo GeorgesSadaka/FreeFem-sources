@@ -115,7 +115,10 @@ string gname    = (geom == 1 ? "cube" : "L");
 macro G1() (1 + 2*x - 3*y + 0.5*z)// EOM
 
 /* Memoire residente (ko) lue dans /proc/self/status ; key = "VmRSS:" ou "VmHWM:". */
+// hasProc: /proc/self/status readable (Linux); else (macOS, Windows) the memory is not measured (-1)
+bool hasProc = (exec("test -r /proc/self/status") == 0);
 func real procKB(string key) {
+  if (!hasProc) return -1;
   ifstream f("/proc/self/status");
   string w; real v = -1;
   for (int i = 0; i < 400; ++i) {
@@ -125,7 +128,7 @@ func real procKB(string key) {
   return v;
 }
 /* Remet VmHWM au niveau courant de VmRSS. */
-func int resetPeak() { ofstream g("/proc/self/clear_refs"); g << "5"; return 0; }
+func int resetPeak() { if (hasProc) { ofstream g("/proc/self/clear_refs"); g << "5"; } return 0; }
 
 /* Maximum sur les rangs d'une duree locale. */
 func real tmax(real d) { real dl = d, g = 0; mpiAllReduce(dl, g, mpiCommWorld, mpiMAX); return g; }

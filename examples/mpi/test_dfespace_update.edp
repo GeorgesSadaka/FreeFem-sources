@@ -167,7 +167,8 @@ fespace Vh(D, P1);
   Vh p = fx;
   PASSES(mpiCommWorld, "T5", "plot(u) a jour              ", plot(p, wait = 0))
   D = DIST(Th2);
-  REFUSED(mpiCommWorld, "T5", "plot(u) en retard           ", plot(p, wait = 0))
+  // (the default plot is local to rank 0: the refusal on all the ranks goes through the global plot comm=)
+  REFUSED(mpiCommWorld, "T5", "plot(u) en retard           ", plot(p, comm = mpiCommWorld, wait = 0))
   p = p;
   PASSES(mpiCommWorld, "T5", "plot(u) apres u = u         ", plot(p, wait = 0))
 }
