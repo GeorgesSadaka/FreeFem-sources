@@ -1,0 +1,117 @@
+// advection in 1D (meshL) by finite volumes on the median dual mesh, periodic, parallel on a native distributed mesh
+//   (DmeshL) with the distributed adaptation of the mesh, no global mesh during the computation: the parallel version
+//   of freevol_advectiondm1d_periodic_adapt.edp
+//   u_t + (V u)_x = 0 on [0,4], V = 1, up to t = 4 (one turn: the solution is back to the initial data)
+//   data: a periodic Gaussian exp(-((x-1)/0.3)^2) (with its images at x-4 and x+4)
+//   distribution: DmeshL Th = distribute(ThG, overlap=2*order-1, periodic=[[1],[2]]) (any partition, metis by
+//   default): the vertices x = 0 and x = 4 are linked by fvscheme(..., periodic=[[1],[2]]) (their 2 half control
+//   volumes form one control volume), a process with one of them has the other one too; the dual mesh
+//   Thstar = builddualmesh(Th) of the local mesh
+//   scheme: P1 unknown (one value per control volume, fespace Vh(Th, P1) given directly to fvscheme
+//   (eq="advectiondm") and fluxupdate), MUSCL (order 2) and Heun in time; the time step the min on all the
+//   processes; Mat A(Vh, owned=true): exchange(A, ur[], scaled=true) gives the overlap vertices the flux balance
+//   of their process
+//   adaptation (every nadapt iterations), distributed:
+//   - DmeshL ThOld = Th (the old mesh kept), Th = adaptmeshddm(Th, u, up, V1, ...): each process remeshes its own
+//     pieces with their ends fixed, then the overlap built by the neighbours (2*order-1 layers, the DmeshL kept
+//     periodic)
+//   - remapP1ddmBuild(ThOld, Th, R) + remapP1ddmApply: u, V1 and uBC transferred (the limited affine reconstruction
+//     on the owned old control volumes integrated exactly on the new ones, sum |C_i| u_i conserved exactly), then
+//     the new Mat A, Thstar = builddualmesh(Th) (fvscheme rebuilds itself), exchange
+//   at the end: the mass sum |C_i| u_i (and the initial one), the discrete L2 error
+//   sqrt(sum |C_i| (u_i - uex(x_i))^2) (uex: the initial data translated by t), the computing time; the sums over
+//   the processes with A.D on the control volumes (1 on the vertices of this process, 0 otherwise: each control
+//   volume counted once)
+// options: -adapt (1, or 0: fixed mesh), -n (200), -nadapt (20), -err (0.002), -hmin (0.002), -hmax (0.2),
+//          -order (2 or 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_advectiondm1d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed meshL; remapP1ddmBuild/Apply/Free
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "1D dual adapted" : "1D dual fixed";
+int n = getARGV("-n", 200), nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2);
+real erru = getARGV("-err", 0.002), hmin = getARGV("-hmin", 0.002), hmax = getARGV("-hmax", 0.2);
+real Tf = 4.;
+real L = 4.;
+int ov = 2*order - 1;                       // the overlap: 2*order-1 layers on the dual
+meshL ThG = segment(n, [L*x, 0, 0]);        // labels: 1 at x = 0, 2 at x = 4 (the global mesh, at the start)
+macro ThPeriodicity()[[1],[2]]// EOM the periodic ends: 1 (the left end) and 2 (the right end)
+DmeshL Th = distribute(ThG, overlap = ov, periodic = ThPeriodicity);
+meshdualL Thstar = builddualmesh(Th);       // the dual mesh of the local mesh: the control volumes of the scheme
+fespace Vh(Th, P1);                         // the unknowns (one per control volume, on the local mesh)
+fespace Phstar(Thstar, P0);                 // one value per control volume
+Mat A(Vh, owned=true);                      // the exchanges on the overlap: the value of the process of the vertex
+Phstar Dw;                                  // A.D on the control volumes: the global sums
+Dw[] = A.D;
+// the sum over the global dual mesh of |C_i| w_i (in 1D w[] = u[]: one value per control volume)
+NewMacro intddm(uu, m)
+{
+  Phstar ws;
+  ws[] = uu[];
+  real ml = int1d(Thstar)(Dw*ws);
+  mpiAllReduce(ml, m, mpiCommWorld, mpiSUM);
+} EndMacro
+// the periodic initial data: the Gaussian and its neighboring images
+func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*L)/.3)^2); return s; }
+Vh u = gp(x), up, ur = 0, uBC = 0;
+Vh V1 = 1;                                  // velocity
+int[int] labBC = [1,0, 2,1];                // no effect on the periodic boundaries; the interfaces (-111111): Neumann
+fvscheme FV([V1], eq="advectiondm", labelBC=labBC, numflux=2, order=order, periodic=ThPeriodicity);// rebuilt after each adaptation
+real mass0;
+intddm(u, mass0)
+real t = 0, dt, dtsub, dtl, CFL = 0.9;
+real t0 = mpiWtime();                       // the total computing time
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(u, cmm=name + " periodic: initial data | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=1, comm=mpiCommWorld);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to u and to the solution of the previous step
+    DmeshL ThOld = Th;                      // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, u, up, V1, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(Vh, owned=true); A = An; }// the exchanges on the new mesh
+    real[int] uNew(1), V1New(1), uBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(ThOld, Th, Rmap);       // the geometry and the exchange lists once
+    remapP1ddmApply(Rmap, u[], uNew);       // limited affine reconstruction, sum |C_i| u_i conserved
+    remapP1ddmApply(Rmap, V1[], V1New);
+    remapP1ddmApply(Rmap, uBC[], uBCNew);
+    remapP1ddmFree(Rmap);
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme and Phstar follow it
+    Dw = 0; Dw[] = A.D;
+    u = 0; u[] = uNew; exchange(A, u[], scaled=true);         // the overlap vertices: the value of their process
+    V1 = 0; V1[] = V1New; exchange(A, V1[], scaled=true);
+    uBC = 0; uBC[] = uBCNew; exchange(A, uBC[], scaled=true);
+    up = 0; ur = 0;
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [u], [ur], [uBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(A, ur[], scaled=true);         // ur of the overlap vertices: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(u, cmm=name + " periodic: solution at t = " + t + " | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=0,
+         comm=mpiCommWorld);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the results: sums over the processes (A.D: each control volume once)
+func uex = gp(x - t - floor((x - t)/L)*L);  // the initial data translated by t (periodic)
+real mass, err2;
+intddm(u, mass)
+{ Vh e2 = (u - uex)^2; intddm(e2, err2) }
+int ntg = Th.ntglobal;
+if (mpirank == 0) {
+  cout << name << " periodic (" << mpisize << " processes, DmeshL, order " << order << "): t = " << t << " , " << it
+       << " steps , " << ntg << " segments , mass = " << mass << " (initial " << mass0 << ") , discrete L2 error "
+       << sqrt(err2) << endl;
+  cout << "computing time: total " << mpiWtime()-t0 << " s" << endl;
+}
+plot(u, cmm=name + " periodic: solution at t = " + t + " | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=1,
+     comm=mpiCommWorld);

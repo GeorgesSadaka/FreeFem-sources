@@ -3,7 +3,7 @@
 //   the dual mesh, mesh: P1 unknowns, one control volume by vertex), chosen in the script by macro case() <name>//
 //   before include "freevol_swtopodm_cases_2D.idp" (getARGV.idp included before: options of the cases); the same cases as
 //   freevol_swtopo_cases_2D.idp of freevol_swtopo (P0 unknowns)
-// each case defines: the mesh Th, z0 (topography), h0 (H), hu0 (Hu), gr (gravity), Tf (final time), dtplot (plot
+// each case defines: the mesh ThG, z0 (topography), h0 (H), hu0 (Hu), gr (gravity), Tf (final time), dtplot (plot
 // interval), bbsw (plot window) and labBC ([label,type,...], type 0 Dirichlet, 1 Neumann (default), 2 wall,
 // 3 Dirichlet and wall)
 //   - 2DHillyFlooding: water flooding a hilly topography (H+zb = 40 for x > 70, dry elsewhere)
@@ -28,7 +28,7 @@ IFMACRO(case,2DHillyFlooding)
   border bb(t=0,1) { x=xp1 ; y=yp+(yp1-yp)*t ; label=2; }
   border cc(t=0,1) { x=xp+(xp1-xp)*(1.-t) ; y=yp1 ; label=2; }
   border dd(t=0,1) { x=xp ; y=yp+(yp1-yp)*(1.-t) ; label=2; }
-  mesh Th = buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
+  mesh ThG = buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
   func z0 = 5.*(10.+(x/20.-10.*cos((y/5.-10.-4.*cos(x/10.))/4.))*(x/20.-10.*cos((y/5.-10.-4.*cos(x/10.))/4.)<0.));
   func h0 = (x>70)*max(40.-z0,0.);
   func hu0 = 0.;
@@ -46,7 +46,7 @@ IFMACRO(case,2DCircularDambreak)
   border BC(t=cc,dd){x=bb; y=t;label=2;};
   border CD(t=bb,aa){x=t; y=dd;label=3;};
   border DA(t=dd,cc){x=aa; y=t;label=4;};
-  mesh Th = buildmesh(AB(Npx)+BC(Npy)+CD(Npx)+DA(Npy),splitpbedge=1);
+  mesh ThG = buildmesh(AB(Npx)+BC(Npy)+CD(Npx)+DA(Npy),splitpbedge=1);
   func z0 = -1.;func h0 = (dist(x-xp,y-yp)<=(R/4.)) - z0;
   //func z0 = -1.;func h0 = exp(-(x-xp)^2/100.-(y-yp)^2/100.) - z0;
   func hu0 = 0.;
@@ -64,7 +64,7 @@ IFMACRO(case,2DTiltedLake)
   border bb(t=0,1) { x=xp1 ; y=yp+(yp1-yp)*t ; label=2; }
   border cc(t=0,1) { x=xp+(xp1-xp)*(1.-t) ; y=yp1 ; label=2; }
   border dd(t=0,1) { x=xp ; y=yp+(yp1-yp)*(1.-t) ; label=2; }
-  mesh Th = buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
+  mesh ThG = buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
   func z0 = -1.;func h0 = x+2.;
   func hu0 = 0.;
   // boundary conditions: walls on the 4 sides (label 2)
@@ -80,7 +80,7 @@ IFMACRO(case,2DVortex)
      border bb(t=0.,1.){x=L;y=Haut*(2.*t-1.);label=2;};
      border cc(t=0.,1.){x=L*(1.-2.*t);y=Haut;label=3;};
      border dd(t=0.,1.){x=-L;y=Haut*(1.-2.*t);label=4;};
-     mesh Th=buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
+     mesh ThG=buildmesh(aa(Npx)+bb(Npx)+cc(Npx)+dd(Npx),splitpbedge=1);
      func z0=0.;
      func hu0 = 0.;
      real gamma=2.;
@@ -117,7 +117,7 @@ IFMACRO(case,2DCircleHump)
   // options: -R (radius), -h (size of the cells), -x0 (center of the hump), -bc (2: wall, 1: Neumann)
   real R=getARGV("-R",10.), hm=getARGV("-h",0.5), xg=getARGV("-x0",0.);
   border C(t=0,2*pi){x=R*cos(t); y=R*sin(t); label=1;}
-  mesh Th=buildmesh(C(int(2*pi*R/hm)));
+  mesh ThG=buildmesh(C(int(2*pi*R/hm)));
   real dtplot=.1,Tf=5.;
   macro bbsw() [[-20.,-20.],[20.,20.]]// the window of the plots [[xmin,ymin],[xmax,ymax]] (plotFreeVolbb)
   real gr=9.81;
@@ -139,7 +139,7 @@ IFMACRO(case,2DDambreakdrybedObstacle)
   border dd(t=0,1) { x=xp ; y=yp+(yp1-yp)*(1.-t) ; label=2; }
   //mesh Th1 = buildmesh(aa(Npx)+bb(Npy)+cc(Npx)+dd(Npy),splitpbedge=1);
   int[int] lab=[2,2,2,2];
-  mesh Th = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
+  mesh ThG = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
   func z0 = -((x < 618.)*0.
             + (x >= 618. && x < 653.)*(-0.2143*x + 0.2143*618.)
             + (x >= 653. && x <= 683.)*(-7.5)
@@ -162,7 +162,7 @@ IFMACRO(case,2DDambreakdrybed)
   border dd(t=0,1) { x=xp ; y=yp+(yp1-yp)*(1.-t) ; label=2; }
   //mesh Th1 = buildmesh(aa(Npx)+bb(Npy)+cc(Npx)+dd(Npy),splitpbedge=1);
   int[int] lab=[2,2,2,2];
-  mesh Th = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
+  mesh ThG = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
   func z0 = 0.;
   func h0 = 1.*(x<=100.) - z0(x,y);
   real gr=9.81;
@@ -180,9 +180,9 @@ IFMACRO(case,2DRunupSynolakis)
   border bb(t=0,1) { x=xp1 ; y=yp+(yp1-yp)*t ; label=2; }
   border cc(t=0,1) { x=xp+(xp1-xp)*(1.-t) ; y=yp1 ; label=2; }
   border dd(t=0,1) { x=xp ; y=yp+(yp1-yp)*(1.-t) ; label=2; }
-  //mesh Th = buildmesh(aa(Npx)+bb(Npy)+cc(Npx)+dd(Npy),splitpbedge=1);
+  //mesh ThG = buildmesh(aa(Npx)+bb(Npy)+cc(Npx)+dd(Npy),splitpbedge=1);
   int[int] lab=[2,2,2,2];
-  mesh Th = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
+  mesh ThG = square(Npx,Npy,[x*(xp1-xp)+xp,y*(yp1-yp)+yp],label=lab,flags=3);
   real x0c = 19.85, height=1.;
   func z0 = (x < -x0c) ? -height : (x/x0c);
   real Am = 0.0185;
@@ -199,7 +199,7 @@ ENDIFMACRO
 IFMACRO(case,2DPeriodicLakeAtRest)
   real L=10.;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx,Npx,[L*x,L*y]);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx,Npx,[L*x,L*y]);// labels 1 bottom, 2 right, 3 top, 4 left
   func z0 = 0.3*sin(2.*pi*x/L)*cos(2.*pi*y/L) + 0.2*cos(4.*pi*x/L);// periodic topography
   func h0 = 2. - z0;
   func hu0 = 0.;
@@ -211,7 +211,7 @@ ENDIFMACRO
 IFMACRO(case,2DPeriodicHump)
   real L=10.;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx,Npx,[L*x,L*y]);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx,Npx,[L*x,L*y]);// labels 1 bottom, 2 right, 3 top, 4 left
   func z0 = 0.3*sin(2.*pi*x/L)*cos(2.*pi*y/L) + 0.2*cos(4.*pi*x/L);// periodic topography
   func h0 = 2. - z0 + 0.5*exp(-((x-0.3*L)^2+(y-0.5*L)^2)/2.);
   func hu0 = 0.5*h0;

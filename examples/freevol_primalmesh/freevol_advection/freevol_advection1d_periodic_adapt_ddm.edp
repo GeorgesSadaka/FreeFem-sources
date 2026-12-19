@@ -1,0 +1,101 @@
+// advection in 1D (meshL) by finite volumes, periodic, parallel on a native distributed mesh (DmeshL) with the
+//   distributed adaptation of the mesh, no global mesh during the computation: the parallel version of
+//   freevol_advection1d_periodic_adapt.edp: u_t + (V u)_x = 0 on [0,L], L = 4, V = 1, up to t = 4 (one turn: the
+//   solution is back to the initial data)
+//   data: a periodic Gaussian exp(-((x-1)/0.3)^2) (the data in the script, no macro case)
+//   distribution: DmeshL Th = distribute(ThG, overlap=order, periodic=[[1],[2]]) (ThG = segment(n, ...) the global
+//   mesh at the start; any partition, metis by default: a process with one end has the cells at the other one too,
+//   the 2 ends glued by fvscheme(..., periodic=[[1],[2]]))
+//   scheme: P0 unknown (fespace Ph(Th, P0) given directly to fvscheme and fluxupdate, on the local mesh of each
+//   process), MUSCL (order 2) and Heun in time; the time step the min on all the processes; Mat A(Ph, owned=true)
+//   (Th.owned: 1 on the segments of this process, 0 on the overlap): exchange(A, ur[], scaled=true) gives the overlap
+//   cells the residual of their process; int1d(Th): the global integrals
+//   adaptation (every nadapt iterations), distributed:
+//   - DmeshL ThOld = Th (the old mesh kept), Th = adaptmeshddm(Th, u, up, V1, ...): each process remeshes its own
+//     pieces with their ends fixed (the interfaces and the ends of the mesh), then the overlap built by the
+//     neighbours (the DmeshL kept periodic); the new Mat A
+//   - remapP0ddmBuild(ThOld, Th, R) + remapP0ddmApply + remapP0ddmFree: u, V1 and uBC transferred (the limited affine
+//     reconstruction, mass conserved exactly), then exchange with A (fvscheme rebuilds itself)
+//   at the end: the number of steps and of segments, the mass (and the initial one), max u, the L2 error with
+//   respect to the exact solution, the computing time
+// options: -adapt (1, or 0: fixed mesh), -n (segments, 200), -nadapt (20), -err (0.002), -hmin (0.002), -hmax (0.2),
+//          -order (2 or 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_advection1d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed meshL; remapP0ddmBuild/Apply/Free
+include "getARGV.idp"
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "1D adapted" : "1D fixed";
+int n = getARGV("-n", 200), nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2);
+real erru = getARGV("-err", 0.002), hmin = getARGV("-hmin", 0.002), hmax = getARGV("-hmax", 0.2);
+real Tf = 4.;
+real L = 4.;
+meshL ThG = segment(n, [L*x, 0, 0]);        // labels: 1 at x = 0, 2 at x = 4 (the global mesh, at the start)
+macro ThPeriodicity()[[1],[2]]// EOM the periodic ends: 1 (the left end) and 2 (the right end)
+DmeshL Th = distribute(ThG, overlap = order, periodic = ThPeriodicity);// overlap: order cells (the MUSCL stencil)
+fespace Ph(Th, P0);                         // the unknowns (on the local mesh of this process)
+Mat A(Ph, owned=true);                      // the exchanges on the overlap: the value of the process of the cell
+// the periodic initial data: the Gaussian and its neighboring images
+func real gp(real xx) { real s = 0; for (int i = -1; i <= 1; i++) s += exp(-((xx-1-i*L)/.3)^2); return s; }
+Ph u = gp(x), up, ur = 0, uBC = 0;
+Ph V1 = 1;                                  // velocity
+int[int] labBC = [1,0, 2,1];                // no effect on the periodic boundaries; the interfaces (-111111): Neumann
+fvscheme FV([V1], eq="advection", labelBC=labBC, numflux=2, order=order,
+            periodic=ThPeriodicity);// rebuilt after each adaptation
+real mass0 = int1d(Th)(u);                  // global integral (the owned cells of all the processes)
+real t = 0, dt, dtsub, dtl, CFL = 0.9;
+real t0 = mpiWtime();                       // the total computing time
+real dtplot = .1, tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(u, cmm=name + " periodic: initial data | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=1, comm=mpiCommWorld);
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to u and to the solution of the previous step
+    DmeshL ThOld = Th;                      // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, u, up, V1, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(Ph, owned=true); A = An; }// the exchanges on the new mesh
+    real[int] uNew(1), V1New(1), uBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(ThOld, Th, Rmap);       // the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, u[], uNew);       // limited affine reconstruction, mass conserved
+    remapP0ddmApply(Rmap, V1[], V1New);
+    remapP0ddmApply(Rmap, uBC[], uBCNew);
+    remapP0ddmFree(Rmap);
+    u = 0; u[] = uNew;
+    V1 = 0; V1[] = V1New;
+    uBC = 0; uBC[] = uBCNew;
+    exchange(A, u[], scaled=true);          // the overlap cells: the values of their process
+    exchange(A, V1[], scaled=true);
+    exchange(A, uBC[], scaled=true);
+    up = 0; ur = 0;
+  }
+  up[] = u[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [u], [ur], [uBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(A, ur[], scaled=true);         // ur of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    u[] -= dt*ur[];
+    if (l == 1) t += dt;
+    if (l == 2) { u[] += up[]; u[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(u, cmm=name + " periodic: solution at t = " + t + " | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=0,
+         comm=mpiCommWorld);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the results: global integrals and extrema over the processes
+func uex = gp(x - t - floor((x - t)/L)*L);  // the initial data translated by t (periodic)
+real mass = int1d(Th)(u), err = sqrt(int1d(Th)((u-uex)^2));
+real umaxl = u[].max, umax;
+mpiAllReduce(umaxl, umax, mpiCommWorld, mpiMAX);
+int ntg = Th.ntglobal;
+if (mpirank == 0) {
+  cout << name << " periodic (" << mpisize << " processes, DmeshL, order " << order << "): t = " << t << " , " << it
+       << " steps , " << ntg << " segments , mass = " << mass << " (initial " << mass0 << ") , max u = " << umax
+       << " , L2 error = " << err << endl;
+  cout << "computing time: total " << mpiWtime()-t0 << " s" << endl;
+}
+plot(u, cmm=name + " periodic: solution at t = " + t + " | xlabel=x | ylabel=u | yrange=-0.1:1.1", wait=1,
+     comm=mpiCommWorld);

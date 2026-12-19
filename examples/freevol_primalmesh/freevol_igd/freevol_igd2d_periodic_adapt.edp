@@ -17,7 +17,8 @@
 include "getARGV.idp"
 // cases: 2DPeriodicVortex
 macro case() 2DPeriodicVortex//
-include "freevol_igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, rhou0, rhov0, Tf, labBC, ...)
+include "freevol_igd_cases_2D.idp"// the data of the case (gamma, kappa, the mesh ThG, rho0, rhou0, rhov0, Tf, labBC, ...)
+mesh Th = ThG;                         // the mesh of the case
 // plotFreeVol2d(Th, rho, 0, {options of plot}): rho as a volume above a flat ground, see plotFreeVol.idp (the window
 // bbsw cuts the domain at y = 0: through the center of the vortex)
 include "plotFreeVol.idp"

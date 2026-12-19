@@ -33,7 +33,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 2DViscousPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_eulerdm_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, p0, Tf, bbsw, labBC, ...)
+include "freevol_eulerdm_cases_2D.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, p0, Tf, bbsw, labBC, ...)
+mesh Th = ThG;                         // the mesh of the case
 Tf=getARGV("-Tf",Tf);
 bool adapt=getARGV("-adapt",1);
 string name = adapt ? "euler 2D dual viscous periodic adapted" : "euler 2D dual viscous periodic fixed";
@@ -49,6 +50,7 @@ fespace Phstar(Thstar, P0);                // the plots on the control volumes
 // the finite elements of the viscous terms: periodic (the linked vertices are one dof)
 fespace Vhp(Th, P1, periodic=[[1,x],[3,x],[2,y],[4,y]]);
 fespace Vhp2(Th, [P1,P1], periodic=[[1,x],[3,x],[2,y],[4,y]]);// the velocity
+fespace VhpK(Th, [P1,P1,P1,P1], periodic=[[1,x],[3,x],[2,y],[4,y]]);// the unknowns, linked
 fespace Ph(Th, P0);                        // the gradients of P1
 // the matrices of the viscous terms which do not depend on the solution: built once per mesh
 matrix KU, KE, DX, DY, MD;
@@ -86,15 +88,13 @@ for (it = 0; t < Tf - 1e-10; it++) {
     remapP1Free(Rmap);
     [rhor,rhour,rhovr,Er] = [0,0,0,0]; [rhop,rhoup,rhovp,Ep] = [0,0,0,0];
     {// the linked vertices are one control volume: the same values (their mean weighted by the areas of the pieces)
-      real[int] cva = Thstar.cvarea;
-      matrix IP=interpolate(Vh,Vhp);
-      real[int] cvap=IP'*cva;
-      Vh f; Vhp fp;
-      for (int c = 0; c < 4; c++) {
-        for (int i = 0; i < Th.nv; i++) f[][i] = cva[i]*rho[][4*i+c];
-        fp[] = IP'*f[]; fp[] = fp[]./cvap; f[] = IP*fp[];
-        for (int i = 0; i < Th.nv; i++) rho[][4*i+c] = f[][i];
-      }
+      matrix IPK = interpolate(VhK, VhpK);  // VhpK -> VhK: the vertices of each linked dof, the 4 components
+      Vh cv; cv[] = Thstar.cvarea;
+      int[int] u2v = [0,0,0,0];
+      matrix E = interpolate(VhK, Vh, U2Vc=u2v);// Vh -> VhK: the same value in the 4 components
+      real[int] cvK = E*cv[];             // |C_i| for the 4 components
+      real[int] w = cvK .* rho[], wp = IPK'*w, cvp = IPK'*cvK;
+      wp = wp ./ cvp; rho[] = IPK*wp;
     }
   }
   rhop[] = rho[];

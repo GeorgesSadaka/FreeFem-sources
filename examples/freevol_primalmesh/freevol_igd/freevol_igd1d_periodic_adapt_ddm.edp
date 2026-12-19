@@ -1,0 +1,116 @@
+// isentropic gas dynamics in 1D (meshL) by finite volumes, periodic, parallel on a native distributed mesh (DmeshL)
+//   with the distributed adaptation of the mesh, no global mesh during the computation: the parallel version of
+//   freevol_igd1d_periodic_adapt.edp
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, p = kappa rho^gamma
+//   gamma = 1.4, kappa = 1 (parameters=[gamma,kappa]), on [0,L], L = 2, up to t = Tf (2)
+//   data (macro case, here 1DPeriodicWave; the data of the cases: freevol_igd_cases_1D.idp, included after
+//   macro case()):
+//   - 1DPeriodicConstant: a constant state (rho = 1, u = 1): it stays constant
+//   - 1DPeriodicWave: a periodic wave rho = 1+0.3 sin(2 pi x/L), u = 1: it steepens into shocks which cross the
+//     periodic boundary
+//   distribution: DmeshL Th = distribute(ThG, overlap=order, periodic=[[1],[2]]) (ThG = segment(n, ...) the global
+//   mesh at the start; any partition, metis by default: a process with one end has the cells at the other one too,
+//   the 2 ends glued by fvscheme(..., periodic=[[1],[2]]))
+//   scheme: P0 unknowns [rho, rho u] (fespace PhK(Th, [P0,P0]) given directly to fvscheme and fluxupdate, on the
+//   local mesh of each process), MUSCL (order 2) and Heun in time; the time step the min on all the processes;
+//   Mat AK(PhK, owned=true) (Th.owned for the 2 components: 1 on the segments of this process, 0 on the overlap):
+//   exchange(AK, Hr[], scaled=true) gives the overlap cells the residual of their process
+//   adaptation (every nadapt iterations), distributed:
+//   - DmeshL ThOld = Th (the old mesh kept), Th = adaptmeshddm(Th, rho, rho u, ...): each process remeshes its own
+//     pieces with their ends fixed, then the overlap built by the neighbours (the DmeshL kept periodic); the new
+//     Mat AK
+//   - remapP0ddmBuild(ThOld, Th, R) + remapP0ddmApply + remapP0ddmFree: [rho, rho u] (the 2 components together:
+//     the same limiter) and the boundary data transferred (mass and momentum conserved exactly), then exchange with
+//     AK (fvscheme rebuilds itself)
+//   at the end (global integrals, the owned cells): the mass and the momentum (conserved exactly), min and max of rho
+//   (1DPeriodicConstant: max |rho-1| and max |rho u-1|)
+// options: -adapt (1, or 0: fixed mesh), -n (segments, 50), -nadapt (20), -err (0.01), -hmin (0.005),
+//          -hmax (0.1), -Tf (2), -order (2 or 1), -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_igd1d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed meshL; remapP0ddmBuild/Apply/Free
+include "getARGV.idp"
+// cases: 1DPeriodicConstant, 1DPeriodicWave
+IFMACRO(!case)
+  macro case() 1DPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_igd_cases_1D.idp"// the data of the case (gamma, kappa, the domain, Npx, rho0, rhou0, Tf, dtplot)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "igd 1D adapted" : "igd 1D fixed";
+int n = getARGV("-n", Npx), nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2), lim = getARGV("-lim", 1);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.005), hmax = getARGV("-hmax", 0.1);
+Tf = getARGV("-Tf", Tf);
+real CFL = .5;
+meshL ThG = segment(n, [xp+(xp1-xp)*x, 0, 0]);// labels: 1 and 2 at the ends (the global mesh, at the start)
+macro ThPeriodicity()[[1],[2]]// EOM the periodic ends: 1 (the left end) and 2 (the right end)
+DmeshL Th = distribute(ThG, overlap = order, periodic = ThPeriodicity);// overlap: the stencil of the scheme
+fespace PhK(Th, [P0,P0]);
+Mat AK(PhK, owned=true);                 // the exchanges of the unknowns on the overlap
+PhK [H,Hu] = [rho0, rhou0], [HBC,HuBC] = [0,0], [Hr,Hur] = [0,0], [Hp,Hup];
+real[int] params = [gamma, kappa];
+int[int] labBC = [1,1, 2,1];               // no effect on the periodic ends; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu], order=order, eq="igd", labelBC=labBC, limiter=lim, numflux=2, parameters=params,
+            periodic=ThPeriodicity);// rebuilt after each adaptation
+real m0 = int1d(Th)(H), q0 = int1d(Th)(Hu);// global integrals (the owned cells of all the processes)
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plot(H, cmm=name + " periodic: rho at t = 0 | xlabel=x | ylabel=rho", wait=1, comm=mpiCommWorld);
+real t = 0, dt, dtsub, dtl;
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to rho and rho u
+    DmeshL ThOld = Th;                      // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, H, Hu, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(PhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(ThOld, Th, Rmap);       // the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, H[], UNew);      // the 2 components together (the same limiter)
+    remapP0ddmApply(Rmap, HBC[], UBCNew);    // the boundary values, in the same way
+    remapP0ddmFree(Rmap);
+    [H,Hu] = [0,0]; H[] = UNew; exchange(AK, H[], scaled=true);// the overlap: the values of their process
+    [HBC,HuBC] = [0,0]; HBC[] = UBCNew; exchange(AK, HBC[], scaled=true);
+    [Hr,Hur] = [0,0]; [Hp,Hup] = [0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu], [Hr,Hur], [HBC,HuBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);        // the residual of the overlap: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plot(H, cmm=name + " periodic: rho at t = " + t + " | xlabel=x | ylabel=rho", wait=0, comm=mpiCommWorld);
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the results: global integrals and the owned cells (sums and extrema over the processes)
+real mass = int1d(Th)(H), mom = int1d(Th)(Hu);
+real rmin, rmax, dr, dq;
+{
+  fespace Ph(Th, P0);
+  Ph own;
+  own[] = Th.owned;                          // 1 on the cells of this process, 0 on the overlap
+  // the overlap cells masked by a neutral value (the P0 interpolation of P0 functions: the values of the cells)
+  Ph rmn = own > 0.5 ? H : 1e30, rmx = own > 0.5 ? H : -1e30;
+  Ph dH = own > 0.5 ? abs(H - 1.) : 0., dHu = own > 0.5 ? abs(Hu - 1.) : 0.;
+  real rminl = rmn[].min, rmaxl = rmx[].max, drl = dH[].max, dql = dHu[].max;
+  mpiAllReduce(rminl, rmin, mpiCommWorld, mpiMIN);
+  mpiAllReduce(rmaxl, rmax, mpiCommWorld, mpiMAX);
+  mpiAllReduce(drl, dr, mpiCommWorld, mpiMAX);
+  mpiAllReduce(dql, dq, mpiCommWorld, mpiMAX);
+}
+int ntg = Th.ntglobal;
+if (mpirank == 0) {
+  cout << name << " periodic (" << mpisize << " processes, DmeshL, case " << Stringification(case) << ", order "
+       << order << "): t = " << t << " , " << it << " steps , " << ntg << " segments" << endl;
+  cout << "  conservation: mass " << mass << " (deviation " << mass-m0 << ") , momentum deviation " << mom-q0
+       << " , min rho " << rmin << " , max rho " << rmax << endl;
+  IFMACRO(case,1DPeriodicConstant)
+    cout << "  constant state: max |rho-1| " << dr << " , max |rho u-1| " << dq << endl;
+  ENDIFMACRO
+}
+plot(H, cmm=name + " periodic: rho at t = " + t + " | xlabel=x | ylabel=rho", wait=1, comm=mpiCommWorld);

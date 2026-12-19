@@ -29,7 +29,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 3DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_swtopodm_cases_3D.idp"// the data of the case (the mesh Th, z0, h0, hu0, gr, Tf, labBC, ...)
+include "freevol_swtopodm_cases_3D.idp"// the data of the case (the mesh ThG, z0, h0, hu0, gr, Tf, labBC, ...)
+mesh3 Th = ThG;                        // the mesh of the case
 bool adapt = getARGV("-adapt", 1);
 string name = adapt ? "3D adapted" : "3D fixed";
 int nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2), lim = getARGV("-lim", 1);

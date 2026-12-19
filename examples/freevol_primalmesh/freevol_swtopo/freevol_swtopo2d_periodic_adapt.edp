@@ -24,6 +24,7 @@ IFMACRO(!case)
   macro case() 2DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
 include "freevol_swtopo_cases_2D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
+mesh Th = ThG;                         // the mesh of the case
 // plotFreeVol2d(Th, H, zb, {options of plot}): the ground (grey) and the water (blue), see plotFreeVol.idp
 include "plotFreeVol.idp"
 plotFreeVolbb(bbsw)

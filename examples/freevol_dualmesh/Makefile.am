@@ -29,7 +29,14 @@ all-local: all.edp freefem++.pref
 # euler, igd and swtopo, the only ones in git, see .gitignore);
 # the parallel examples (a line // NBPROC n) are run by ff-mpirun (TEST_FFPPMPI) on n processes, only with MPI and
 # PETSc (and ParMmg for parmmg3d, parmmgs); the long ones are shortened by a line // PARAM -Tf ... (bin/test-driver-ff)
-TESTS_DDM = freevol_advection/freevol_advectiondm2d_periodic_adapt_ddm.edp \
+TESTS_DDM = freevol_advection/freevol_advectiondm1d_periodic_adapt_ddm.edp \
+	freevol_euler/freevol_eulerdm1d_adapt_ddm.edp \
+	freevol_euler/freevol_eulerdm1d_periodic_adapt_ddm.edp \
+	freevol_euler/freevol_eulerdm1d_viscous_adapt_ddm.edp \
+	freevol_euler/freevol_eulerdm1d_viscous_periodic_adapt_ddm.edp \
+	freevol_igd/freevol_igddm1d_periodic_adapt_ddm.edp \
+	freevol_swtopo/freevol_swtopodm1d_periodic_adapt_ddm.edp \
+	freevol_advection/freevol_advectiondm2d_periodic_adapt_ddm.edp \
 	freevol_euler/freevol_eulerdm2d_adapt_ddm.edp \
 	freevol_euler/freevol_eulerdm2d_periodic_adapt_ddm.edp \
 	freevol_euler/freevol_eulerdm2d_viscous_adapt_ddm.edp \

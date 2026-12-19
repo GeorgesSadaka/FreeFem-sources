@@ -21,7 +21,8 @@ IFMACRO(!case)
   macro case() 3DSWave// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
 int order = getARGV("-order", 2), nfl = getARGV("-nf", 2);
-include "freevol_igddm_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, dtplot)
+include "freevol_igddm_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh ThG, rho0, Tf, dtplot)
+meshS Th = ThG;                        // the mesh of the case
 Tf = getARGV("-Tf", Tf);
 meshdualS Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
 fespace Vh(Th, P1);

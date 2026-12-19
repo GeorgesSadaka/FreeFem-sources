@@ -26,7 +26,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 3DSViscousWave// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_eulerdm_cases_3DS.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, the viscous data, ...)
+include "freevol_eulerdm_cases_3DS.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, w0, p0, Tf, the viscous data, ...)
+meshS Th = ThG;                        // the mesh of the case
 Tf=getARGV("-Tf",Tf);
 string name = "euler S dual viscous sphere";
 int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);

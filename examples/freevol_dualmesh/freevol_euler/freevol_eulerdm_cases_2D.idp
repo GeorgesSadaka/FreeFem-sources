@@ -3,7 +3,7 @@
 //   on the dual mesh of F. Bouchut, mesh: P1 unknowns, one control volume by vertex, p = (gamma-1)(E - rho |u|^2/2)),
 //   chosen in the script by macro case() <name>// before include "freevol_eulerdm_cases_2D.idp" (getARGV.idp included
 //   before: options of the cases)
-// each case defines: gamma (the gas law), the mesh Th, rho0, u0, v0, p0 (the initial data), Tf (final time),
+// each case defines: gamma (the gas law), the mesh ThG, rho0, u0, v0, p0 (the initial data), Tf (final time),
 // dtplot (plot interval), bbsw (the window of the plots, plotFreeVolbb), labBC ([label,type,...], type 0 Dirichlet, 1
 // Neumann (default), 2 wall), nfl (numflux: 2 Suliciu/HLLC, 0 HLL, 1 Rusanov), the cases with the viscous terms
 // (2DViscous..., finite elements) also give their data: the viscosity cmu, clambda, the heat conductivity
@@ -39,7 +39,7 @@ IFMACRO(case,2DRiemann)
   border gamma2(t=0.,1.){x=L;y=Ht*t;label=2;};
   border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
-  mesh Th=buildmesh(gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx),splitpbedge=1);
+  mesh ThG=buildmesh(gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx),splitpbedge=1);
   func rhoc=((((x<0.5)&&(y<.5) )? .138 : 0.)+(((x<0.5)&&(y>=.5) )? .5323 : 0.)
       +(((x>=0.5)&&(y<.5) )? .5323 : 0.)+(((x>=0.5)&&(y>=.5) )? 1.5 : 0.));
   func uxc=((x<0.5)? 1.206 : 0.);
@@ -61,7 +61,7 @@ IFMACRO(case,2DDoubleMach)
   border gamma2(t=0.,1.){x=L;y=Ht*t;label=2;};
   border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
-  mesh Th=buildmesh(gamma11(nx/24)+gamma12(nx-nx/24)+gamma2(my)+gamma3(nx)+gamma4(my),splitpbedge=1);
+  mesh ThG=buildmesh(gamma11(nx/24)+gamma12(nx-nx/24)+gamma2(my)+gamma3(nx)+gamma4(my),splitpbedge=1);
   func rhoc=(((y)>=sqrt(3.)*(x-1./6.)) ? 8. : 1.4);
   func uxc=(((y)>=sqrt(3.)*(x-1./6.)) ? 57.16/8. : 0./1.4);
   func uyc=(((y)>=sqrt(3.)*(x-1./6.)) ? -33./8. : 0./1.4);
@@ -93,7 +93,7 @@ IFMACRO(case,2DVortex)
   border gamma2(t=0.,1.){x=L;y=Ht*(2.*t-1.);label=2;};
   border gamma3(t=0.,1.){x=L*(1.-2.*t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=-L;y=Ht*(1.-2.*t);label=4;};
-  mesh Th=buildmesh(gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx),splitpbedge=1);
+  mesh ThG=buildmesh(gamma1(nx)+gamma2(nx)+gamma3(nx)+gamma4(nx),splitpbedge=1);
   // the exact solution at the time targ: the vortex centered at (-3+targ, 0) (periodic in x, of period 2L)
   func real posxv(real targ) { real px = x + 3. - targ + 4.*L; int nx = int(px/(2.*L)); px = px - nx*2.*L; if (px > L) px = px - 2.*L; return px; }
   func real rhoexact(real targ) { real px = posxv(targ); return (1.-(gamma-1.)*5.^2/(8.*gamma*pi^2)*exp(1.-px^2-y^2))^(1./(gamma-1.)); }
@@ -126,7 +126,7 @@ IFMACRO(case,2DRarefactionVacuum)
   border gamma2(t=0.,1.){x=L;y=t*Ht;label=2;};
   border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
-  mesh Th=buildmesh(gamma1(nx)+gamma2(my)+gamma3(nx)+gamma4(my),splitpbedge=1);
+  mesh ThG=buildmesh(gamma1(nx)+gamma2(my)+gamma3(nx)+gamma4(my),splitpbedge=1);
   func h0 = (x<0.5)? 0. : 1.;
   func e0 = (x<0.5)? 1.e-12 : 2.;
   func rho0=h0; func u0=0.; func v0=0.; func p0=(gamma-1.)*h0*e0;
@@ -150,8 +150,8 @@ IFMACRO(case,2DViscousShockTube)
   border gamma32(t=0.5,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
   border gamma5(t=0.,1.){x=0.5*L;y=Ht*(1.-t);label=5;};
-  mesh Th=buildmesh(gamma11(nx/2.)+gamma12(nx/2.)+gamma2(my)+gamma31(nx/2.)+gamma32(nx/2.)+gamma4(my)+gamma5(my),splitpbedge=1);
-  Th=change(Th,rmInternalEdges=1,fregion=0);// the interface x = L/2 (label 5): only to have vertices on it
+  mesh ThG=buildmesh(gamma11(nx/2.)+gamma12(nx/2.)+gamma2(my)+gamma31(nx/2.)+gamma32(nx/2.)+gamma4(my)+gamma5(my),splitpbedge=1);
+  ThG=change(ThG,rmInternalEdges=1,fregion=0);// the interface x = L/2 (label 5): only to have vertices on it
   func rhoc=((x<0.5)? 120. : 1.2);
   func rho0=rhoc; func u0=0.; func v0=0.; func p0=rhoc/gamma;
   int[int] labBC=[1,2,2,2,3,2,4,2];// walls
@@ -173,7 +173,7 @@ IFMACRO(case,2DForwardStep)
   border gamma2(t=0.,1.){x=L;y=Ht-.8*Ht*(1.-t);label=2;};
   border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
-  mesh Th=buildmesh(gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my),splitpbedge=1);
+  mesh ThG=buildmesh(gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my),splitpbedge=1);
   real rhoc=1./(gamma-1.)/Cv;
   func rho0=rhoc; func u0=3.; func v0=0.; func p0=(gamma-1.)*rhoc*Cv;
   func rhoin=rhoc; func rhouin=rhoc*3.; func rhovin=0.; func Ein=.5*rhoc*9.+rhoc*Cv;// the inflow state (Mach 3)
@@ -199,7 +199,7 @@ IFMACRO(case,2DViscousForwardStep)
   border gamma2(t=0.,1.){x=L;y=Ht-.8*Ht*(1.-t);label=2;};
   border gamma3(t=0.,1.){x=L*(1.-t);y=Ht;label=3;};
   border gamma4(t=0.,1.){x=0.;y=Ht*(1.-t);label=4;};
-  mesh Th=buildmesh(gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my),splitpbedge=1);
+  mesh ThG=buildmesh(gamma11(nx*percL)+gamma12(my/5)+gamma13(nx*(1.-percL))+gamma2(my*4/5)+gamma3(nx)+gamma4(my),splitpbedge=1);
   real rhoc=1./(gamma-1.)/Cv;
   func rho0=rhoc; func u0=3.; func v0=0.; func p0=(gamma-1.)*rhoc*Cv;
   func rhoin=rhoc; func rhouin=rhoc*3.; func rhovin=0.; func Ein=.5*rhoc*9.+rhoc*Cv;// the inflow state (Mach 3)
@@ -211,7 +211,7 @@ IFMACRO(case,2DPeriodicConstant)
   real Tf=.3, dtplot=Tf/10;
   int nfl=2;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
   func rho0 = 1.;
   func u0 = 1.; func v0 = 0.5; func p0 = 1.;
   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
@@ -222,7 +222,7 @@ IFMACRO(case,2DPeriodicWave)
   real Tf=.3, dtplot=Tf/10;
   int nfl=2;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
   func rho0 = 1. + 0.2*sin(2.*pi*(x+y));
   func u0 = 1.; func v0 = 0.5; func p0 = 1.;
   int[int] labBC = [1,1, 2,1, 3,1, 4,1];// no effect on the periodic borders
@@ -233,7 +233,7 @@ IFMACRO(case,2DViscousPeriodicConstant)
   real Tf=.3, dtplot=Tf/10;
   int nfl=2;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
   func rho0 = 1.;
   func u0 = 1.; func v0 = 0.5; func p0 = 1.;
   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)
@@ -246,7 +246,7 @@ IFMACRO(case,2DViscousPeriodicWave)
   real Tf=.3, dtplot=Tf/10;
   int nfl=2;
   int Npx=getARGV("-n",32);
-  mesh Th = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
+  mesh ThG = square(Npx, Npx);// labels 1 bottom, 2 right, 3 top, 4 left
   func rho0 = 1. + 0.2*sin(2.*pi*(x+y));
   func u0 = 1.; func v0 = 0.5; func p0 = 1.;
   // the viscous terms: the viscosity cmu, clambda, the heat conductivity kcondT (Prandtl 0.73)

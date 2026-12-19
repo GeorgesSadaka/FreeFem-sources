@@ -8,9 +8,9 @@
 //   plotFreeVol2dDual(Th, Thstar, h, zb, {options}) the same on the dual mesh Thstar of Th (finite volumes on the
 //                                                dual mesh, h, zb P1 on Th): the heights at the vertices = the values of
 //                                                their control volumes, the surfaces on the control volumes (key m)
-//   plotFreeVol2dMPI(Th, h, zb, D, {options}),   the distributed versions (FreeFem++-mpi, macro_ddm.idp): D the P0
-//   plotFreeVol2dDualMPI(Th, Thstar, h, zb, D, {options}) (or P1 for the dual) partition of unity, one window for all
-//                                                the processes
+//   plotFreeVol2dMPI(Th, h, zb, {options}),      the distributed versions (FreeFem++-mpi, Th a Dmesh2): each cell
+//   plotFreeVol2dDualMPI(Th, Thstar, h, zb, {options}) (each control volume) drawn by its process (Th.owned,
+//                                                Th.ownedvertices), one window for all the processes
 //   plotFreeVolbb([[x0,y0],[x1,y1]])             2d: the window of the domain plotted (before the first plot)
 //   h, zb: P0 on Th (or components of a P0 vector function, or a constant: zb = 0), h >= 0
 //   (shallow water: h = H; isentropic gas: h = rho, zb = 0; advection: h = u >= 0, zb = 0)
@@ -469,11 +469,11 @@ macro fv2Draw(Th,Tm,OPT){
        bb=[[fv2x0-fv2m0,fv2ymid+(fv2y0-fv2ymid)*fv2sy-fv2m0],[fv2x1+fv2m0,fv2ymid+(fv2y1-fv2ymid)*fv2sy+fv2m0]],OPT);
 }//
 
-// plotFreeVol2dMPI(Th, H, zb, D, {options of plot}): plotFreeVol2d for a distributed solution (FreeFem++-mpi, with
-//   macro_ddm.idp): Th the local mesh of the process (with the overlap, the interfaces of label -111111), H, zb P0 on
-//   Th, D the P0 partition of unity (A.D of a P0 Mat: 1 on the triangles of the process, 0 elsewhere); one window for
-//   all the processes (plot(..., comm=mpiCommWorld)):
-//   - the surfaces of the ground and of the water: each process draws its triangles (D = 1), so the union is the
+// plotFreeVol2dMPI(Th, H, zb, {options of plot}): plotFreeVol2d for a distributed solution (FreeFem++-mpi): Th the
+//   Dmesh2 (its local mesh: with the overlap, the interfaces of label -111111), H, zb P0 on Th; the triangles of the
+//   process: Th.owned (1 on the triangles of the process, 0 elsewhere); one window for all the processes
+//   (plot(..., comm=mpiCommWorld)):
+//   - the surfaces of the ground and of the water: each process draws its triangles (Th.owned), so the union is the
 //     domain, without hole or double (whatever the overlap, also after an adaptation);
 //   - the heights at the vertices (as plotFreeVol2d: the mean of zb and the min of H+zb on the triangles around the
 //     vertex): from the triangles of each process, the contributions at the vertices shared with other processes
@@ -482,33 +482,35 @@ macro fv2Draw(Th,Tm,OPT){
 //     0 with the boundary edges of the triangles of all the processes (each edge: in one process);
 //   - the view (window, dilations, bottom): the same on all the processes.
 //   Collective: all the processes call it.
-macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
-  fespace fv2Ph(Th,P0); fespace fv2Vh(Th,P1);
-  fv2bycv=false;/* the window on the barycenters of the triangles of Th */
-  fv2Ph fv2E=H+zb, fv2Z=zb, fv2O=(D>0.5);
+macro plotFreeVol2dMPI(ThM,H,zb,OPT){
+  mesh fv2Tl=ThM;/* the local mesh of the Dmesh2 ThM (with the overlap) */
+  fespace fv2Ph(fv2Tl,P0); fespace fv2Vh(fv2Tl,P1);
+  fv2bycv=false;/* the window on the barycenters of the triangles of fv2Tl */
+  fv2Ph fv2E=H+zb, fv2Z=zb, fv2O;
+  fv2O[]=ThM.owned;/* 1 on the triangles of this process */
   /* a new mesh (or a new partition) on one process: the drawn mesh and the view computed again by all the processes */
   real fv2ck=0;
-  for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
-  for(int k=0;k<Th.nt;k++) fv2ck+=fv2O[][k]*(1+0.001*(k%83));
-  if(Th.nt!=fv2ntK || Th.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=Th.nt; fv2nvK=Th.nv; fv2ckK=fv2ck; fv2init2=false; }
+  for(int i=0;i<fv2Tl.nv;i++) fv2ck+=fv2Tl(i).x*(1+0.001*(i%97))+fv2Tl(i).y*(2+0.001*(i%89));
+  for(int k=0;k<fv2Tl.nt;k++) fv2ck+=fv2O[][k]*(1+0.001*(k%83));
+  if(fv2Tl.nt!=fv2ntK || fv2Tl.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=fv2Tl.nt; fv2nvK=fv2Tl.nv; fv2ckK=fv2ck; fv2init2=false; }
   {
     int fv2nw=!fv2init2, fv2nwa;
     mpiAllReduce(fv2nw,fv2nwa,mpiCommWorld,mpiMAX);
     if(fv2nwa) fv2init2=false;
   }
   /* the heights at the vertices from the triangles of this process: sum and number of zb, min of H+zb */
-  int fv2nv=Th.nv;
+  int fv2nv=fv2Tl.nv;
   real[int] fv2SZ(fv2nv), fv2CN(fv2nv), fv2MN(fv2nv);
   fv2SZ=0; fv2CN=0; fv2MN=1.e300;
   int[int] fv2tO(fv2nv), fv2tN(fv2nv);/* a vertex of a triangle of the process, of another triangle */
   fv2tO=0; fv2tN=0;
-  for(int k=0;k<Th.nt;k++)
+  for(int k=0;k<fv2Tl.nt;k++)
     for(int i=0;i<3;i++) {
-      int iv=Th[k][i];
+      int iv=fv2Tl[k][i];
       if(fv2O[][k]>0.5) { fv2SZ[iv]+=fv2Z[][k]; fv2CN[iv]+=1; fv2MN[iv]=min(fv2MN[iv],fv2E[][k]); fv2tO[iv]=1; }
       else fv2tN[iv]=1;
     }
-  for(int k=0;k<Th.nbe;k++) if(Th.be(k).label==-111111) { fv2tN[Th.be(k)[0]]=1; fv2tN[Th.be(k)[1]]=1; }
+  for(int k=0;k<fv2Tl.nbe;k++) if(fv2Tl.be(k).label==-111111) { fv2tN[fv2Tl.be(k)[0]]=1; fv2tN[fv2Tl.be(k)[1]]=1; }
   /* the vertices shared with other processes (of a triangle of the process and of another triangle or of an
      interface): x, y, sum, number, min sent to all the processes, the contributions of the others added */
   int fv2ns=0;
@@ -517,7 +519,7 @@ macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
   real[int] fv2sx(fv2ns);
   {
     int m=0;
-    for(int iv=0;iv<fv2nv;iv++) if(fv2tO[iv] && fv2tN[iv]) { fv2sv[m]=iv; fv2sx[m]=Th(iv).x; m++; }
+    for(int iv=0;iv<fv2nv;iv++) if(fv2tO[iv] && fv2tN[iv]) { fv2sv[m]=iv; fv2sx[m]=fv2Tl(iv).x; m++; }
   }
   int[int] fv2sp(fv2ns);
   for(int m=0;m<fv2ns;m++) fv2sp[m]=m;
@@ -527,7 +529,7 @@ macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
     int n=fv2ns;
     broadcast(processor(r,mpiCommWorld),n);
     real[int] fv2B(5*n);
-    if(r==mpirank) for(int m=0;m<n;m++) { int iv=fv2sv[m]; fv2B[5*m]=Th(iv).x; fv2B[5*m+1]=Th(iv).y; fv2B[5*m+2]=fv2SZo[iv]; fv2B[5*m+3]=fv2CNo[iv]; fv2B[5*m+4]=fv2MNo[iv]; }
+    if(r==mpirank) for(int m=0;m<n;m++) { int iv=fv2sv[m]; fv2B[5*m]=fv2Tl(iv).x; fv2B[5*m+1]=fv2Tl(iv).y; fv2B[5*m+2]=fv2SZo[iv]; fv2B[5*m+3]=fv2CNo[iv]; fv2B[5*m+4]=fv2MNo[iv]; }
     if(n>0) broadcast(processor(r,mpiCommWorld),fv2B);
     if(r!=mpirank && fv2ns>0)
       for(int m=0;m<n;m++) {
@@ -538,42 +540,45 @@ macro plotFreeVol2dMPI(Th,H,zb,D,OPT){
         for(int q=lo;q<fv2ns;q++) {
           if(fv2sx[q]!=bx) break;
           int iv=fv2sv[fv2sp[q]];
-          if(Th(iv).y==by) { fv2SZ[iv]+=fv2B[5*m+2]; fv2CN[iv]+=fv2B[5*m+3]; fv2MN[iv]=min(fv2MN[iv],fv2B[5*m+4]); break; }
+          if(fv2Tl(iv).y==by) { fv2SZ[iv]+=fv2B[5*m+2]; fv2CN[iv]+=fv2B[5*m+3]; fv2MN[iv]=min(fv2MN[iv],fv2B[5*m+4]); break; }
         }
       }
   }
   fv2Vh fv2zv, fv2ev;
   for(int iv=0;iv<fv2nv;iv++) { fv2zv[][iv]=fv2CN[iv]>0 ? fv2SZ[iv]/fv2CN[iv] : 0.; fv2ev[][iv]=fv2CN[iv]>0 ? fv2MN[iv] : 0.; }
-  fv2DrawMPI(Th,Th,{OPT})
+  fv2DrawMPI(fv2Tl,fv2Tl,{OPT})
 }//
 
-// plotFreeVol2dDualMPI(Th, Thstar, H, zb, D, {options of plot}): plotFreeVol2dDual for a distributed solution (as
-//   plotFreeVol2dMPI): H, zb P1 on the local mesh Th (one value by vertex = by control volume, the same on all the
-//   processes after exchange), Thstar its dual mesh, D the P1 partition of unity (A.D of a P1 Mat: 1 on the vertices
-//   of the process, 0 elsewhere); each control volume is drawn by the process of its vertex (D = 1): the union is the
-//   domain, without hole or double; the heights at the vertices: the values of their control volumes (no exchange).
+// plotFreeVol2dDualMPI(Th, Thstar, H, zb, {options of plot}): plotFreeVol2dDual for a distributed solution (as
+//   plotFreeVol2dMPI): Th the Dmesh2, H, zb P1 on Th (one value by vertex = by control volume, the same on all the
+//   processes after exchange), Thstar the dual mesh of the local mesh; each control volume is drawn by the process of
+//   its vertex (Th.ownedvertices: 1 on the vertices of the process, 0 elsewhere): the union is the domain, without
+//   hole or double;
+//   the heights at the vertices: the values of their control volumes (no exchange).
 //   Collective: all the processes call it.
-macro plotFreeVol2dDualMPI(Th,Thstar,H,zb,D,OPT){
-  fespace fv2Vh(Th,P1);
-  fv2Vh fv2zv=zb, fv2ev=H+zb, fv2D=D;
+macro plotFreeVol2dDualMPI(ThM,Thstar,H,zb,OPT){
+  mesh fv2Tl=ThM;/* the local mesh of the Dmesh2 ThM (with the overlap) */
+  fespace fv2Vh(fv2Tl,P1);
+  fv2Vh fv2zv=zb, fv2ev=H+zb, fv2D;
+  fv2D[]=ThM.ownedvertices;/* 1 on the vertices of this process */
   mesh fv2Ts=dualmeshfan(Thstar);/* the control volumes: a fan of triangles each, label = the control volume + 1 */
   mesh fv2Tc=change(fv2Ts,fregion=-region);/* label -(control volume + 1): key m of ffglut draws the edges of the control volumes only (the same triangles) */
   fespace fv2Pt(fv2Tc,P0);
   fv2Pt fv2O;
   for(int k=0;k<fv2Ts.nt;k++) fv2O[][k]=(fv2D[][fv2Ts[k].label-1]>0.5);
   fv2bycv=true; fv2win.resize(fv2Ts.nt);/* the window: the control volumes whose vertex is in it */
-  for(int k=0;k<fv2Ts.nt;k++) { int fv2iv=fv2Ts[k].label-1; fv2win[k]=(Th(fv2iv).x>=fv2bx0)*(Th(fv2iv).x<=fv2bx1)*(Th(fv2iv).y>=fv2by0)*(Th(fv2iv).y<=fv2by1); }
+  for(int k=0;k<fv2Ts.nt;k++) { int fv2iv=fv2Ts[k].label-1; fv2win[k]=(fv2Tl(fv2iv).x>=fv2bx0)*(fv2Tl(fv2iv).x<=fv2bx1)*(fv2Tl(fv2iv).y>=fv2by0)*(fv2Tl(fv2iv).y<=fv2by1); }
   /* a new mesh (or a new partition) on one process: the drawn mesh and the view computed again by all the processes */
   real fv2ck=0;
-  for(int i=0;i<Th.nv;i++) fv2ck+=Th(i).x*(1+0.001*(i%97))+Th(i).y*(2+0.001*(i%89));
+  for(int i=0;i<fv2Tl.nv;i++) fv2ck+=fv2Tl(i).x*(1+0.001*(i%97))+fv2Tl(i).y*(2+0.001*(i%89));
   for(int k=0;k<fv2Ts.nt;k++) fv2ck+=fv2O[][k]*(1+0.001*(k%83));
-  if(Th.nt!=fv2ntK || Th.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=Th.nt; fv2nvK=Th.nv; fv2ckK=fv2ck; fv2init2=false; }
+  if(fv2Tl.nt!=fv2ntK || fv2Tl.nv!=fv2nvK || fv2ck!=fv2ckK) { fv2ntK=fv2Tl.nt; fv2nvK=fv2Tl.nv; fv2ckK=fv2ck; fv2init2=false; }
   {
     int fv2nw=!fv2init2, fv2nwa;
     mpiAllReduce(fv2nw,fv2nwa,mpiCommWorld,mpiMAX);
     if(fv2nwa) fv2init2=false;
   }
-  fv2DrawMPI(Th,fv2Tc,{OPT})
+  fv2DrawMPI(fv2Tl,fv2Tc,{OPT})
 }//
 
 // fv2DrawMPI(Th, Tm, {options of plot}): the plot of plotFreeVol2dMPI and plotFreeVol2dDualMPI from the triangles of

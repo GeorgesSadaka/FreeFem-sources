@@ -33,7 +33,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 3DViscousPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_eulerdm_cases_3D.idp"// the data of the case (gamma, Th, rho0, u0, v0, w0, p0, Tf, labBC, viscous data, ...)
+include "freevol_eulerdm_cases_3D.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, w0, p0, Tf, labBC, viscous data, ...)
+mesh3 Th = ThG;                        // the mesh of the case
 Tf=getARGV("-Tf",Tf);
 bool adapt=getARGV("-adapt",1);
 string name = adapt ? "euler 3D dual viscous periodic adapted" : "euler 3D dual viscous periodic fixed";
@@ -49,6 +50,7 @@ fespace Phstar(Thstar, P0);                // the functions on the control volum
 // the finite elements of the viscous terms: periodic (the linked vertices are one dof)
 fespace Vhp(Th, P1, periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);
 fespace Vhp3(Th, [P1,P1,P1], periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// the velocity
+fespace VhpK(Th, [P1,P1,P1,P1,P1], periodic=[[1,x,z],[3,x,z],[2,y,z],[4,y,z],[5,x,y],[6,x,y]]);// the unknowns, linked
 fespace Ph(Th, P0);                        // the gradients of P1
 VhK [rho,rhou,rhov,rhow,E]=[rho0,rho0*u0,rho0*v0,rho0*w0,.5*rho0*(u0^2+v0^2+w0^2)+p0/(gamma-1.)],
     [rhoBC,rhouBC,rhovBC,rhowBC,EBC]=[0,0,0,0,0],[rhor,rhour,rhovr,rhowr,Er]=[0,0,0,0,0];
@@ -88,15 +90,13 @@ for (it = 0; t < Tf - 1e-10; it++) {
     remapP1Free(Rmap);
     [rhor,rhour,rhovr,rhowr,Er] = [0,0,0,0,0]; [rhop,rhoup,rhovp,rhowp,Ep] = [0,0,0,0,0];
     {// the linked vertices are one control volume: the same values (their mean weighted by the volumes of the pieces)
-      real[int] cva = Thstar.cvarea;
-      matrix IP=interpolate(Vh,Vhp);
-      real[int] cvap=IP'*cva;
-      Vh f; Vhp fp;
-      for (int c = 0; c < 5; c++) {
-        for (int i = 0; i < Th.nv; i++) f[][i] = cva[i]*rho[][5*i+c];
-        fp[] = IP'*f[]; fp[] = fp[]./cvap; f[] = IP*fp[];
-        for (int i = 0; i < Th.nv; i++) rho[][5*i+c] = f[][i];
-      }
+      matrix IPK = interpolate(VhK, VhpK);  // VhpK -> VhK: the vertices of each linked dof, the 5 components
+      Vh cv; cv[] = Thstar.cvarea;
+      int[int] u2v = [0,0,0,0,0];
+      matrix E = interpolate(VhK, Vh, U2Vc=u2v);// Vh -> VhK: the same value in the 5 components
+      real[int] cvK = E*cv[];             // |C_i| for the 5 components
+      real[int] w = cvK .* rho[], wp = IPK'*w, cvp = IPK'*cvK;
+      wp = wp ./ cvp; rho[] = IPK*wp;
     }
   }
   rhop[] = rho[];

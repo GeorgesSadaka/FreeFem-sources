@@ -36,7 +36,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 2DCircularDambreak// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_swtopodm_cases_2D.idp"// the data of the case (the mesh, z0, h0, hu0, gr, Tf, labBC, ...)
+include "freevol_swtopodm_cases_2D.idp"// the data of the case (the mesh ThG, z0, h0, hu0, gr, Tf, labBC, ...)
+mesh Th = ThG;                         // the mesh of the case
 // plotFreeVol2dDual(Th, Thstar, H, zb, {options of plot}): the ground (grey) and the water (blue) on the control
 // volumes, see plotFreeVol.idp
 include "plotFreeVol.idp"

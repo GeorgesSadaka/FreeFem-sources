@@ -26,7 +26,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 3DSPeriodicBump// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, labBC, ...)
+include "freevol_igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh ThG, rho0, Tf, labBC, ...)
+meshS Th = ThG;                        // the mesh of the case
 bool adapt = getARGV("-adapt", 1);
 string name = "igd S " + (adapt ? "adapted" : "fixed");
 int order = getARGV("-order", 2), nadapt = getARGV("-nadapt", 20);

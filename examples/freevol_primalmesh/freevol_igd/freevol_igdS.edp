@@ -19,7 +19,8 @@ IFMACRO(!case)
   macro case() 3DSWave// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
 int order = getARGV("-order", 2), nfl = getARGV("-nf", 2);
-include "freevol_igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh Th, rho0, Tf, dtplot)
+include "freevol_igd_cases_3DS.idp"// the data of the case (gamma, kappa, the mesh ThG, rho0, Tf, dtplot)
+meshS Th = ThG;                        // the mesh of the case
 Tf = getARGV("-Tf", Tf);
 fespace Ph(Th, P0);
 Ph rho = rho0, ru = 0, rv = 0, rw = 0;

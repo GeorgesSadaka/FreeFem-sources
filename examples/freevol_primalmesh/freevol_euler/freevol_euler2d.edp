@@ -16,7 +16,8 @@ include "getARGV.idp"
 IFMACRO(!case)
   macro case() 2DForwardStep// the default case (another one: -Dcase=<name> on the command line)
 ENDIFMACRO
-include "freevol_euler_cases_2D.idp"// the data of the case (gamma, the mesh Th, rho0, u0, v0, p0, Tf, labBC, nfl, ...)
+include "freevol_euler_cases_2D.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, p0, Tf, labBC, nfl, ...)
+mesh Th = ThG;                         // the mesh of the case
 Tf=getARGV("-Tf",Tf);
 string name = "euler 2D";
 nfl=getARGV("-nf",nfl); int order=getARGV("-order",2), lim=getARGV("-lim",1);
