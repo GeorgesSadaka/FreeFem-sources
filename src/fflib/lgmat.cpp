@@ -3720,6 +3720,12 @@ void  init_lgmat()
   AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfesL,FESpaceL>();
   AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfesS,FESpaceS>();
   AddInterpolateMesh2Mixed<pfes2d,FESpace2,pfes3,FESpace3>();
+  // matrix I = interpolate(Uh, Vh) between 2 fespaces of distributed meshes (Dmesh3, DmeshS, DmeshL): the local
+  // interpolation matrix between their spaces on the local meshes of this process (as on 2 meshes), no exchange
+  // (Dmesh2: lgmesh2bamg.cpp)
+  AddInterpolateMesh2Mixed<pdfes3,FESpace3,pdfes3,FESpace3>();
+  AddInterpolateMesh2Mixed<pdfesS,FESpaceS,pdfesS,FESpaceS>();
+  AddInterpolateMesh2Mixed<pdfesL,FESpaceL,pdfesL,FESpaceL>();
 
   Global.Add("interplotematrix","(",new  OneOperatorCode<PrintErrorCompileIM>);
   zzzfff->Add("mapmatrix",atype<map< pair<int,int>, double> *>());

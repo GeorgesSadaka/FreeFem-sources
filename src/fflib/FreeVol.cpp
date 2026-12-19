@@ -590,11 +590,18 @@ double numfluxgd(const double &gamma,const double* statele,const double* stateri
 // ============================================================================
 // ===== FE functions of FreeFEM in 1D (meshL), 2D (mesh), 3D (mesh3)  ========
 // ============================================================================
-// the fespace of a FE function (FEbase<double,v_fes2d>, FEbase<double,v_fes3>, FEbase<double,v_fesL>)
+// the fespace of a FE function (FEbase<double,v_fes2d>, FEbase<double,v_fes3>, FEbase<double,v_fesL>, and on a
+// distributed mesh FEbase<double,v_dfes<Mesh>>: the same GFESpace<Mesh>, on the local mesh)
 template< class FEB > static typename FEB::FESpace &FreeVol_Vh(FEB *b) { return *b; }
 // the same code for the FEbase of the dimension of the function
 #define FREEVOL_FE_CASE(EXPR) \
-    switch (dim) { \
+    if (dist) switch (dim) { \
+        case 2: { pdf2rbase b = d2.first; EXPR; } \
+        case 3: { pdf3rbase b = d3.first; EXPR; } \
+        case 1: { pdfLrbase b = dL.first; EXPR; } \
+        case 4: { pdfSrbase b = dS.first; EXPR; } \
+    } \
+    else switch (dim) { \
         case 2: { pf2rbase b = f2.first; EXPR; } \
         case 3: { pf3rbase b = f3.first; EXPR; } \
         case 1: { pfLrbase b = fL.first; EXPR; } \
@@ -602,7 +609,10 @@ template< class FEB > static typename FEB::FESpace &FreeVol_Vh(FEB *b) { return 
     }
 
 KN<double> *FreeVol_FE::x() const { FREEVOL_FE_CASE(return b ? b->x() : 0) return 0; }
-int FreeVol_FE::comp() const { return dim == 2 ? f2.second : (dim == 3 ? f3.second : (dim == 4 ? fS.second : fL.second)); }
+int FreeVol_FE::comp() const {
+    if (dist) return dim == 2 ? d2.second : (dim == 3 ? d3.second : (dim == 4 ? dS.second : dL.second));
+    return dim == 2 ? f2.second : (dim == 3 ? f3.second : (dim == 4 ? fS.second : fL.second));
+}
 int FreeVol_FE::N() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).N) return 0; }
 long FreeVol_FE::NbOfDF() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).NbOfDF) return 0; }
 long FreeVol_FE::NbOfNodes() const { FREEVOL_FE_CASE(return FreeVol_Vh(b).NbOfNodes) return 0; }
@@ -1237,30 +1247,50 @@ void FreeVol_model::SetPeriodic(int nbc, Expression *per, Stack s)
 // ============================================================================
 // the arrays of the scripts: FE functions in 1D, 2D or 3D
 // ============================================================================
-// the dimension of an expression of the script: 2 (FE on a mesh), 3 (mesh3), 1 (meshL), 4 (meshS), 0 otherwise
+// the kind of an expression of the script: its dimension 2 (FE on a mesh), 3 (mesh3), 1 (meshL), 4 (meshS), plus 10
+// for a FE function of a distributed fespace (Dmesh2, Dmesh3, DmeshL, DmeshS: its values on the local mesh, as a FE
+// function of DTh.local), 0 otherwise; FreeVol_Dim: the dimension of a kind
 static int FreeVol_DimOf(const C_F0 &e)
 {
     if (BCastTo< pf2r >(e)) return 2;
     if (BCastTo< pf3r >(e)) return 3;
     if (BCastTo< pfLr >(e)) return 1;
     if (BCastTo< pfSr >(e)) return 4;
+    if (BCastTo< pdf2r >(e)) return 12;
+    if (BCastTo< pdf3r >(e)) return 13;
+    if (BCastTo< pdfLr >(e)) return 11;
+    if (BCastTo< pdfSr >(e)) return 14;
     return 0;
 }
-static Expression FreeVol_CastFE(const C_F0 &e, int dim)
+static inline int FreeVol_Dim(int kind) { return kind % 10; }
+static Expression FreeVol_CastFE(const C_F0 &e, int kind)
 {
-    if (dim == 2) return atype< pf2r >()->CastTo(e);
-    if (dim == 3) return atype< pf3r >()->CastTo(e);
-    if (dim == 4) return atype< pfSr >()->CastTo(e);
-    return atype< pfLr >()->CastTo(e);
+    switch (kind) {
+        case 2: return atype< pf2r >()->CastTo(e);
+        case 3: return atype< pf3r >()->CastTo(e);
+        case 4: return atype< pfSr >()->CastTo(e);
+        case 1: return atype< pfLr >()->CastTo(e);
+        case 12: return atype< pdf2r >()->CastTo(e);
+        case 13: return atype< pdf3r >()->CastTo(e);
+        case 14: return atype< pdfSr >()->CastTo(e);
+        default: return atype< pdfLr >()->CastTo(e);
+    }
 }
-static FreeVol_FE FreeVol_EvalFE(Expression e, int dim, Stack s)
+static FreeVol_FE FreeVol_EvalFE(Expression e, int kind, Stack s)
 {
     FreeVol_FE fe;
-    fe.dim = dim;
-    if (dim == 2) fe.f2 = GetAny< pf2r >((*e)(s));
-    else if (dim == 3) fe.f3 = GetAny< pf3r >((*e)(s));
-    else if (dim == 4) fe.fS = GetAny< pfSr >((*e)(s));
-    else fe.fL = GetAny< pfLr >((*e)(s));
+    fe.dim = FreeVol_Dim(kind);
+    fe.dist = kind > 10;
+    switch (kind) {
+        case 2: fe.f2 = GetAny< pf2r >((*e)(s)); break;
+        case 3: fe.f3 = GetAny< pf3r >((*e)(s)); break;
+        case 4: fe.fS = GetAny< pfSr >((*e)(s)); break;
+        case 1: fe.fL = GetAny< pfLr >((*e)(s)); break;
+        case 12: fe.d2 = GetAny< pdf2r >((*e)(s)); break;
+        case 13: fe.d3 = GetAny< pdf3r >((*e)(s)); break;
+        case 14: fe.dS = GetAny< pdfSr >((*e)(s)); break;
+        default: fe.dL = GetAny< pdfLr >((*e)(s)); break;
+    }
     return fe;
 }
 
@@ -1298,17 +1328,20 @@ class  OneOperatorFVMOp : public OneOperator {
         Expression eFVM;
         array<const E_Array *,NU> peaU;
         array<vector<Expression>,NU>  eU;
+        array<vector<int>,NU>  kU;    // the kind of each array (FreeVol_DimOf: a function on a mesh or on a Dmesh)
 
         Op(int kas,Expression *nnargs,Expression FVM, array<const E_Array *,NU> & eaU)
         : cas(kas),nargs(nnargs),eFVM(FVM),peaU(eaU){
             int Neq = peaU[0]->size();
-            dim = FreeVol_DimOf((*peaU[0])[0]);
-            if (!dim) CompileError("fluxupdate: the arrays must be FE functions on a meshL, a mesh, a mesh3 or a meshS");
+            dim = FreeVol_Dim(FreeVol_DimOf((*peaU[0])[0]));
+            if (!dim) CompileError("fluxupdate: the arrays must be FE functions on a meshL, a mesh, a mesh3 or a meshS (or on a distributed mesh: Dmesh2, Dmesh3, DmeshS, DmeshL)");
             for(int i=0;i<Neq;++i){
                 for(int j=0; j<NU;++j){
-                    if (FreeVol_DimOf((*peaU[j])[i]) != dim)
+                    int kind = FreeVol_DimOf((*peaU[j])[i]);
+                    if (FreeVol_Dim(kind) != dim)
                         CompileError("fluxupdate: all the arrays must be FE functions on meshes of the same dimension");
-                    eU[j].push_back( FreeVol_CastFE((*peaU[j])[i], dim));
+                    eU[j].push_back( FreeVol_CastFE((*peaU[j])[i], kind));
+                    kU[j].push_back(kind);
                 }
             }
         }
@@ -1320,7 +1353,7 @@ class  OneOperatorFVMOp : public OneOperator {
             if (pVF->FVM->geom.fedim != dim)
                 ExecError("fluxupdate: the arrays are not of the dimension of the fvscheme (meshL 1D, mesh 2D, mesh3 3D, meshS surface)");
             {   // the mesh of the unknowns: a new mesh since the definition (adaptmesh, ...)
-                FreeVol_FE u0 = FreeVol_EvalFE(eU[0][0], dim, s);
+                FreeVol_FE u0 = FreeVol_EvalFE(eU[0][0], kU[0][0], s);
                 if (u0.x() && u0.mesh() != pVF->FVM->geom.pTh)
                     FreeVol_MeshChanged(pVF, u0.mesh(), s);
             }
@@ -1334,7 +1367,7 @@ class  OneOperatorFVMOp : public OneOperator {
             for(int i=0; i<Neq;++i)
             {
                 for(int j=0; j<NU;++j){
-                    FreeVol_FE uij = FreeVol_EvalFE(eU[j][i], dim, s);
+                    FreeVol_FE uij = FreeVol_EvalFE(eU[j][i], kU[j][i], s);
                     if(uij.x() ==0) {
                         cout << " Unset FE "<< j << " maybe you need to initialize ur" << endl;
                         ffassert(0);
@@ -1451,6 +1484,7 @@ public:
         int N ;
         int dim;    // the dimension, given by the FE functions: 1 (meshL), 2 (mesh), 3 (mesh3), 4 (meshS)
         Expression a0,pfers[NMax];
+        int kfers[NMax];    // the kind of each function (FreeVol_DimOf: on a mesh or on a distributed mesh)
         Expression edual;    // the dual mesh, fvscheme FV(Thstar, [V1,V2], ...), 0 if not given
         Expression *nargs;
         int nbcperiodic;     // periodic=[[l1,f1],[l2,f2], ...]: the number of pairs, and their expressions
@@ -1466,9 +1500,11 @@ public:
             N =ppfers->nbitem();
             a0=aa0;
             ffassert(N<100);// less the 100 equation!!!
-            dim = FreeVol_DimOf((*ppfers)[0]);
-            for(int i=0; i< N;++i)
-                pfers[i]=FreeVol_CastFE((*ppfers)[i], dim);
+            dim = FreeVol_Dim(FreeVol_DimOf((*ppfers)[0]));
+            for(int i=0; i< N;++i) {    // a function on a mesh or on a distributed mesh (its local mesh)
+                kfers[i] = FreeVol_DimOf((*ppfers)[i]);
+                pfers[i] = FreeVol_CastFE((*ppfers)[i], kfers[i]);
+            }
             // periodic= : as for a fespace, [label, f] in 2D (and on a surface), [label, f1, f2] in 3D, [label] in 1D
             nbcperiodic = 0; periodic = 0;
             GetPeriodic(dim == 1 ? 1 : (dim == 3 ? 3 : 2), nargs[8], nbcperiodic, periodic);
@@ -1498,7 +1534,7 @@ public:
             }
             // the FE functions given to fvscheme (the velocity for the advection)
             vector< FreeVol_FE > V(N);
-            for(int i=0; i<N; ++i) V[i] = FreeVol_EvalFE(pfers[i], dim, s);
+            for(int i=0; i<N; ++i) V[i] = FreeVol_EvalFE(pfers[i], kfers[i], s);
             // the dual mesh (its type is known by the dimension, checked at the compilation)
             const void *dual = 0;
             if (edual) {
@@ -1522,10 +1558,10 @@ public:
         args.SetNameParam(n_name_param,name_param,nargs);
         const B* b= dynamic_cast<const B*>(args[1].LeftValue());// Array of FE functions
         int N = b->nbitem();
-        int dim = N ? FreeVol_DimOf((*b)[0]) : 0;
-        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface)");
+        int dim = N ? FreeVol_Dim(FreeVol_DimOf((*b)[0])) : 0;
+        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface), or on a distributed mesh (DmeshL, Dmesh2, Dmesh3, DmeshS)");
         for(int i=0; i< N;++i)
-            if (FreeVol_DimOf((*b)[i]) != dim)
+            if (FreeVol_Dim(FreeVol_DimOf((*b)[i])) != dim)
                 CompileError("fvscheme: all the FE functions of [V1, ...] must be on meshes of the same dimension");
 
         return  new CODE(nargs,t0->CastTo(args[0]),b);}
@@ -1574,10 +1610,10 @@ public:
         int ddim = DualDim(args[1].left());
         if (!ddim) CompileError("fvscheme FV(Thstar, [V1, ...], ...): Thstar must be a dual mesh (meshdualL, meshdual, meshdual3 or meshdualS, builddualmesh)");
         int N = b->nbitem();
-        int dim = N ? FreeVol_DimOf((*b)[0]) : 0;
-        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface)");
+        int dim = N ? FreeVol_Dim(FreeVol_DimOf((*b)[0])) : 0;
+        if (!dim) CompileError("fvscheme: [V1, ...] must be FE functions on a meshL (1D), a mesh (2D), a mesh3 (3D) or a meshS (surface), or on a distributed mesh (DmeshL, Dmesh2, Dmesh3, DmeshS)");
         for(int i=0; i< N;++i)
-            if (FreeVol_DimOf((*b)[i]) != dim)
+            if (FreeVol_Dim(FreeVol_DimOf((*b)[i])) != dim)
                 CompileError("fvscheme: all the FE functions of [V1, ...] must be on meshes of the same dimension");
         if (ddim != dim) CompileError("fvscheme FV(Thstar, [V1, ...], ...): the dual mesh is not of the dimension of [V1, ...] (meshdualL 1D, meshdual 2D, meshdual3 3D, meshdualS surface)");
         Expression *nargs = new Expression[OneOperatorFreeVol::n_name_param];   // an array by instruction

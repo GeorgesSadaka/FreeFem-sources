@@ -38,7 +38,10 @@ parmmgs(Th, u [, v, ...], ...) : parallel adaptation of a DISTRIBUTED
   global mesh, as distribute(..., pieces=true)), the same overlap (the
   partition: the rebalancing above);
   u, h: functions on DTh (fespace Ph(DTh, P1); Ph h = ...); then u = u
-  transfers a function on the new mesh; periodic= not available.
+  transfers a function on the new mesh. A periodic DmeshS (distribute(...,
+  periodic=)): periodic= the labels of DTh by default, the periodic sides
+  not kept on process 0, the new DmeshS periodic too; periodic= on a DmeshS
+  which is not periodic: an error.
   angle=1 keeps the corners of a planar domain (angle=0: they can move).
   The mass of a P0 field: remapP0ddm on meshS (see help("remapP0ddm")).
   Example: Ph part = Dunity;

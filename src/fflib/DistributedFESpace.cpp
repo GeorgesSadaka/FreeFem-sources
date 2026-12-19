@@ -249,6 +249,37 @@ void DGFESpace<Mesh>::ensureNumbering() const {
     numberingBuilt = true;
 }
 
+// the dofs on the vertices or on the elements only (P0, P1, P1dc, [P0,P0,P0], [P1,P1], ...): a dof on an edge or a
+// face (P2, RT0, ...) has no owner rule here
+template<class Mesh>
+void DGFESpace<Mesh>::ensureOwned() const {
+    if (ownedBuilt) return;
+    const DistributedMesh<Mesh>& D = DTh();
+    if (!D.LocalMesh || !D.CoverMesh) ExecError("Mat A(Udh, owned=true): the distributed mesh has no local or cover mesh");
+    KN<double> own, ownv;
+    ownedElementsOf(D, own);
+    ownedVerticesOf(D, ownv);
+    const int nve = Mesh::Element::nv, itemK = Mesh::Element::nitem - 1;// the item of the element itself: the last one
+    const Mesh& Th = this->Th;
+    KN<double> o(this->NbOfDF);
+    o = 0.;
+    for (int k = 0; k < this->NbOfElements; ++k) {
+        typename GFESpace<Mesh>::FElement K = (*this)[k];
+        for (int i = 0; i < K.NbDoF(); ++i) {
+            const int w = K.DFOnWhat(i);
+            double v;
+            if (w < nve) v = ownv[Th(k, w)];
+            else if (w == itemK) v = own[k];
+            else ExecError("Mat A(Udh, owned=true): only the dofs on the vertices or on the elements (P0, P1, ...)");
+            const int d = K(i);
+            o[d] = std::max(o[d], v);
+        }
+    }
+    ownedDof.resize(o.N());
+    ownedDof = o;
+    ownedBuilt = true;
+}
+
 // constructor & destructor
 template<class Mesh>
 DGFESpace<Mesh>::DGFESpace(const DistributedMesh<Mesh>& D, const GTypeOfFE<Mesh>& tfe, int nbequibe, int* equibe)

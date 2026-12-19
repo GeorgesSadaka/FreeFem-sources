@@ -26,6 +26,7 @@
 #include "fvdualmesh.hpp"    // the two classes of 2D meshes in the same templates (Mesh2dNbe, Mesh2dBe, Mesh2dAdj, Mesh2dNew)
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <functional>
 #include <map>
 #include <set>
@@ -257,10 +258,13 @@ static const Mesh2 *BarycenterMeshBorder(const Mesh2 *const &pTh)
         R2 G = (P[q[0]] + P[q[1]] + P[q[2]])/3.;
         if (OutOfMesh2(Th, G)) continue;// out of Th (Th not convex)
         {// flat: 3 aligned vertices of the border (a straight part of the border made of several edges, ex. a border
-         // between processes along the diagonals of a structured mesh), out of Th (its center on the border)
+         // between processes along the diagonals of a structured mesh), out of Th (its center on the border); the
+         // vertices of the mesh are aligned up to the rounding of the mesh generator only, the Delaunay triangulation
+         // then makes slivers, some of them inverted: flat if its height is less than 1e-6 times its longest edge
             const double ar = det(P[q[0]], P[q[1]], P[q[2]]);
             const R2 E0 = P[q[1]] - P[q[0]], E1 = P[q[2]] - P[q[0]];
-            if (fabs(ar) <= 1e-12*max((E0,E0),(E1,E1))) continue;
+            const R2 E2 = P[q[2]] - P[q[1]];
+            if (fabs(ar) <= 1e-6*max(max((E0,E0),(E1,E1)),(E2,E2))) continue;
         }
         kept.push_back(i);
         for (int j = 0; j < 3; ++j)
@@ -1672,10 +1676,62 @@ static const Mesh2 *OwnedPart2d(const Mesh2 *pTh1, const KN<double> &owned, cons
 }
 static const Mesh2 *OwnedPart(const Mesh2 *pTh1, const KN<double> &owned, const Mesh2 *pTh) { return OwnedPart2d(pTh1, owned, pTh); }
 
-static const MeshL *OwnedPart(const MeshL *, const KN<double> &, const MeshL *)
+// the curve version (meshL): the same rule, a segment of Th1 joins 2 middles of segments of Th (or a border point of Th
+//   and the middle of its segment): it goes to the process of the segment of Th of its smallest middle (x, then y,
+//   then z); the border of the part: the border points of Th1 kept with their labels, the ends between the processes
+//   (a vertex of one kept segment, not on the border of Th1) with the label -111111
+static const MeshL *OwnedPart(const MeshL *pTh1, const KN<double> &owned, const MeshL *pTh)
 {
-    ExecError("barycentermesh: owned= is for mesh, meshS and mesh3");
-    return 0;
+    const MeshL &Th1 = *pTh1;
+    const int nc = owned.N();// the vertices 0..nc-1: the middles of the segments of Th; the other ones: its border points
+    if (nc != pTh->nt || nc > Th1.nv) ExecError("barycentermesh: owned= must have one value by segment of Th (P0 on Th)");
+    R3 Pn(1e300, 1e300, 1e300), Px(-1e300, -1e300, -1e300);
+    for (int i = 0; i < Th1.nv; ++i)
+    {
+        const R3 P(Th1(i));
+        Pn.x = min(Pn.x, P.x); Pn.y = min(Pn.y, P.y); Pn.z = min(Pn.z, P.z);
+        Px.x = max(Px.x, P.x); Px.y = max(Px.y, P.y); Px.z = max(Px.z, P.z);
+    }
+    const double tol = 1e-10*max(max(Px.x - Pn.x, Px.y - Pn.y), Px.z - Pn.z);
+    vector<int> kept;
+    for (int k = 0; k < Th1.nt; ++k)
+    {
+        int im = -1;// the smallest vertex among the middles
+        for (int j = 0; j < 2; ++j)
+        {
+            const int iv = Th1(k, j);
+            if (iv >= nc) continue;// a border point of Th: no segment
+            if (im < 0) { im = iv; continue; }
+            const double dx = Th1(iv).x - Th1(im).x, dy = Th1(iv).y - Th1(im).y;
+            if (dx < -tol || (dx <= tol && (dy < -tol || (dy <= tol && Th1(iv).z < Th1(im).z)))) im = iv;
+        }
+        if (im >= 0 && owned[im] > 0.5) kept.push_back(k);
+    }
+    if (kept.empty()) ExecError("barycentermesh: no element of Th1 for this process (owned=)");
+    vector<int> nn(Th1.nv, -1), deg(Th1.nv, 0);
+    for (size_t q = 0; q < kept.size(); ++q) for (int j = 0; j < 2; ++j) { nn[Th1(kept[q], j)] = 0; deg[Th1(kept[q], j)]++; }
+    int nv = 0;
+    for (int i = 0; i < Th1.nv; ++i) if (nn[i] == 0) nn[i] = nv++;
+    vector<long> blab(Th1.nv, LONG_MIN);// the labels of the border points of Th1
+    for (int i = 0; i < Th1.nbe; ++i) blab[Th1(Th1.be(i)[0])] = Th1.be(i).lab;
+    MeshL::Vertex *v = new MeshL::Vertex[nv];
+    for (int i = 0; i < Th1.nv; ++i)
+        if (nn[i] >= 0) { MeshL::Vertex &w = v[nn[i]]; w.x = Th1(i).x; w.y = Th1(i).y; w.z = Th1(i).z; w.lab = Th1(i).lab; }
+    const int nt = kept.size();
+    MeshL::Element *t = new MeshL::Element[nt];
+    for (int q = 0; q < nt; ++q)
+    {
+        int e[2] = {nn[Th1(kept[q], 0)], nn[Th1(kept[q], 1)]};
+        t[q].set(v, e, Th1[kept[q]].lab);
+    }
+    vector< pair<int,long> > bp;// the border points: of Th1, or the ends between the processes
+    for (int i = 0; i < Th1.nv; ++i)
+        if (nn[i] >= 0 && (blab[i] != LONG_MIN || deg[i] == 1)) bp.push_back(make_pair(nn[i], blab[i] != LONG_MIN ? blab[i] : -111111L));
+    MeshL::BorderElement *b = new MeshL::BorderElement[bp.size()];
+    for (size_t i = 0; i < bp.size(); ++i) { int pb[1] = {bp[i].first}; b[i].set(v, pb, bp[i].second); }
+    MeshL *p = new MeshL(nv, nt, (int) bp.size(), v, t, b);
+    p->BuildGTree();
+    return p;
 }
 
 // the surface version (meshS): the same rule (the smallest vertex among the barycenters: x, then y, then z); each

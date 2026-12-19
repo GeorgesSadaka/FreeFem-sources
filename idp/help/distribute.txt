@@ -22,6 +22,17 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
                    mesh ThNew = adaptmeshddm(ThL, u, ..., owned=DTh.owned);
                    DTh = distribute(ThNew, overlap=2, pieces=true);
                  (ThL = DTh.local, its cut edges have the label -111111)
+    periodic=    the periodic borders, as for fespace (overlap >= 1): any
+                 partition, the two sides of a periodic border on different
+                 processes; the copies of a vertex on the periodic borders
+                 are one vertex for the layers of the overlap, and the local
+                 mesh holds the two sides of each periodic border element it
+                 holds. The fespace gives the same periodic=:
+                   Dmesh2 DTh = distribute(Th, periodic=[[2, y], [4, y]]);
+                   fespace Udh(DTh, P2, periodic=[[2, y], [4, y]]);
+                 With pieces=true (no global mesh): the band around the
+                 periodic borders is gathered from all the processes
+                 (adaptmeshddm(DTh, ...) on a periodic DTh does the same)
 
   Adaptation of a distributed mesh in one call (no global mesh; the same
   overlap; owned= and comm= are taken from DTh):
@@ -41,9 +52,10 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
   the local mesh of each process adapted (its own elements), the overlap
   built by the neighbours (as distribute(..., pieces=true)). The FE functions
   on DTh are transferred (interpolation) at their next use in a collective
-  operation, or by u = u; for a conservative transfer take before
-    mesh ThOld = DTh.local; real[int] own = DTh.owned;
-  then remapP0ddmBuild(ThOld, own, DTh.local, R), remapP0ddmApply(R, ...).
+  operation, or by u = u; for a conservative transfer keep the old mesh:
+    Dmesh2 ThOld = DTh;   // the same distributed mesh: DTh = ... does not change it
+    DTh = adaptmeshddm(DTh, u, ...);
+    remapP0ddmBuild(ThOld, DTh, R); remapP0ddmApply(R, u[], uNew); ...
 
   Members of the distributed mesh:
     DTh.local       the local mesh (with overlap); a DmeshS is also cast to it
@@ -62,14 +74,21 @@ with partitioning and overlap done in the kernel (FreeFem++-mpi).
                     elements of this process, 0 on the overlap (the exact P0
                     partition of unity of the finite volumes; Udh.D of a P0
                     fespace is smooth): owned= of adaptmeshddm, parmmg3d,
-                    parmmgs, remapP0ddmBuild, Mat A(Ph.ndof, Ph.intersection,
-                    DTh.owned) (exchange: the overlap cells take the value of
-                    their process)
+                    parmmgs, remapP0ddmBuild, Mat A(Ph, owned=true) (exchange:
+                    the overlap cells take the value of their process)
 
   Distributed finite element space:
     fespace Udh(DTh, P1);              // also [P2, P2, P1], Udh<complex>
     Udh u = f;  plot(u);  int2d(DTh)(u)  // global (partition of unity + reduction)
     Mat A = vPb(Udh, Udh);  rhs[] = vPb(0, Udh);   // PETSc, exchange automatic
+    Mat A(Udh);  Mat A(Udh, owned=true);  // the exchanges only, with Udh.D or
+                    // with the boolean partition of unity (owned=true: 1 on the
+                    // dofs of this process, from DTh.owned for the dofs of an
+                    // element, DTh.ownedvertices for the dofs of a vertex, the
+                    // linked vertices of a periodic fespace one dof; P0, P1,
+                    // [P0,P0,P0], ...: the dofs on an edge or a face, P2, are
+                    // refused): exchange(A, u[], scaled=true) gives the overlap
+                    // dofs the value of their process (the finite volumes)
     problem P(u, v, sparams="-ksp_type cg", eps=1e-10) = int2d(DTh)(...) + on(...);
     solve/problem: solver = petsc (the default, may be omitted), configured by
     sparams = (eps=, nbiter=, dimKrylov= are shortcuts of -ksp_rtol,

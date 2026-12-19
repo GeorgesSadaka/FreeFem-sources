@@ -47,16 +47,22 @@ barycentermesh(Th) : the mesh Th1 whose vertices are the barycenters of the
   barycentermesh(Th, addborder=0): only the barycenters; Th1 stops at the
     barycenters of the elements of the border (u1[] = u[] for the whole
     arrays; natural conditions on the border of Th1).
-  barycentermesh(Th, owned=D[]) (mesh, meshS, mesh3; in parallel, the scripts with
-    the two meshes): only the part of Th1 of the process. Th: the local
+  barycentermesh(Th, owned=D[]) (mesh, meshS, mesh3, meshL; in parallel, the scripts
+    with the two meshes): only the part of Th1 of the process. Th: the local
     mesh with its overlap, D (P0 on Th): 1 on the cells of the process (the
     partition of unity of a P0 Mat). An element of Th1 goes to the process
     of the cell of its smallest vertex (x, then y, then z): the same choice
     on all the processes, so their parts are a partition of the mesh of the
     barycenters of the whole mesh. The new border (between the processes):
     label -111111; the vertices are renumbered (no longer u1[] = u[]).
+    meshL: a segment of Th1 joins 2 middles (or a border point of Th and a
+    middle): the process of the cell of its smallest middle; the ends
+    between the processes: label -111111.
     Example: Th1New = barycentermesh(ThW, owned=DW[]);
               DmeshReconstruct(Th1New);
+    With a DmeshL Th: meshL ThL = Th; real[int] own = Th.owned;
+              DmeshL Th1 = distribute(barycentermesh(ThL, owned=own),
+                                      overlap=1, pieces=true);
   Example (2D):
     mesh Th = buildmesh(C(50), splitpbedge=1);
     mesh Th1 = barycentermesh(Th);

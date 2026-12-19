@@ -1,6 +1,8 @@
 dt = fluxupdate(FV, [u1, ...], [ur1, ...], [uBC1, ...]) : one evaluation of
   the finite volume scheme FV (see help("fvscheme")).
 
+  The arrays can be functions of a distributed fespace (DmeshL, Dmesh2,
+  Dmesh3, DmeshS): the scheme works on the local mesh (see help("fvscheme")).
   [u...]   the unknowns (as many as the model, in its order); fluxupdate
            may correct them: vacuum (rho < 1e-13 -> 0), dry zones (H -> 0),
            tangent projection on meshS, mean on the periodic volumes

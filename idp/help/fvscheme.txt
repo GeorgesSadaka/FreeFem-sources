@@ -11,6 +11,14 @@ fvscheme : a finite volume scheme (FreeVol module of the kernel, no load).
   (meshL 1D, mesh 2D, mesh3 3D, meshS surface) and the type of the unknowns;
   for advection/advectiondm it is the velocity, for the other models they are
   the unknowns themselves.
+  On a distributed mesh (DmeshL, Dmesh2, Dmesh3, DmeshS), the functions of a
+  distributed fespace (fespace Ph(DTh, P0), P1 on the dual mesh) can be given
+  directly: the scheme works on the local mesh DTh.local (its cut edges have
+  the label -111111: Neumann), as with fespace(DTh.local, P0); the values of
+  the overlap are then exchanged by the script, e.g.
+    Mat A(Ph.ndof, Ph.intersection, DTh.owned);   // P1: DTh.ownedvertices
+    dt = fluxupdate(FV, [u], [ur], [uBC]); exchange(A, ur[], scaled=true);
+  (the time step: the min over the processes, mpiAllReduce).
 
   The models (eq=, plugin FreeVol_<eq> loaded automatically):
     "advection"  u_t + div(V u) = 0 ; unknown [u] ; [V1,V2(,V3)] in fvscheme

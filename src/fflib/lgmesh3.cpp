@@ -26,6 +26,7 @@
  Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  */
 
+#include <array>
 #include "AFunction.hpp"
 #include "ff++.hpp"
 #include "array_resize.hpp"
@@ -407,6 +408,91 @@ bool BuildPeriodic1(
     cerr << " To Do FH.. " << endl;
     ffassert(0);
 }
+
+// The periodic classes of the vertices of Th (distribute(..., periodic=)): cls[v] = the smallest vertex of the class of
+// v (v itself if it is not on a periodic border), the classes the transitive closure of the vertices matched by the
+// pairs of border elements of BuildPeriodic3 (the same matching as the periodic fespace); false: no pair
+template<class Mesh>
+bool periodicVertexClasses(int nbcperiodic, Expression *periodic, const Mesh &Th, Stack stack, KN<int> &cls) {
+    typedef typename Mesh::BorderElement BE;
+    cls.resize(Th.nv);
+    for (int v = 0; v < Th.nv; ++v) cls[v] = v;
+    KN<int> ndfe;
+    if (!BuildPeriodic3(nbcperiodic, periodic, Th, stack, ndfe)) return false;
+    auto root = [&](int v) { while (cls[v] != v) { cls[v] = cls[cls[v]]; v = cls[v]; } return v; };
+    for (int i = 0; i + 1 < ndfe.N(); i += 2) {
+        const int ie1 = ndfe[i] / 8, np1 = ndfe[i] % 8, ie2 = ndfe[i+1] / 8, np2 = ndfe[i+1] % 8;
+        int p1[BE::nv], p2[BE::nv];
+        SetNumPerm<BE::nv>(np1, p1);
+        SetNumPerm<BE::nv>(np2, p2);
+        for (int j = 0; j < BE::nv; ++j) {// the vertex p1[j] of ie1 matches the vertex p2[j] of ie2
+            const int a = root(Th(Th.be(ie1)[p1[j]])), b = root(Th(Th.be(ie2)[p2[j]]));
+            if (a != b) cls[max(a, b)] = min(a, b);
+        }
+    }
+    for (int v = 0; v < Th.nv; ++v) cls[v] = root(v);
+    return true;
+}
+template bool periodicVertexClasses<Mesh3>(int, Expression *, const Mesh3 &, Stack, KN<int> &);
+template bool periodicVertexClasses<MeshS>(int, Expression *, const MeshS &, Stack, KN<int> &);
+template bool periodicVertexClasses<MeshL>(int, Expression *, const MeshL &, Stack, KN<int> &);
+template bool periodicVertexClasses<Mesh2>(int, Expression *, const Mesh2 &, Stack, KN<int> &);
+
+// The periodic classes of the vertices of a part of a mesh (distribute(..., pieces=true, periodic=), the cover of a
+// process: the sides of a periodic border may be incomplete): the vertices of the border elements of the two labels
+// of each pair matched by the values of their parameters (the expressions of periodic=, as fespace), with a tolerance
+// relative to the range of the values; cls[v] = the smallest vertex of the class of v
+template<class Mesh>
+void periodicVertexClassesGeom(int nbcperiodic, Expression *periodic, const Mesh &Th, Stack stack, KN<int> &cls) {
+    typedef typename Mesh::BorderElement BE;
+    const int dhat = BE::RdHat::d, d1 = dhat + 1;
+    cls.resize(Th.nv);
+    for (int v = 0; v < Th.nv; ++v) cls[v] = v;
+    auto root = [&](int v) { while (cls[v] != v) { cls[v] = cls[cls[v]]; v = cls[v]; } return v; };
+    MeshPoint *mp = MeshPointStack(stack), smp = *mp;
+    std::vector<char> seen(Th.nv);
+    for (int ip = 0; ip < nbcperiodic; ++ip) {
+        std::vector<std::pair<std::array<double, 2>, int> > P[2];// the parameters of the vertices of each side
+        double lo = 1e300, hi = -1e300;
+        for (int sd = 0; sd < 2; ++sd) {
+            const int k0 = (2 * ip + sd) * d1;
+            const long lab = GetAny<long>((*periodic[k0])(stack));
+            std::fill(seen.begin(), seen.end(), 0);
+            for (int b = 0; b < Th.nbe; ++b) {
+                if (Th.be(b).lab != lab) continue;
+                for (int j = 0; j < BE::nv; ++j) {
+                    const int v = Th(Th.be(b)[j]);
+                    if (seen[v]) continue;
+                    seen[v] = 1;
+                    std::array<double, 2> a = {0., 0.};
+                    mp->set(Th(v).x, Th(v).y, zOfPoint(Th(v)));
+                    for (int q = 0; q < dhat; ++q) {
+                        a[q] = GetAny<double>((*periodic[k0 + 1 + q])(stack));
+                        lo = min(lo, a[q]);
+                        hi = max(hi, a[q]);
+                    }
+                    P[sd].push_back(std::make_pair(a, v));
+                }
+            }
+        }
+        const double tol = 1e-7 * max(hi - lo, 1e-300);
+        std::sort(P[0].begin(), P[0].end());
+        for (auto &q : P[1]) {
+            auto it = std::lower_bound(P[0].begin(), P[0].end(), std::make_pair(std::array<double, 2>{q.first[0] - tol, -1e300}, -1));
+            for (; it != P[0].end() && it->first[0] <= q.first[0] + tol; ++it) {
+                if (abs(it->first[1] - q.first[1]) > tol) continue;
+                const int a = root(it->second), b = root(q.second);
+                if (a != b) cls[max(a, b)] = min(a, b);
+            }
+        }
+    }
+    *mp = smp;
+    for (int v = 0; v < Th.nv; ++v) cls[v] = root(v);
+}
+template void periodicVertexClassesGeom<Mesh3>(int, Expression *, const Mesh3 &, Stack, KN<int> &);
+template void periodicVertexClassesGeom<MeshS>(int, Expression *, const MeshS &, Stack, KN<int> &);
+template void periodicVertexClassesGeom<MeshL>(int, Expression *, const MeshL &, Stack, KN<int> &);
+template void periodicVertexClassesGeom<Mesh2>(int, Expression *, const Mesh2 &, Stack, KN<int> &);
 
 bool  v_fes3::buildperiodic(Stack stack, KN<int> & ndfe) { 
     return BuildPeriodic3(nbcperiodic,periodic,**ppTh,stack,ndfe);
@@ -2401,6 +2487,29 @@ double pVhd_checkPoU(v_dfes<Mesh>** p){
   return dist(*fes).pouResidual;
 }
 
+// Udh(k, i): the dof of the local dof i of the element k of the local mesh (as Vh(k, i) on a mesh)
+template<class Mesh>
+class pVhd_ndf : public ternary_function<v_dfes<Mesh> **, long, long, long> {
+ public:
+  class Op : public E_F0mps {
+   public:
+    Expression a, b, c;
+    Op(Expression aa, Expression bb, Expression cc) : a(aa), b(bb), c(cc) {}
+    AnyType operator()(Stack s) const {
+      v_dfes<Mesh> **p(GetAny< v_dfes<Mesh> ** >((*a)(s)));
+      long k(GetAny< long >((*b)(s)));
+      long i(GetAny< long >((*c)(s)));
+      throwassert(p && *p);
+      GFESpace<Mesh> *fes = **p;
+      if (!fes || k < 0 || k >= fes->NbOfElements) ExecError("Udh(k, i): k is not an element of the local mesh");
+      typename GFESpace<Mesh>::FElement K = (*fes)[k];
+      if (i < 0 || i >= K.NbDoF()) ExecError("Udh(k, i): i is not a local dof of the element k");
+      long ret(K(i));
+      return ret;
+    }
+  };
+};
+
 template<class Mesh>
 static void addDistributedFespaceOps(){
   typedef v_dfes<Mesh>* pdfesT;
@@ -2416,6 +2525,7 @@ static void addDistributedFespaceOps(){
   Add<pdfesT*>("numbering",".", new OneOperator1s_<KN<long>*,pdfesT*>(pVhd_numbering<Mesh>));
   Add<pdfesT*>("ndofglobal",".", new OneOperator1<long, pdfesT*>(pVhd_ndofglobal<Mesh>));
   Add<pdfesT*>("checkPoU",".", new OneOperator1<double, pdfesT*>(pVhd_checkPoU<Mesh>));
+  Add<pdfesT*>("(","", new OneTernaryOperator<pVhd_ndf<Mesh>, typename pVhd_ndf<Mesh>::Op>);
 }
 
 //3D curve

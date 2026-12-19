@@ -1,6 +1,8 @@
 #pragma once
 
 #include <vector>
+#include <algorithm>
+#include <functional>
 #include "RNM.hpp"
 #include <string>
 #ifndef FF_PCOMMWORLD_TYPEDEF
@@ -49,6 +51,12 @@ public:
   mutable bool plotOwnedBuilt = false;
   mutable KN<int> plotOwnedElements;        // elements locaux possedes, dans l'ordre du morceau
   mutable std::vector<char> plotOwnedMesh;  // maillage brut du morceau : nv nt nbe | xyz | vlab | tv | tlab | bv | blab
+
+  // distribute(..., periodic=): the periodic class of each vertex of CoverMesh (the same number for the copies of a
+  // vertex on the periodic borders, the vertex itself elsewhere); empty without periodic=. At the end of the class:
+  // the plugins built before keep the place of the other members
+  KN<int> coverVertexClass;
+  KN<long> periodicLabels;// the labels of the periodic borders
 
 
   void adoptComm(pcommworld c) {
@@ -151,9 +159,60 @@ private:
   OwnedComm(const OwnedComm&); void operator=(const OwnedComm&);
 };
 
-// Helpers géométriques (liens géométrie (msh3.cpp) - FESpace (lgmat.cpp))
+// The owned elements and vertices of the local mesh of a distributed mesh (DTh.owned, DTh.ownedvertices, the remaps of
+// the plugin adaptmesh_ddm): own[k] = 1 on the elements of this process (its partition), 0 on the overlap; ownv[i] = 1
+// on the vertices owned by this process: the lowest process of the elements around the vertex (in the cover mesh,
+// which holds all the elements around the vertices of the elements of this process; a local element and its cover
+// element matched vertex by vertex through the coordinates, a truncation can reorient an element): the same choice on
+// all the processes, each vertex owned once (overlap >= 1). No communication.
 template<class Mesh>
-KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank);
+inline void ownedElementsOf(const DistributedMesh<Mesh> &D, KN<double> &own) {
+  const Mesh &Th = *D.LocalMesh;
+  own.resize(Th.nt);
+  for (int k = 0; k < Th.nt; ++k) own[k] = D.coverPartition[D.localToCoverElement[k]] == D.rank ? 1. : 0.;
+}
+template<class Mesh>
+inline void ownedVerticesOf(const DistributedMesh<Mesh> &D, KN<double> &ownv) {
+  typedef typename Mesh::Rd Rd;
+  const Mesh &Th = *D.LocalMesh, &Tc = *D.CoverMesh;
+  const int nve = Mesh::Element::nv;
+  KN<int> minRank(Tc.nv);
+  minRank = 2147483647;
+  for (int kc = 0; kc < Tc.nt; ++kc)
+    for (int a = 0; a < nve; ++a) minRank[Tc(kc, a)] = std::min(minRank[Tc(kc, a)], D.coverPartition[kc]);
+  if (D.coverVertexClass.N() == Tc.nv) {// periodic: the copies of a vertex have the same owner
+    const KN<int> &cls = D.coverVertexClass;
+    std::vector<std::pair<int, int>> cm(Tc.nv);
+    for (int v = 0; v < Tc.nv; ++v) cm[v] = std::make_pair(cls[v], v);
+    std::sort(cm.begin(), cm.end());
+    for (size_t i = 0, j; i < cm.size(); i = j) {
+      int m = 2147483647;
+      for (j = i; j < cm.size() && cm[j].first == cm[i].first; ++j) m = std::min(m, minRank[cm[j].second]);
+      for (size_t l = i; l < j; ++l) minRank[cm[l].second] = m;
+    }
+  }
+  ownv.resize(Th.nv);
+  ownv = 0.;
+  for (int k = 0; k < Th.nt; ++k) {
+    const int kc = D.localToCoverElement[k];
+    for (int a = 0; a < nve; ++a) {
+      int bmin = 0;
+      double dmin = 1e300;
+      for (int b = 0; b < nve; ++b) {
+        const double dd = ((Rd)Th[k][a] - (Rd)Tc[kc][b]).norme2( );
+        if (dd < dmin) { dmin = dd; bmin = b; }
+      }
+      ownv[Th(k, a)] = minRank[Tc(kc, bmin)] == D.rank ? 1. : 0.;
+    }
+  }
+}
+
+// Helpers géométriques (liens géométrie (msh3.cpp) - FESpace (lgmat.cpp))
+// the elements of Th kept by the process rank (its overlap; periodic: cls the periodic classes of the vertices of Th,
+// periodicLabels the labels of the periodic borders, empty without periodic=)
+template<class Mesh>
+KN<int> keptElements(const Mesh& Th, const KN<int>& coverPartition, long sizeoverlaps, int rank, const KN<int>& cls,
+                     const KN<long>& periodicLabels);
 
 // Sous maillage d'intersections
 template<class Mesh>
@@ -220,20 +279,34 @@ HashMatrix<int, double>* interpolationMatrixD(const GFESpace<Mesh>& srcVh, const
 // the core of distribute (msh3.cpp): pTh on all the processes of commIn or on its process 0 only (scatter, nullptr
 // elsewhere), puserpart the partition of the elements (nullptr: method), commIn adopted; used by parmmgs on a DmeshS
 template <class Mesh>
+// periodicClass, periodicLabels (distribute(..., periodic=)): the periodic classes of the vertices of pTh (where it is
+// given) and the labels of the periodic borders (on all the processes)
 DistributedMesh<Mesh>* buildDistributedMesh(const Mesh *pTh, const KN_<long> *puserpart, pcommworld commIn,
                                             std::string method, long sizeoverlaps, bool keepGlobal, long nWorkers,
-                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate);
+                                            double precis_mesh, long orientation, bool cleanmesh, bool removeduplicate,
+                                            const KN<int> *periodicClass = nullptr,
+                                            const KN<long> *periodicLabels = nullptr);
 // distribute(Th, pieces=true) and the adaptation of a distributed mesh (distributeMesh.cpp): the cover of this process
 // built from the pieces of the processes (piece: its own elements, no overlap; ilab: the label of its border elements
 // on the interfaces), no global mesh: the neighbours exchange the elements at most depth layers from their interfaces;
 // coverPart: the process of each element. Collective. The caller destroys the mesh.
 template<class Mesh>
-Mesh* gatherPiecesCover(const Mesh& piece, int ilab, long depth, pcommworld comm, KN<int>& coverPart);
+Mesh* gatherPiecesCover(const Mesh& piece, int ilab, long depth, pcommworld comm, KN<int>& coverPart,
+                        const KN<long>* periodicLabels = nullptr);
 // the distributed mesh from the pieces of the processes (msh3.cpp), commIn adopted
 template <class Mesh>
 DistributedMesh<Mesh>* buildDistributedMeshFromPieces(const Mesh *piece, int ilab, pcommworld commIn, long sizeoverlaps,
                                                       double precis_mesh, long orientation, bool cleanmesh,
                                                       bool removeduplicate);
+// the same for a periodic distributed mesh (distribute(..., pieces=true, periodic=), adaptmeshddm(DTh, ...) on a periodic
+// DTh): periodicLabels the labels of the periodic borders, classesOf(G, cls) the periodic classes of the vertices of
+// the cover G (its periodic sides may be incomplete: periodicVertexClassesGeom)
+template <class Mesh>
+DistributedMesh<Mesh>* buildDistributedMeshFromPiecesPeriodic(const Mesh *piece, int ilab, pcommworld commIn,
+                                                              long sizeoverlaps, double precis_mesh, long orientation,
+                                                              bool cleanmesh, bool removeduplicate,
+                                                              const KN<long>& periodicLabels,
+                                                              const std::function<void(const Mesh&, KN<int>&)>& classesOf);
 template<class Mesh>
 int computeGlobalPartition(const Mesh& Th, KN<int>& part, const std::string& method, pcommworld comm = nullptr, bool broadcast = true, int nWorkers = 0);
 

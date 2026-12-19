@@ -705,7 +705,10 @@ bool FragLocator<Mesh>::locate(const typename Mesh::Rd& x, int& j, int& k,
     }
     const long cc = (long)c[0] + nc[0]*((long)c[1] + nc[1]*(long)c[2]);
 
-    int    jb = -1, kb = -1;
+    // the best candidate: first an element which contains the point (all its barycentric coordinates >= -1e-10),
+    // then the smallest distance to its plane; an element accepted only by the tolerance epsT (the point outside it)
+    // comes after: on a surface mesh a point may be close to the plane of an element which is not its neighbour
+    int    jb = -1, kb = -1, inb = 0;
     double d2b = 1e300;                 // sentinelle : un NaN ne peut jamais gagner
     RdHat  xb;
     for (int q = cellStart[cc]; q < cellStart[cc+1]; ++q) {
@@ -714,8 +717,11 @@ bool FragLocator<Mesh>::locate(const typename Mesh::Rd& x, int& j, int& k,
         double d2;
         if (!ElementLocator<Mesh>::refCoords((*(*frags)[jj])[kk], x, xh, epsT, epsN, d2))
             continue;
-        if (d2 < d2b) { jb = jj; kb = kk; d2b = d2; xb = xh; }
-        if (d2 <= 0.0) break;           // optimal : aucun candidat ne peut faire mieux
+        double l0 = 1.0, lmin = 1.0;
+        for (int d = 0; d < RdHat::d; ++d) { l0 -= xh[d]; lmin = std::min(lmin, xh[d]); }
+        const int in = (std::min(lmin, l0) >= -1e-10) ? 1 : 0;
+        if (in > inb || (in == inb && d2 < d2b)) { jb = jj; kb = kk; d2b = d2; xb = xh; inb = in; }
+        if (in && d2 <= 0.0) break;     // optimal : aucun candidat ne peut faire mieux
     }
     if (jb < 0) return false;
     j = jb; k = kb; xhat = xb;

@@ -1834,7 +1834,7 @@ namespace PETSc {
     class Op : public E_F0mps {
      public:
       Expression A, U;
-      static const int n_name_param = 3;
+      static const int n_name_param = 4;
       static basicAC_F0::name_and_type name_param[];
       Expression nargs[n_name_param];
       Op(const basicAC_F0& args, Expression a, Expression u) : A(a), U(u) {
@@ -1848,7 +1848,16 @@ namespace PETSc {
         MPI_Comm* ucomm = nargs[0] ? (MPI_Comm*)GetAny<pcommworld>((*nargs[0])(stack)) : nullptr;
         bool sym = nargs[1] && GetAny<bool>((*nargs[1])(stack));
         PetscInt bs = nargs[2] ? GetAny<long>((*nargs[2])(stack)) : 1;
-        buildShellFromDfes<MMesh>(*ptA, dist(*Vh), Vh->NbOfDF, sym, ucomm, bs);
+        bool owned = nargs[3] && GetAny<bool>((*nargs[3])(stack));
+        const DGFESpace<MMesh>& V = dist(*Vh);
+        if (owned) {// the boolean partition of unity (DTh.owned, DTh.ownedvertices): the overlap dofs take the value
+                    // of their process in exchange(A, u[], scaled=true), as Mat A(Udh.ndof, Udh.intersection, own)
+          V.ensureOwned();
+          buildShellFromData(*ptA, &V.dofIntersectionDof, &V.ownedDof, V.DTh().comm, Vh->NbOfDF, sym, ucomm, bs);
+          V.DTh().increment();
+          ptA->_dmesh = &V.DTh();
+        }
+        else buildShellFromDfes<MMesh>(*ptA, V, Vh->NbOfDF, sym, ucomm, bs);
         return ptA;
       }
     };
@@ -1861,7 +1870,8 @@ namespace PETSc {
   basicAC_F0::name_and_type initCSRfromDfes<MMesh>::Op::name_param[] = {
     {"communicator", &typeid(pcommworld)},
     {"symmetric", &typeid(bool)},
-    {"bs", &typeid(long)}};
+    {"bs", &typeid(long)},
+    {"owned", &typeid(bool)}};
 
   // Mat P = interpolateD(Uh, Vh, outside = "zero" | "nearest"): the interpolation matrix between two distributed
   // fespaces (rows: Vh, columns: Uh, P * u[] = interpolateD(Uh, u[], Vh, v[], outside = ...)). interpolateD(Uh, Vh)

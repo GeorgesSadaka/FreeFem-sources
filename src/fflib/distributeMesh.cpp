@@ -739,16 +739,20 @@ double distributedMax(pcommworld comm, double local) {
 // process of each element. The same order on all the processes (the distributed fespaces compare the intersections
 // dof by dof): the vertices sorted by their key (the lowest process which has the vertex, its number there), the
 // elements by (process, number in its piece). The boundary faces of the cover without border element: label 9999 (as
-// the cover of distribute).
+// the cover of distribute). periodicLabels (distribute(..., pieces=true, periodic=)): the labels of the periodic
+// borders; the elements at most depth layers from them are also sent to all the processes (the band around the
+// periodic borders: the elements on the other side of a periodic border are far away in space).
 namespace {
 typedef std::pair<int, int> PieceKey;
 template<class Rd> inline void setCoords(Rd &X, const double *c) { for (int j = 0; j < Rd::d; ++j) X[j] = c[j]; }
 }
 
 template<class Mesh>
-Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN<int>& coverPart) {
+Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN<int>& coverPart,
+                        const KN<long>* periodicLabels) {
 #ifndef PARALLELE
-  FF_DIST_FORWARD(FFH_gatherPiecesCover + ffDistMeshIndex<Mesh>(), gatherPiecesCover<Mesh>, P, ilab, depth, comm, coverPart);
+  FF_DIST_FORWARD(FFH_gatherPiecesCover + ffDistMeshIndex<Mesh>(), gatherPiecesCover<Mesh>, P, ilab, depth, comm, coverPart,
+                  periodicLabels);
 #endif
   typedef typename Mesh::Element T;
   typedef typename Mesh::BorderElement B;
@@ -920,6 +924,47 @@ Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN
     exchangeI(oI, iI, 2011);
     exchangeD(out, in, 2012);
     rI = iI; rX = in; rFrom = nbr;
+    if (periodicLabels && periodicLabels->N()) {// the band around the periodic borders, to all the processes
+      std::vector<char> pm(P.nv, 0), eb(P.nt, 0);
+      for (int e = 0; e < P.nbe; ++e) {
+        bool lab = false;
+        for (int l = 0; l < periodicLabels->N(); ++l) lab = lab || P.be(e).lab == (*periodicLabels)[l];
+        if (lab) for (int a = 0; a < nvb; ++a) pm[P(P.be(e)[a])] = 1;
+      }
+      for (long l = 0; l < depth; ++l) {
+        for (int k = 0; k < P.nt; ++k) if (!eb[k]) for (int a = 0; a < nve; ++a) if (pm[P(k, a)]) { eb[k] = 2; break; }
+        for (int k = 0; k < P.nt; ++k) if (eb[k] == 2) { eb[k] = 1; for (int a = 0; a < nve; ++a) pm[P(k, a)] = 1; }
+      }
+      std::vector<int> ek, vl, vloc(P.nv, -1), bl;
+      for (int k = 0; k < P.nt; ++k) if (eb[k]) ek.push_back(k);
+      for (int k : ek) for (int a = 0; a < nve; ++a) { int i = P(k, a); if (vloc[i] < 0) { vloc[i] = vl.size(); vl.push_back(i); } }
+      for (int e = 0; e < P.nbe; ++e) {
+        if (P.be(e).lab == ilab) continue;
+        int ie, k = P.BoundaryElement(e, ie);
+        if (k >= 0 && k < P.nt && eb[k]) bl.push_back(e);
+      }
+      std::vector<long long> I;
+      std::vector<double> X;
+      I.push_back(vl.size()); I.push_back(ek.size()); I.push_back(bl.size());
+      for (int i : vl) { I.push_back(key[i].first); I.push_back(key[i].second); I.push_back(P(i).lab); for (int j = 0; j < d; ++j) X.push_back(P(i)[j]); }
+      for (int k : ek) { I.push_back(k); I.push_back(P[k].lab); for (int a = 0; a < nve; ++a) I.push_back(vloc[P(k, a)]); }
+      for (int e : bl) { I.push_back(P.be(e).lab); for (int a = 0; a < nvb; ++a) I.push_back(vloc[P(P.be(e)[a])]); }
+      int nI = I.size(), nX = X.size();
+      std::vector<int> cI(size), cX(size), oIo(size + 1, 0), oXo(size + 1, 0);
+      MPI_Allgather(&nI, 1, MPI_INT, cI.data(), 1, MPI_INT, cw);
+      MPI_Allgather(&nX, 1, MPI_INT, cX.data(), 1, MPI_INT, cw);
+      for (int r = 0; r < size; ++r) { oIo[r + 1] = oIo[r] + cI[r]; oXo[r + 1] = oXo[r] + cX[r]; }
+      std::vector<long long> aI(oIo[size]);
+      std::vector<double> aX(oXo[size]);
+      MPI_Allgatherv(I.data(), nI, MPI_LONG_LONG, aI.data(), cI.data(), oIo.data(), MPI_LONG_LONG, cw);
+      MPI_Allgatherv(X.data(), nX, MPI_DOUBLE, aX.data(), cX.data(), oXo.data(), MPI_DOUBLE, cw);
+      for (int r = 0; r < size; ++r) {
+        if (r == rank || cI[r] <= 3) continue;
+        rI.push_back(std::vector<long long>(aI.begin() + oIo[r], aI.begin() + oIo[r + 1]));
+        rX.push_back(std::vector<double>(aX.begin() + oXo[r], aX.begin() + oXo[r + 1]));
+        rFrom.push_back(r);
+      }
+    }
   }
 #endif
   // the cover: the vertices (sorted by key), the elements (sorted by process and number), the border elements
@@ -978,6 +1023,7 @@ Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN
     }
   }
   std::sort(els.begin(), els.end(), [](const E &a, const E &b) { return a.r != b.r ? a.r < b.r : a.k < b.k; });
+  els.erase(std::unique(els.begin(), els.end(), [](const E &a, const E &b) { return a.r == b.r && a.k == b.k; }), els.end());
   // the boundary faces of the cover without border element: label 9999
   {
     std::map<std::array<PieceKey, 3>, std::pair<int, int> > cnt;// face -> number of elements, (element, face)
@@ -1025,10 +1071,10 @@ Mesh* gatherPiecesCover(const Mesh& P, int ilab, long depth, pcommworld comm, KN
 }
 
 // Instanciations explicites (miroir de registerDistributedMeshOps<MeshS/Mesh3/MeshL>)
-template MeshS* gatherPiecesCover<MeshS>(const MeshS&, int, long, pcommworld, KN<int>&);
-template Mesh3* gatherPiecesCover<Mesh3>(const Mesh3&, int, long, pcommworld, KN<int>&);
-template MeshL* gatherPiecesCover<MeshL>(const MeshL&, int, long, pcommworld, KN<int>&);
-template Mesh2* gatherPiecesCover<Mesh2>(const Mesh2&, int, long, pcommworld, KN<int>&);
+template MeshS* gatherPiecesCover<MeshS>(const MeshS&, int, long, pcommworld, KN<int>&, const KN<long>*);
+template Mesh3* gatherPiecesCover<Mesh3>(const Mesh3&, int, long, pcommworld, KN<int>&, const KN<long>*);
+template MeshL* gatherPiecesCover<MeshL>(const MeshL&, int, long, pcommworld, KN<int>&, const KN<long>*);
+template Mesh2* gatherPiecesCover<Mesh2>(const Mesh2&, int, long, pcommworld, KN<int>&, const KN<long>*);
 template int computeGlobalPartition<MeshS>(const MeshS&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<Mesh3>(const Mesh3&, KN<int>&, const std::string&, pcommworld, bool, int);
 template int computeGlobalPartition<MeshL>(const MeshL&, KN<int>&, const std::string&, pcommworld, bool, int);

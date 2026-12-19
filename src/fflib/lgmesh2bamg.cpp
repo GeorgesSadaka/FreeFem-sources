@@ -1258,6 +1258,9 @@ void AddInterpolate2d(bool points) {
 static void Load_Init( ) {
   Global.Add("adaptmesh", "(", new OneOperatorCode< Adaptation2d >);
   AddInterpolate2d< pfes2d, FESpace2, pfes2d, FESpace2 >(true);
+  // matrix I = interpolate(Uh, Vh) between 2 fespaces of distributed 2D meshes (Dmesh2): the local interpolation
+  // matrix between their spaces on the local meshes of this process (as on 2 meshes), no exchange
+  AddInterpolate2d< pdfes2, FESpace2, pdfes2, FESpace2 >(false);
 }
 
 // called by the kernel initialisation (lgfem.cpp)

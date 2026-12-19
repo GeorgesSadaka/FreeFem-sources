@@ -2315,8 +2315,8 @@ class Plot : public E_F0mps /* [[file:AFunction.hpp::E_F0mps]] */ {
   /// <<number_of_distinct_named_parameters_for_plot>> FFCS: added new parameters for VTK graphics.
   /// See
   /// [[Plot_name_param]] for new parameter names
-  static const int n_name_param = 51; // modified by fujiwara; 46: global, 47: comm (parallel plot), 48: zfactor,
-                                      // 49: byrank, 50: rank (distributed plot)
+  static const int n_name_param = 52; // modified by fujiwara; 46: global, 47: comm (parallel plot), 48: zfactor,
+                                      // 49: byrank, 50: rank (distributed plot), 51: ddmborder
 
   Expression bb[4];
 
@@ -2684,7 +2684,8 @@ basicAC_F0::name_and_type Plot::name_param[Plot::n_name_param] = {
   {"zfactor", &typeid(double)},  // 48: the z coordinates of the plot are the values times zfactor (a dilated or
                                  // compressed view, ex. plotFreeVol2d): ffglut writes the values z/zfactor on the axis z
   {"byrank", &typeid(bool)}, // 49 distributed plot (one plot by rank)
-  {"rank", &typeid(long)} // 50 distributed plot (only on rank)
+  {"rank", &typeid(long)}, // 50 distributed plot (only on rank)
+  {"ddmborder", &typeid(bool)} // 51: false: the interfaces of a ddm (the borders of label -111111) not drawn by ffglut
 };
 
 template< class K >
@@ -4773,6 +4774,7 @@ AnyType Plot::operator( )(Stack s) const {
     if (nargs[44]) (theplot << 44L) <= GetAny< string * >((*nargs[44])(s));
     if (nargs[45]) (theplot << 45L) <= GetAny< string * >((*nargs[45])(s));
     if (nargs[48]) (theplot << 48L) <= GetAny< double >((*nargs[48])(s));
+    if (nargs[51]) (theplot << 51L) <= GetAny< bool >((*nargs[51])(s));// plot(..., ddmborder=0)
 
     theplot.SendEndArgPlot( );
     }
@@ -6373,18 +6375,6 @@ void DistributedBackend::solve(DistSolveArgs<Complex>&) {
 static DistributedBackend defaultDistributedBackend;
 DistributedBackend* g_distributedBackend = &defaultDistributedBackend;
 
-// matrix A = vP(Udh, Udh): no distributed matrix in native setting.
-// same signature as OpMatrixtoBilinearForm, but clean rebuttal at compile
-template<class R, class v_fes>
-struct OpMatrixDistributedRefused : public OneOperator {
-  OpMatrixDistributedRefused() : OneOperator(atype<Matrice_Creuse<R>*>(), atype<Matrice_Creuse<R>*>(), atype<const Call_FormBilinear<v_fes, v_fes>*>()) {}
-  E_F0 *code(const basicAC_F0&) const {
-    CompileError("matrix = varf(Udh, Udh) on a distributed fespace is not supported\n"
-                "Instead use load \"PETSc\" and write Mat A = vP(Udh, Udh); \n");
-    return 0;
-  }
-};
-
 void init_lgfem( ) {
   if (verbosity && (mpirank == 0)) cout << "lg_fem ";
 #ifdef HAVE_CADNA
@@ -7325,22 +7315,27 @@ void init_lgfem( ) {
   Add<const FormBilinear*>("(", "", new OpCall_FormLinear2<FormBilinear, v_dfes2>);
   Add<const C_args*>("(", "", new OpCall_FormBilinear<C_args, v_dfes2, v_dfes2>);
   Add<const C_args*>("(", "", new OpCall_FormLinear2<C_args, v_dfes2>);
-  TheOperators->Add("<-", new OpMatrixDistributedRefused<double, v_dfes2>, new OpMatrixDistributedRefused<Complex, v_dfes2>);
-  TheOperators->Add("=",  new OpMatrixDistributedRefused<double, v_dfes2>, new OpMatrixDistributedRefused<Complex, v_dfes2>);
-
-  // matrix = varf on distributed fespace : explicit rebuttal
-  TheOperators->Add("<-", new OpMatrixDistributedRefused<double, v_dfes3>,
-                          new OpMatrixDistributedRefused<double, v_dfesS>,
-                          new OpMatrixDistributedRefused<double, v_dfesL>);
-  TheOperators->Add("<-", new OpMatrixDistributedRefused<Complex, v_dfes3>,
-                          new OpMatrixDistributedRefused<Complex, v_dfesS>,
-                          new OpMatrixDistributedRefused<Complex, v_dfesL>);
-  TheOperators->Add("=",  new OpMatrixDistributedRefused<double, v_dfes3>,
-                          new OpMatrixDistributedRefused<double, v_dfesS>,
-                          new OpMatrixDistributedRefused<double, v_dfesL>);
-  TheOperators->Add("=",  new OpMatrixDistributedRefused<Complex, v_dfes3>,
-                          new OpMatrixDistributedRefused<Complex, v_dfesS>,
-                          new OpMatrixDistributedRefused<Complex, v_dfesL>);
+  // matrix A = varf(Udh, Udh) on a distributed fespace: the local matrix of this process, assembled on its local mesh
+  // (with the overlap, as on a mesh: the same dofs as Udh), no exchange; a distributed matrix: Mat A = varf(Udh, Udh)
+  // (PETSc), or Mat A(Udh.ndof, Udh.intersection, D); A = this local matrix
+  TheOperators->Add("<-",
+                    new OpMatrixtoBilinearForm< double, Mesh2, v_dfes2, v_dfes2 >(1),
+                    new OpMatrixtoBilinearForm< Complex, Mesh2, v_dfes2, v_dfes2 >(1),
+                    new OpMatrixtoBilinearForm< double, Mesh3, v_dfes3, v_dfes3 >(1),
+                    new OpMatrixtoBilinearForm< Complex, Mesh3, v_dfes3, v_dfes3 >(1),
+                    new OpMatrixtoBilinearForm< double, MeshS, v_dfesS, v_dfesS >(1),
+                    new OpMatrixtoBilinearForm< Complex, MeshS, v_dfesS, v_dfesS >(1),
+                    new OpMatrixtoBilinearForm< double, MeshL, v_dfesL, v_dfesL >(1),
+                    new OpMatrixtoBilinearForm< Complex, MeshL, v_dfesL, v_dfesL >(1));
+  TheOperators->Add("=",
+                    new OpMatrixtoBilinearForm< double, Mesh2, v_dfes2, v_dfes2 >,
+                    new OpMatrixtoBilinearForm< Complex, Mesh2, v_dfes2, v_dfes2 >,
+                    new OpMatrixtoBilinearForm< double, Mesh3, v_dfes3, v_dfes3 >,
+                    new OpMatrixtoBilinearForm< Complex, Mesh3, v_dfes3, v_dfes3 >,
+                    new OpMatrixtoBilinearForm< double, MeshS, v_dfesS, v_dfesS >,
+                    new OpMatrixtoBilinearForm< Complex, MeshS, v_dfesS, v_dfesS >,
+                    new OpMatrixtoBilinearForm< double, MeshL, v_dfesL, v_dfesL >,
+                    new OpMatrixtoBilinearForm< Complex, MeshL, v_dfesL, v_dfesL >);
 
 
   //  correction du bug morale

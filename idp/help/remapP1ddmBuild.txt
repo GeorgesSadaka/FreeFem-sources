@@ -28,3 +28,10 @@ remapP1ddmFree(R) : remapP1ddm split in 2 parts (load "adaptmesh_ddm", MPI),
            real[int] un(1), vn(1);
            remapP1ddmApply(R, u[], un); remapP1ddmApply(R, V1[], vn);
            remapP1ddmFree(R);
+On distributed meshes (Dmesh2, Dmesh3, DmeshS, DmeshL): remapP1ddmBuild(ThOld, Th, R)
+  with the old distributed mesh (Dmesh2 ThOld = Th; before Th = adaptmeshddm(Th,
+  ...): ThOld keeps the old mesh) and the new one; their local meshes and the
+  owned elements (P0: DTh.owned) or owned vertices (P1: DTh.ownedvertices) are
+  taken from them (also the new ones for a DmeshS); then remapP1ddmApply(R,
+  u[], uNew) with u on ThOld (fespace(ThOld, ...)) and exchange(A, uNew,
+  scaled=true) on the new mesh.

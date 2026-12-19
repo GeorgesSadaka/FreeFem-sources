@@ -298,12 +298,13 @@ static void SyncMarks(std::vector< char > &vmark, const Interface &I, MPI_Comm c
   for (size_t j = 0; j < I.ifc.size( ); ++j)
     for (int q : I.same[j]) if (all[q]) vmark[I.ifc[j]] = 1;
 }
-// the move of the tetrahedra near the periodic boundaries to process 0; A is replaced by the new local mesh
-static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, MPI_Comm comm) {
+static void MoveTo(Arrays &A, const std::vector< int > &tgt, double tol, MPI_Comm comm, bool allowEmpty = false);
+// the move of the tetrahedra near the periodic boundaries to process 0; A is replaced by the new local mesh;
+// allowEmpty: a process may be left without tetrahedron (a periodic Dmesh3: all cut again afterwards)
+static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, MPI_Comm comm, bool allowEmpty = false) {
   int rank, size;
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &size);
-  const int fake = -111111;// the interfaces between the processes (macro_ddm.idp)
   const double tol = Tolerance(A, comm);
   Interface I;
   MatchInterface(A, tol, I, comm);
@@ -322,44 +323,59 @@ static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, 
       if (cmark[k]) for (int j = 0; j < 4; ++j) vmark[A.tet[4*k + j]] = 1;
     SyncMarks(vmark, I, comm);
   }
-  if (rank == 0) std::fill(cmark.begin( ), cmark.end( ), 0);// process 0 keeps all its cells
+  std::vector< int > tgt(nt);
+  for (int k = 0; k < nt; ++k) tgt[k] = cmark[k] ? 0 : rank;// process 0 keeps all its cells
+  MoveTo(A, tgt, tol, comm, allowEmpty);
+}
+// the tetrahedra sent to the processes tgt (the cells of a process glued by the coordinates of their vertices, up to
+// tol); A is replaced by the new local mesh; the faces between 2 cells sent to different processes: -111111
+static void MoveTo(Arrays &A, const std::vector< int > &tgt, double tol, MPI_Comm comm, bool allowEmpty) {
+  int rank, size;
+  MPI_Comm_rank(comm, &rank);
+  MPI_Comm_size(comm, &size);
+  const int fake = -111111;// the interfaces between the processes (macro_ddm.idp)
+  int nv = A.xyz.size( ), nt = A.tlab.size( ), nbe = A.blab.size( );
   // the faces: the boundary faces (label) and the tetrahedra of each face
   std::map< std::array< int, 3 >, int > blabel;
   for (int i = 0; i < nbe; ++i) blabel[FaceKey(A.bf[3*i], A.bf[3*i + 1], A.bf[3*i + 2])] = A.blab[i];
   std::map< std::array< int, 3 >, std::vector< int > > ftet;
   for (int k = 0; k < nt; ++k)
     for (int f = 0; f < 4; ++f) ftet[FaceKey(A.tet[4*k + fv[f][0]], A.tet[4*k + fv[f][1]], A.tet[4*k + fv[f][2]])].push_back(k);
-  // the label of the face f of the tetrahedron k in the piece kept (keep = 1) or moved (keep = 0); INT_MIN: interior
-  auto flabel = [&](int k, int f, bool keep) {
+  // the label of the face f of the tetrahedron k; INT_MIN: interior (the other side goes to the same process)
+  auto flabel = [&](int k, int f) {
     std::array< int, 3 > key = FaceKey(A.tet[4*k + fv[f][0]], A.tet[4*k + fv[f][1]], A.tet[4*k + fv[f][2]]);
     auto b = blabel.find(key);
     if (b != blabel.end( )) return b->second;
-    for (int kk : ftet[key]) if (kk != k && (bool)!cmark[kk] != keep) return fake;// the other side changes of piece
+    for (int kk : ftet[key]) if (kk != k && tgt[kk] != tgt[k]) return fake;// the other side goes elsewhere
     return INT_MIN;
   };
-  // the records sent to process 0: per tetrahedron 12 coordinates, 4 vertex labels, its label, 4 face labels
-  std::vector< double > sd;
-  std::vector< int > si;
-  for (int k = 0; k < nt; ++k)
-    if (cmark[k]) {
-      for (int j = 0; j < 4; ++j) { const XYZ &P = A.xyz[A.tet[4*k + j]]; sd.insert(sd.end( ), P.begin( ), P.end( )); si.push_back(A.vlab[A.tet[4*k + j]]); }
-      si.push_back(A.tlab[k]);
-      for (int f = 0; f < 4; ++f) si.push_back(flabel(k, f, false));
-    }
-  int ns = si.size( );
-  std::vector< int > rcnt(size), rdsp(size + 1, 0), rcntd(size), rdspd(size + 1, 0);
-  MPI_Gather(&ns, 1, MPI_INT, rcnt.data( ), 1, MPI_INT, 0, comm);
-  std::vector< int > rbi, rbd;
-  std::vector< double > rd;
-  if (rank == 0) {
-    for (int r = 0; r < size; ++r) { rdsp[r + 1] = rdsp[r] + rcnt[r]; rcntd[r] = rcnt[r]/9*12; rdspd[r + 1] = rdspd[r] + rcntd[r]; }
-    rbi.resize(max(rdsp[size], 1)); rd.resize(max(rdspd[size], 1));
+  // the records sent to each process: per tetrahedron 12 coordinates, 4 vertex labels, its label, 4 face labels
+  std::vector< std::vector< double > > sd(size);
+  std::vector< std::vector< int > > si(size);
+  for (int k = 0; k < nt; ++k) {
+    const int r = tgt[k];
+    for (int j = 0; j < 4; ++j) { const XYZ &P = A.xyz[A.tet[4*k + j]]; sd[r].insert(sd[r].end( ), P.begin( ), P.end( )); si[r].push_back(A.vlab[A.tet[4*k + j]]); }
+    si[r].push_back(A.tlab[k]);
+    for (int f = 0; f < 4; ++f) si[r].push_back(flabel(k, f));
   }
-  MPI_Gatherv(si.data( ), ns, MPI_INT, rbi.data( ), rcnt.data( ), rdsp.data( ), MPI_INT, 0, comm);
-  MPI_Gatherv(sd.data( ), sd.size( ), MPI_DOUBLE, rd.data( ), rcntd.data( ), rdspd.data( ), MPI_DOUBLE, 0, comm);
+  std::vector< int > scnt(size), sdsp(size + 1, 0), rcnt(size), rdsp(size + 1, 0), scntd(size), sdspd(size + 1, 0),
+    rcntd(size), rdspd(size + 1, 0);
+  std::vector< int > sbi;
+  std::vector< double > sbd;
+  for (int r = 0; r < size; ++r) {
+    scnt[r] = si[r].size( ); scntd[r] = sd[r].size( );
+    sdsp[r + 1] = sdsp[r] + scnt[r]; sdspd[r + 1] = sdspd[r] + scntd[r];
+    sbi.insert(sbi.end( ), si[r].begin( ), si[r].end( )); sbd.insert(sbd.end( ), sd[r].begin( ), sd[r].end( ));
+  }
+  MPI_Alltoall(scnt.data( ), 1, MPI_INT, rcnt.data( ), 1, MPI_INT, comm);
+  for (int r = 0; r < size; ++r) { rdsp[r + 1] = rdsp[r] + rcnt[r]; rcntd[r] = rcnt[r]/9*12; rdspd[r + 1] = rdspd[r] + rcntd[r]; }
+  std::vector< int > rbi(max(rdsp[size], 1));
+  std::vector< double > rd(max(rdspd[size], 1));
+  sbi.resize(max((int)sbi.size( ), 1)); sbd.resize(max((int)sbd.size( ), 1));
+  MPI_Alltoallv(sbi.data( ), scnt.data( ), sdsp.data( ), MPI_INT, rbi.data( ), rcnt.data( ), rdsp.data( ), MPI_INT, comm);
+  MPI_Alltoallv(sbd.data( ), scntd.data( ), sdspd.data( ), MPI_DOUBLE, rd.data( ), rcntd.data( ), rdspd.data( ), MPI_DOUBLE, comm);
   // the new local mesh
   Arrays B;
-  std::vector< int > nn(nv, -1);
   PointGrid vgrid(tol);// the vertices of the new piece, merged by their coordinates up to tol
   auto addv = [&](const XYZ &P, int lab) {
     int g = vgrid.Find(P);
@@ -375,19 +391,8 @@ static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, 
     if (fcount[key]++ == 0) faces[key] = std::make_pair(std::array< int, 3 >{a, b, c}, lab);
     else if (faces[key].second == fake && lab != fake) faces[key].second = lab;// a label of the user wins
   };
-  for (int k = 0; k < nt; ++k)
-    if (!cmark[k]) {
-      int g[4];
-      for (int j = 0; j < 4; ++j) g[j] = addv(A.xyz[A.tet[4*k + j]], A.vlab[A.tet[4*k + j]]);
-      for (int j = 0; j < 4; ++j) B.tet.push_back(g[j]);
-      B.tlab.push_back(A.tlab[k]);
-      for (int f = 0; f < 4; ++f) {
-        int lab = flabel(k, f, true);
-        if (lab != INT_MIN) addf(g[fv[f][0]], g[fv[f][1]], g[fv[f][2]], lab);
-      }
-    }
-  if (rank == 0) {
-    int nr = rbi.size( ) >= 9 ? rdsp[size]/9 : 0;
+  {// the cells received, in the order of the processes (this process: its own cells, in their order)
+    int nr = rdsp[size]/9;
     for (int q = 0; q < nr; ++q) {
       const int *it = &rbi[9*q];
       const double *d = &rd[12*q];
@@ -409,7 +414,9 @@ static void MoveToRoot(Arrays &A, const std::vector< long > &labs, long layers, 
     B.blab.push_back(F.second.second);
   }
   long nk = B.tlab.size( );
-  if (nk == 0) ExecError("parmmg3d periodic=: a process has only cells near the periodic boundaries (too many processes for this mesh)");
+  long gk;
+  MPI_Allreduce(&nk, &gk, 1, MPI_LONG, MPI_MIN, comm);
+  if (gk == 0 && !allowEmpty) ExecError("parmmg3d periodic=: a process has no tetrahedron (too many processes for this mesh)");
   A.xyz.swap(B.xyz); A.vlab.swap(B.vlab); A.tet.swap(B.tet); A.tlab.swap(B.tlab); A.bf.swap(B.bf); A.blab.swap(B.blab);
 }
 // owned=: the part of the local mesh (with overlap) owned by this process, as trunc(Th, owned > 0.5, label = -111111):
@@ -488,6 +495,275 @@ static void NodeCommunicators3(const Arrays &B, MPI_Comm comm, KN< KN< long > > 
     for (int j = 0; j < (int)S.second.size( ); ++j) { comms[1 + 2*ic][j] = S.second[j].first; comms[2 + 2*ic][j] = S.second[j].second; }
     ic++;
   }
+}
+// distributed recursive bisection of points (g: x, y, z per point): tgt = the process of each point (the medians found
+// by bisection on the counts, MPI_Allreduce, without gathering the points); fixed0: these points go to process 0, the
+// others are cut between the processes 1 to size - 1
+static void RCBPoints(const std::vector< double > &g, MPI_Comm comm, int size, std::vector< int > &tgt,
+                      const std::vector< char > *fixed0 = 0) {
+  const int nt = g.size( )/3;
+  const int p0 = (fixed0 && size > 1) ? 1 : 0;
+  std::vector< int > lo(nt, p0), np(nt, size - p0);
+  if (p0) for (int k = 0; k < nt; ++k) if ((*fixed0)[k]) { lo[k] = 0; np[k] = 1; }
+  for (int level = 0; (1 << level) < size - p0; ++level) {
+    std::vector< double > bmin(3*size, 1e300), bmax(3*size, -1e300), gmin(3*size), gmax(3*size);
+    std::vector< long > n(size, 0), gn(size);
+    for (int k = 0; k < nt; ++k)
+      if (np[k] > 1) {
+        n[lo[k]]++;
+        for (int c = 0; c < 3; ++c) {
+          bmin[3*lo[k] + c] = std::min(bmin[3*lo[k] + c], g[3*k + c]);
+          bmax[3*lo[k] + c] = std::max(bmax[3*lo[k] + c], g[3*k + c]);
+        }
+      }
+    MPI_Allreduce(bmin.data( ), gmin.data( ), 3*size, MPI_DOUBLE, MPI_MIN, comm);
+    MPI_Allreduce(bmax.data( ), gmax.data( ), 3*size, MPI_DOUBLE, MPI_MAX, comm);
+    MPI_Allreduce(n.data( ), gn.data( ), size, MPI_LONG, MPI_SUM, comm);
+    std::vector< int > axis(size, 0), gnp(size, 0);
+    for (int k = 0; k < nt; ++k) gnp[lo[k]] = np[k];
+    { std::vector< int > t(gnp); MPI_Allreduce(t.data( ), gnp.data( ), size, MPI_INT, MPI_MAX, comm); }
+    std::vector< double > a(size), b(size), cut(size);
+    std::vector< long > want(size, 0);
+    for (int r = 0; r < size; ++r)
+      if (gn[r] > 0 && gnp[r] > 1) {
+        int ax = 0;
+        for (int c = 1; c < 3; ++c) if (gmax[3*r + c] - gmin[3*r + c] > gmax[3*r + ax] - gmin[3*r + ax]) ax = c;
+        axis[r] = ax; a[r] = gmin[3*r + ax]; b[r] = gmax[3*r + ax];
+        want[r] = (long)((double)gn[r]*(gnp[r]/2)/gnp[r]);
+      }
+    for (int it = 0; it < 60; ++it) {
+      for (int r = 0; r < size; ++r) cut[r] = 0.5*(a[r] + b[r]);
+      std::vector< long > c(size, 0), gc(size);
+      for (int k = 0; k < nt; ++k) if (np[k] > 1 && g[3*k + axis[lo[k]]] < cut[lo[k]]) c[lo[k]]++;
+      MPI_Allreduce(c.data( ), gc.data( ), size, MPI_LONG, MPI_SUM, comm);
+      for (int r = 0; r < size; ++r) { if (gc[r] < want[r]) a[r] = cut[r]; else b[r] = cut[r]; }
+    }
+    for (int k = 0; k < nt; ++k)
+      if (np[k] > 1) {
+        int h = np[k]/2;
+        if (g[3*k + axis[lo[k]]] < b[lo[k]]) np[k] = h; else { lo[k] += h; np[k] -= h; }
+      }
+  }
+  tgt = lo;
+}
+// the non-manifold parts of the piece of this process: around a vertex (or an edge) of the piece, the tetrahedra
+// which contain it must be connected by their faces (ParMmg stops on a piece whose boundary is not a manifold, "SETTING
+// TOPOLOGY"); the tetrahedra of the other groups (not the largest one around the vertex or the edge; equal sizes: the
+// group of the smallest tetrahedron) are sent to the process on the other side of one of their interface faces
+// through the vertex or the edge (-111111; the smallest such process); tgt: the process of each tetrahedron;
+// returns the number of tetrahedra sent
+static long ManifoldMoves(const Arrays &A, MPI_Comm comm, double tol, std::vector< int > &tgt) {
+  const int fake = -111111;
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  const int nt = A.tlab.size( ), nv = A.xyz.size( );
+  tgt.assign(nt, rank);
+  // the processes of the interface vertices (matched by their coordinates)
+  Interface I;
+  MatchInterface(A, tol, I, comm);
+  std::vector< int > jifc(nv, -1);
+  for (size_t j = 0; j < I.ifc.size( ); ++j) jifc[I.ifc[j]] = j;
+  auto ranksOf = [&](int v) {
+    std::vector< int > r;
+    if (jifc[v] >= 0)
+      for (int q : I.same[jifc[v]]) r.push_back(std::upper_bound(I.dsp.begin( ), I.dsp.end( ), q) - I.dsp.begin( ) - 1);
+    std::sort(r.begin( ), r.end( ));
+    r.erase(std::unique(r.begin( ), r.end( )), r.end( ));
+    return r;
+  };
+  // the interface faces: the process on their other side (a process of their 3 vertices)
+  std::map< std::array< int, 3 >, int > fother;
+  for (size_t i = 0; i < A.blab.size( ); ++i) {
+    if (A.blab[i] != fake) continue;
+    std::vector< int > r = ranksOf(A.bf[3*i]);
+    for (int j = 1; j < 3; ++j) {
+      std::vector< int > s = ranksOf(A.bf[3*i + j]), t;
+      std::set_intersection(r.begin( ), r.end( ), s.begin( ), s.end( ), std::back_inserter(t));
+      r.swap(t);
+    }
+    if (!r.empty( )) fother[FaceKey(A.bf[3*i], A.bf[3*i + 1], A.bf[3*i + 2])] = r[0];
+  }
+  // the tetrahedra of each face
+  std::map< std::array< int, 3 >, std::vector< int > > ftet;
+  for (int k = 0; k < nt; ++k)
+    for (int f = 0; f < 4; ++f) ftet[FaceKey(A.tet[4*k + fv[f][0]], A.tet[4*k + fv[f][1]], A.tet[4*k + fv[f][2]])].push_back(k);
+  // the groups of the tetrahedra S (all through the vertices in e: 1 vertex or an edge) connected by their faces
+  // through e; the groups but the largest one sent away
+  std::vector< char > moved(nt, 0);
+  auto treat = [&](const std::vector< int > &S, const std::vector< int > &e) {
+    std::map< int, int > grp;
+    for (int k : S) grp[k] = -1;
+    std::vector< std::vector< int > > G;
+    for (int k : S) {
+      if (grp[k] >= 0) continue;
+      G.push_back(std::vector< int >( ));
+      std::vector< int > st(1, k);
+      grp[k] = G.size( ) - 1;
+      while (!st.empty( )) {
+        int a = st.back( );
+        st.pop_back( );
+        G.back( ).push_back(a);
+        for (int f = 0; f < 4; ++f) {
+          std::array< int, 3 > key = FaceKey(A.tet[4*a + fv[f][0]], A.tet[4*a + fv[f][1]], A.tet[4*a + fv[f][2]]);
+          bool through = true;
+          for (int v : e) if (key[0] != v && key[1] != v && key[2] != v) through = false;
+          if (!through) continue;
+          for (int b : ftet[key]) {
+            auto it = grp.find(b);
+            if (it != grp.end( ) && it->second < 0) { it->second = G.size( ) - 1; st.push_back(b); }
+          }
+        }
+      }
+    }
+    if (G.size( ) < 2) return;
+    int keep = 0;
+    for (int g = 1; g < (int)G.size( ); ++g)
+      if (G[g].size( ) > G[keep].size( ) ||
+          (G[g].size( ) == G[keep].size( ) && *std::min_element(G[g].begin( ), G[g].end( )) < *std::min_element(G[keep].begin( ), G[keep].end( ))))
+        keep = g;
+    for (int g = 0; g < (int)G.size( ); ++g) {
+      if (g == keep) continue;
+      int r = INT_MAX;
+      for (int k : G[g])
+        for (int f = 0; f < 4; ++f) {
+          std::array< int, 3 > key = FaceKey(A.tet[4*k + fv[f][0]], A.tet[4*k + fv[f][1]], A.tet[4*k + fv[f][2]]);
+          bool through = true;
+          for (int v : e) if (key[0] != v && key[1] != v && key[2] != v) through = false;
+          auto it = fother.find(key);
+          if (through && it != fother.end( )) r = std::min(r, it->second);
+        }
+      if (r == INT_MAX) continue;// no interface face through e: the global mesh itself is not a manifold there
+      for (int k : G[g]) if (!moved[k]) { moved[k] = 1; tgt[k] = r; }
+    }
+  };
+  std::vector< std::vector< int > > vt(nv);
+  for (int k = 0; k < nt; ++k) for (int j = 0; j < 4; ++j) vt[A.tet[4*k + j]].push_back(k);
+  for (int v = 0; v < nv; ++v) if (vt[v].size( ) > 1) treat(vt[v], std::vector< int >(1, v));
+  std::map< std::pair< int, int >, std::vector< int > > et;
+  for (int k = 0; k < nt; ++k)
+    for (int a = 0; a < 4; ++a)
+      for (int b = a + 1; b < 4; ++b) {
+        int i = A.tet[4*k + a], j = A.tet[4*k + b];
+        et[std::make_pair(std::min(i, j), std::max(i, j))].push_back(k);
+      }
+  for (const auto &E : et)
+    if (E.second.size( ) > 1) treat(E.second, std::vector< int >{E.first.first, E.first.second});
+  long n = 0;
+  for (int k = 0; k < nt; ++k) n += moved[k];
+  return n;
+}
+// a periodic Dmesh3 (distribute(..., periodic=)): the tetrahedra cut again between all the processes after the
+// periodic pass on process 0 (recursive bisection of their barycentres), then the non-manifold parts of the pieces
+// sent to a neighbour (ManifoldMoves), until there is none
+static void Rebalance3(Arrays &A, MPI_Comm comm) {
+  int size;
+  MPI_Comm_size(comm, &size);
+  const int nt = A.tlab.size( );
+  std::vector< double > g(3*nt);
+  for (int k = 0; k < nt; ++k)
+    for (int c = 0; c < 3; ++c) {
+      double s = 0;
+      for (int j = 0; j < 4; ++j) s += A.xyz[A.tet[4*k + j]][c];
+      g[3*k + c] = s/4;
+    }
+  std::vector< int > tgt;
+  RCBPoints(g, comm, size, tgt);
+  const double tol = Tolerance(A, comm);
+  MoveTo(A, tgt, tol, comm);
+  for (int pass = 0; pass < 20; ++pass) {
+    long n = ManifoldMoves(A, comm, tol, tgt), gn;
+    MPI_Allreduce(&n, &gn, 1, MPI_LONG, MPI_SUM, comm);
+    if (verbosity > 2) {
+      int rank;
+      MPI_Comm_rank(comm, &rank);
+      if (rank == 0) cout << "  -- parmmg3d periodic: " << gn << " tetrahedra of non-manifold parts moved" << endl;
+    }
+    if (gn == 0) return;
+    MoveTo(A, tgt, tol, comm);
+  }
+  int rank;
+  MPI_Comm_rank(comm, &rank);
+  if (rank == 0) cerr << "Warning: parmmg3d periodic: pieces still not manifold after 20 passes" << endl;
+}
+// a periodic DmeshS or Dmesh3: the translations of the pairs of periodic labels [A1, B1, A2, B2, ...] (the side Bi is
+// the side Ai translated by tr[i]): the difference of the centroids of the 2 sides, from the pieces (each boundary
+// element once, on one process); ext: the extent of the mesh (the tolerance of the matching)
+template< class M >
+static void PeriodicTranslations(const M &piece, const KN< long > &labs, MPI_Comm comm, std::vector< XYZ > &tr, double &ext) {
+  const int np = labs.N( )/2, nvb = M::BorderElement::nv;
+  std::vector< double > loc(8*np + 6, 0.), glo(8*np + 6);
+  for (int d = 0; d < 3; ++d) { loc[8*np + d] = 1e300; loc[8*np + 3 + d] = 1e300; }
+  for (int e = 0; e < piece.nbe; ++e) {
+    const long lab = piece.be(e).lab;
+    const double w = piece.be(e).mesure( );
+    R3 c(0, 0, 0);
+    for (int j = 0; j < nvb; ++j) c += R3(piece(piece(piece.be(e)[j]))) / nvb;
+    for (int i = 0; i < np; ++i)
+      for (int s = 0; s < 2; ++s)
+        if (lab == labs[2*i + s]) {
+          double *p = &loc[8*i + 4*s];
+          p[0] += w*c.x; p[1] += w*c.y; p[2] += w*c.z; p[3] += w;
+        }
+  }
+  MPI_Allreduce(loc.data( ), glo.data( ), 8*np, MPI_DOUBLE, MPI_SUM, comm);
+  for (int v = 0; v < piece.nv; ++v) {
+    const R3 P(piece(v));
+    loc[8*np] = std::min(loc[8*np], P.x); loc[8*np + 1] = std::min(loc[8*np + 1], P.y); loc[8*np + 2] = std::min(loc[8*np + 2], P.z);
+    loc[8*np + 3] = std::min(loc[8*np + 3], -P.x); loc[8*np + 4] = std::min(loc[8*np + 4], -P.y); loc[8*np + 5] = std::min(loc[8*np + 5], -P.z);
+  }
+  MPI_Allreduce(&loc[8*np], &glo[8*np], 6, MPI_DOUBLE, MPI_MIN, comm);
+  ext = 0;
+  for (int d = 0; d < 3; ++d) ext = std::max(ext, -glo[8*np + 3 + d] - glo[8*np + d]);
+  tr.resize(np);
+  for (int i = 0; i < np; ++i) {
+    const double *a = &glo[8*i], *b = &glo[8*i + 4];
+    if (a[3] <= 0 || b[3] <= 0) ExecError("periodic=: a periodic label is not on the boundary of the mesh");
+    for (int d = 0; d < 3; ++d) tr[i][d] = b[d]/b[3] - a[d]/a[3];
+  }
+}
+// the periodic classes of the vertices of the cover G: a vertex of a side Ai translated by tr[i] and the vertex of the
+// side Bi at this place are one class (union over the pairs: the corners); the sides of G may be incomplete
+template< class M >
+static void TranslationClasses(const M &G, const KN< long > &labs, const std::vector< XYZ > &tr, double tol, KN< int > &cls) {
+  const int nvb = M::BorderElement::nv;
+  std::vector< int > par(G.nv);
+  for (int v = 0; v < G.nv; ++v) par[v] = v;
+  std::function< int(int) > find = [&](int v) { while (par[v] != v) v = par[v] = par[par[v]]; return v; };
+  for (int i = 0; 2*i + 1 < labs.N( ); ++i) {
+    std::vector< char > onA(G.nv, 0), onB(G.nv, 0);
+    for (int e = 0; e < G.nbe; ++e) {
+      const long lab = G.be(e).lab;
+      for (int j = 0; j < nvb; ++j) {
+        const int v = G(G.be(e)[j]);
+        if (lab == labs[2*i]) onA[v] = 1;
+        if (lab == labs[2*i + 1]) onB[v] = 1;
+      }
+    }
+    PointGrid grid(tol);
+    std::vector< int > gv;
+    for (int v = 0; v < G.nv; ++v) if (onB[v]) { grid.Add({G(v).x, G(v).y, G(v).z}); gv.push_back(v); }
+    for (int v = 0; v < G.nv; ++v)
+      if (onA[v]) {
+        const int q = grid.Find({G(v).x + tr[i][0], G(v).y + tr[i][1], G(v).z + tr[i][2]});
+        if (q >= 0) { int a = find(v), b = find(gv[q]); if (a != b) par[std::max(a, b)] = std::min(a, b); }
+      }
+  }
+  cls.resize(G.nv);
+  for (int v = 0; v < G.nv; ++v) cls[v] = find(v);
+}
+// a periodic DmeshS or Dmesh3 rebuilt from the pieces: the periodic classes of the new cover by the translations
+template< class M >
+static DistributedMesh< M > *PeriodicFromPieces(const M *piece, const DistributedMesh< M > *DTh, MPI_Comm comm) {
+  std::vector< XYZ > tr;
+  double ext;
+  PeriodicTranslations(*piece, DTh->periodicLabels, comm, tr, ext);
+  const double tol = 1e-7*std::max(ext, 1e-300);
+  const KN< long > labs(DTh->periodicLabels);
+  std::function< void(const M &, KN< int > &) > classesOf = [&](const M &G, KN< int > &cls) {
+    TranslationClasses(G, labs, tr, tol, cls);
+  };
+  return buildDistributedMeshFromPiecesPeriodic< M >(piece, -111111, duplicateComm(DTh->comm), DTh->overlap, 1e-7, 1, true,
+                                                     false, labs, classesOf);
 }
 }// namespace ParMmgPeriodic
 
@@ -663,6 +939,12 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     for (int k = 0; k < pTh->nt; ++k) ownD[k] = DTh->coverPartition[DTh->localToCoverElement[k]] == DTh->rank;
   }
   else pTh = GetAny< Mesh3 * >((*eTh)(stack));
+  // periodic=: the labels given, or those of a periodic Dmesh3 (distribute(..., periodic=)); perD: a periodic Dmesh3,
+  // the new one periodic too (the cells cut again between all the processes after the periodic pass)
+  const bool perD = dmesh && DTh->periodicLabels.N( ) > 0;
+  KN< long > perLabs;
+  if (nargs[36]) perLabs = *GetAny< KN< long > * >((*nargs[36])(stack));
+  else if (perD) perLabs = DTh->periodicLabels;
 
   ffassert(pTh);
 
@@ -828,7 +1110,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     // remeshed afterwards by the periodic passes, as in mmg3d(..., periodic=))
     std::vector< long > reqTriLabs;
     if (prequiredTriangle) for (int i = 0; i < prequiredTriangle->N( ); ++i) reqTriLabs.push_back((*prequiredTriangle)[i]);
-    if (nargs[36]) { KN< long > *pp = GetAny< KN< long > * >((*nargs[36])(stack)); for (int i = 0; i < pp->N( ); ++i) reqTriLabs.push_back((*pp)[i]); }
+    for (int i = 0; i < perLabs.N( ); ++i) reqTriLabs.push_back(perLabs[i]);
     if (reqTriLabs.size( ) > 0) {
       // a sorted copy (the arrays of the user are not reordered)
       KN< long > requiredTriangle((long)reqTriLabs.size( ));
@@ -839,8 +1121,8 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
         exit(EXIT_FAILURE);
       }
       for (int k=1; k<=nt; k++) {
-        int ref, dummy;
-        if ( PMMG_Get_triangle(mesh,&dummy,&dummy,&dummy,
+        int ref, iv[3];
+        if ( PMMG_Get_triangle(mesh,&iv[0],&iv[1],&iv[2],
                     &ref,NULL) != 1 ) {
           exit(EXIT_FAILURE);
         }
@@ -848,6 +1130,15 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
           if ( PMMG_Set_requiredTriangle(mesh,k) != 1 ) {
             exit(EXIT_FAILURE);
           }
+          // periodic=: the vertices of the periodic sides required too (a required triangle does not fix a vertex on
+          // a ridge with a free face: the 2 sides would no more be translated, the periodic pass keeps them)
+          bool isp = false;
+          for (int q = 0; q < perLabs.N( ); ++q) isp = isp || perLabs[q] == ref;
+          if (isp)
+            for (int j = 0; j < 3; ++j)
+              if ( PMMG_Set_requiredVertex(mesh,iv[j]) != 1 ) {
+                exit(EXIT_FAILURE);
+              }
         }
       }
     }
@@ -957,7 +1248,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     : (iso ? PMMG_parmmg_distributed(mesh) : PMMG_parmmglib_distributed(mesh));
   if( ier == PMMG_STRONGFAILURE ) exit(EXIT_FAILURE);
   // periodic= (distributed mode): the cells near the periodic boundaries moved to process 0 (after the remeshing)
-  KN< long > *pperiodic = nargs[36] ? GetAny< KN< long > * >((*nargs[36])(stack)) : nullptr;
+  KN< long > *pperiodic = perLabs.N( ) ? &perLabs : nullptr;
   long periodicLayers = arg(37, stack, 2L);
   int commSize = 1;
   MPI_Comm_size(comm, &commSize);
@@ -1018,7 +1309,7 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
     ParMmgPeriodic::FromMesh3(*Th_T, A);
     std::vector< long > labs(pperiodic->N( ));
     for (int i = 0; i < pperiodic->N( ); ++i) labs[i] = (*pperiodic)[i];
-    ParMmgPeriodic::MoveToRoot(A, labs, periodicLayers, comm);
+    ParMmgPeriodic::MoveToRoot(A, labs, periodicLayers, comm, perD);
     delete Th_T;
     Th_T = ParMmgPeriodic::ToMesh3(A);
   }
@@ -1078,6 +1369,13 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
       Th_T = ToMesh3(P, (int)labi);
     }
   }
+  if (perD && commSize > 1) {// a periodic Dmesh3: the cells near the periodic boundaries (on process 0) cut again
+    ParMmgPeriodic::Arrays A;
+    ParMmgPeriodic::FromMesh3(*Th_T, A);
+    ParMmgPeriodic::Rebalance3(A, comm);
+    delete Th_T;
+    Th_T = ParMmgPeriodic::ToMesh3(A);
+  }
   if(communicators == NULL) {
     Serialize *buf = nullptr;
     long nbsize = 0;
@@ -1097,8 +1395,9 @@ AnyType parmmg_Op::operator( )(Stack stack) const {
 
   delete pOwned;// owned=: the owned part given to ParMmg
   if (dmesh) {// the piece of each process (interfaces -111111): the overlap built by the neighbours, no global mesh
-    DistributedMesh< Mesh3 > *ND = buildDistributedMeshFromPieces< Mesh3 >(Th_T, -111111, duplicateComm(DTh->comm), DTh->overlap,
-                                                                           1e-7, 1, true, false);
+    DistributedMesh< Mesh3 > *ND = perD ? ParMmgPeriodic::PeriodicFromPieces< Mesh3 >(Th_T, DTh, comm)
+                                        : buildDistributedMeshFromPieces< Mesh3 >(Th_T, -111111, duplicateComm(DTh->comm),
+                                                                                  DTh->overlap, 1e-7, 1, true, false);
     Th_T->destroy( );
     Add2StackOfPtr2FreeRC(stack, ND);
     return SetAny< pDmesh3 >(ND);
@@ -1172,49 +1471,7 @@ static void DistributedRCB3(const SPiece &P, MPI_Comm comm, int size, std::vecto
   std::vector< double > g(3*nt);
   for (int k = 0; k < nt; ++k)
     for (int c = 0; c < 3; ++c) g[3*k + c] = (P.xyz[P.tri[3*k]][c] + P.xyz[P.tri[3*k + 1]][c] + P.xyz[P.tri[3*k + 2]][c])/3;
-  const int p0 = (fixed0 && size > 1) ? 1 : 0;
-  std::vector< int > lo(nt, p0), np(nt, size - p0);
-  if (p0) for (int k = 0; k < nt; ++k) if ((*fixed0)[k]) { lo[k] = 0; np[k] = 1; }
-  for (int level = 0; (1 << level) < size - p0; ++level) {
-    std::vector< double > bmin(3*size, 1e300), bmax(3*size, -1e300), gmin(3*size), gmax(3*size);
-    std::vector< long > n(size, 0), gn(size);
-    for (int k = 0; k < nt; ++k)
-      if (np[k] > 1) {
-        n[lo[k]]++;
-        for (int c = 0; c < 3; ++c) {
-          bmin[3*lo[k] + c] = std::min(bmin[3*lo[k] + c], g[3*k + c]);
-          bmax[3*lo[k] + c] = std::max(bmax[3*lo[k] + c], g[3*k + c]);
-        }
-      }
-    MPI_Allreduce(bmin.data( ), gmin.data( ), 3*size, MPI_DOUBLE, MPI_MIN, comm);
-    MPI_Allreduce(bmax.data( ), gmax.data( ), 3*size, MPI_DOUBLE, MPI_MAX, comm);
-    MPI_Allreduce(n.data( ), gn.data( ), size, MPI_LONG, MPI_SUM, comm);
-    std::vector< int > axis(size, 0), gnp(size, 0);
-    for (int k = 0; k < nt; ++k) gnp[lo[k]] = np[k];
-    { std::vector< int > t(gnp); MPI_Allreduce(t.data( ), gnp.data( ), size, MPI_INT, MPI_MAX, comm); }
-    std::vector< double > a(size), b(size), cut(size);
-    std::vector< long > want(size, 0);
-    for (int r = 0; r < size; ++r)
-      if (gn[r] > 0 && gnp[r] > 1) {
-        int ax = 0;
-        for (int c = 1; c < 3; ++c) if (gmax[3*r + c] - gmin[3*r + c] > gmax[3*r + ax] - gmin[3*r + ax]) ax = c;
-        axis[r] = ax; a[r] = gmin[3*r + ax]; b[r] = gmax[3*r + ax];
-        want[r] = (long)((double)gn[r]*(gnp[r]/2)/gnp[r]);
-      }
-    for (int it = 0; it < 60; ++it) {
-      for (int r = 0; r < size; ++r) cut[r] = 0.5*(a[r] + b[r]);
-      std::vector< long > c(size, 0), gc(size);
-      for (int k = 0; k < nt; ++k) if (np[k] > 1 && g[3*k + axis[lo[k]]] < cut[lo[k]]) c[lo[k]]++;
-      MPI_Allreduce(c.data( ), gc.data( ), size, MPI_LONG, MPI_SUM, comm);
-      for (int r = 0; r < size; ++r) { if (gc[r] < want[r]) a[r] = cut[r]; else b[r] = cut[r]; }
-    }
-    for (int k = 0; k < nt; ++k)
-      if (np[k] > 1) {
-        int h = np[k]/2;
-        if (g[3*k + axis[lo[k]]] < b[lo[k]]) np[k] = h; else { lo[k] += h; np[k] -= h; }
-      }
-  }
-  tgt = lo;
+  ParMmgPeriodic::RCBPoints(g, comm, size, tgt, fixed0);
 }
 // the triangles of P sent to tgt (>= 0), F = the remaining triangles (tgt < 0), B = the received triangles glued by the
 // coordinates of their vertices; per triangle: 3 vertices (x, y, z, size, label), its label, the labels of its 3 edges
@@ -1582,7 +1839,8 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
     DTh = ppD ? *ppD : nullptr;
     if (!DTh || !DTh->LocalMesh) ExecError("parmmgs: the DmeshS is not distributed");
     if (nargs[1] || nargs[15]) ExecError("parmmgs: comm= and owned= are given by the DmeshS");
-    if (nargs[12]) ExecError("parmmgs: periodic= is not available on a DmeshS");
+    if (nargs[12] && DTh->periodicLabels.N( ) == 0)
+      ExecError("parmmgs: periodic= on a DmeshS: distribute it with periodic= (a periodic DmeshS)");
     if (DTh->overlap < 1) ExecError("parmmgs: a DmeshS with overlap >= 1 is needed");
     pTh = DTh->LocalMesh;
     ownD.resize(pTh->nt);
@@ -1608,7 +1866,11 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   // the other), and the cells near them on process 0 at the rebalancing (as macro ThPeriodicity of macro_ddm.idp:
   // the 2 sides of a periodic boundary in the same local mesh, overlap included)
   std::vector< long > plabs;
+  // a periodic DmeshS (distribute(..., periodic=)): its periodic labels if periodic= is not given; the new DmeshS
+  // periodic too, the cells near the periodic boundaries not kept on process 0
+  const bool perD = dmesh && DTh->periodicLabels.N( ) > 0;
   if (nargs[12]) { KN< long > *pp = GetAny< KN< long > * >((*nargs[12])(stack)); for (int i = 0; i < pp->N( ); ++i) plabs.push_back((*pp)[i]); }
+  else if (perD) for (int i = 0; i < DTh->periodicLabels.N( ); ++i) plabs.push_back(DTh->periodicLabels[i]);
   const long periodicLayers = std::max(0L, arg(13, stack, 2L));
   std::vector< long > reqlabs(req.N( ) + 1);
   for (int i = 0; i < req.N( ); ++i) reqlabs[i] = req[i];
@@ -1769,13 +2031,13 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   if (size > 1) {
     std::vector< int > tgt;
     std::vector< char > band;
-    if (plabs.size( )) {// the cells at most periodicLayers layers from a periodic boundary: on process 0
+    if (plabs.size( ) && !perD) {// the cells at most periodicLayers layers from a periodic boundary: on process 0
       std::vector< char > vm(P.nv( ), 0);
       for (int i = 0; i < (int)P.blab.size( ); ++i)
         if (std::find(plabs.begin( ), plabs.end( ), (long)P.blab[i]) != plabs.end( )) vm[P.bed[2*i]] = vm[P.bed[2*i + 1]] = 1;
       BandS(P, vm, periodicLayers, band, comm, tol);
     }
-    DistributedRCB3(P, comm, size, tgt, plabs.size( ) ? &band : 0);
+    DistributedRCB3(P, comm, size, tgt, plabs.size( ) && !perD ? &band : 0);
     SPiece F, B;
     MigrateS(P, tgt, comm, tol, F, B);
     P = B;
@@ -1788,8 +2050,9 @@ AnyType parmmgs_Op::operator( )(Stack stack) const {
   }
   if (dmesh) {// the piece of each process (interfaces -111111): the overlap built by the neighbours, no global mesh
     MeshS *piece = ToMeshS(P, labi);
-    DistributedMesh< MeshS > *ND = buildDistributedMeshFromPieces< MeshS >(piece, -111111, duplicateComm(DTh->comm), DTh->overlap,
-                                                                           1e-7, 1, true, false);
+    DistributedMesh< MeshS > *ND = perD ? ParMmgPeriodic::PeriodicFromPieces< MeshS >(piece, DTh, comm)
+                                        : buildDistributedMeshFromPieces< MeshS >(piece, -111111, duplicateComm(DTh->comm),
+                                                                                  DTh->overlap, 1e-7, 1, true, false);
     piece->destroy( );
     Add2StackOfPtr2FreeRC(stack, ND);
     return SetAny< pDmeshS >(ND);

@@ -38,7 +38,13 @@ parmmg3d(Th, u [, v, ...], err=, hmin=, hmax=, ...) : as adaptmesh, the
 DTh = parmmg3d(DTh, u, ...): DTh a Dmesh3; its local mesh adapted (the owned
   tetrahedra, as owned=DTh.owned, comm= of DTh), the overlap of the new
   Dmesh3 built by the neighbours (no global mesh, the same overlap); comm=,
-  owned=, nodeCommunicators= are given by DTh.
+  owned=, nodeCommunicators= are given by DTh. A periodic Dmesh3
+  (distribute(..., periodic=)): periodic= the labels of DTh by default
+  (the sides: translations of each other), the periodic pass on process 0,
+  then the tetrahedra cut again between all the processes (recursive
+  bisection), the new Dmesh3 periodic too.
+  With periodic=, the vertices of the periodic faces are required too (a
+  vertex on a ridge with a free face is not moved by ParMmg).
 nobalancing= : 1 by default with owned= or a Dmesh3 (the partition is kept:
   the redistribution of ParMmg can fail on these pieces, METIS_ERROR_MEMORY),
   0 otherwise (centralized, nodeCommunicators=); nobalancing=0 forces the

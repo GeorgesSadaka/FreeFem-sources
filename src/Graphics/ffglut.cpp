@@ -8728,6 +8728,7 @@ case 20+index: {type dummy; fin >= dummy;} break;
                 case 44: fin >= pdffile;break;
                 case 45: fin >= svgfile;break;
                 case 48: fin >= zfactor;break;
+                case 51: fin >= ddmborder;break;// plot(..., ddmborder=0): the interfaces of a ddm not drawn
 
                 default:
                     static int nccc=0;

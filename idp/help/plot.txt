@@ -28,6 +28,9 @@ plot(obj1, obj2, ..., parameters) : draws in the ffglut window.
                        the communicator c (they all call plot) are gathered
                        and drawn together, e.g. comm=mpiCommWorld
     global=true        the same as comm=mpiCommWorld (global=false: local)
+    ddmborder=0        the interfaces between the processes (the borders of label
+                       -111111 of a ddm or a distributed mesh) not drawn (also
+                       the field "| ddmborder=0" of cmm)
   ffglut draws the pieces of a function (same kind, different meshes, with
   overlap or not) as one function on the union of the meshes, as in
   sequential: the elements of the overlap drawn once, no interface between

@@ -62,6 +62,9 @@
 using Fem2D::Mesh2;
 using Fem2D::MeshPoint;
 typedef void *pcommworld;
+// the periodic classes of the vertices of a part of a mesh (kernel, lgmesh3.cpp)
+template<class Mesh>
+void periodicVertexClassesGeom(int nbcperiodic, Expression *periodic, const Mesh &Th, Stack stack, KN<int> &cls);
 
 // ---------------------------------------------------------------------------------------------------------------
 // The 2D functions of this plugin (adaptmeshddm, remapP0ddm, remapP1ddm, interpP1ddm, interpP2ddm and their Build
@@ -204,8 +207,11 @@ class AdaptationDDM : public E_F0mps {
   static ArrayOfaType typeargs() { return ArrayOfaType(atype<Result>(), true); }
   static E_F0 *f(const basicAC_F0 &args) { return new AdaptationDDM(args); }
   AnyType operator()(Stack s) const;
-  // owned=: distributed mode; ownExt, commExt: given by a Dmesh2 (adaptmeshddm(DTh, ...), AdaptationDDMD)
-  AnyType Distributed(Stack s, const KN<double> *ownExt = nullptr, pcommworld commExt = nullptr) const;
+  // owned=: distributed mode; ownExt, commExt: given by a Dmesh2 (adaptmeshddm(DTh, ...), AdaptationDDMD);
+  // freeBand (a periodic Dmesh2, distribute(..., periodic=)): the band around the periodic borders is not kept on
+  // process 0 at the final rebalancing (the 2 sides of a periodic border may be on different processes)
+  AnyType Distributed(Stack s, const KN<double> *ownExt = nullptr, pcommworld commExt = nullptr,
+                      bool freeBand = false) const;
   operator aType() const { return atype<Result>(); }
 };
 basicAC_F0::name_and_type AdaptationDDM::name_param[AdaptationDDM::n_name_param] = {
@@ -1740,7 +1746,7 @@ static void DistributedRCB(const DPiece &P, MPI_Comm comm, int size, vector<int>
   tgt = lo;
 }
 
-AnyType AdaptationDDM::Distributed(Stack stack, const KN<double> *ownExt, pcommworld commExt) const {
+AnyType AdaptationDDM::Distributed(Stack stack, const KN<double> *ownExt, pcommworld commExt, bool freeBand) const {
   using namespace bamg;
   using bamg::Abs;
   using bamg::Max;
@@ -2201,13 +2207,14 @@ AnyType AdaptationDDM::Distributed(Stack stack, const KN<double> *ownExt, pcommw
   }
 
   // ---- final rebalancing (as parmmg): distributed bisection, sending; periodic: the band around the periodic
-  // boundaries on process 0, the rest cut between the other processes
+  // boundaries on process 0, the rest cut between the other processes (freeBand, a periodic Dmesh2: all cut)
   {
     t0 = MPI_Wtime();
     vector<int> tgt;
     vector<char> band;
-    if (perextra) BandAround(P, plabs, nbandp, band, comm, mpisize, tol);
-    DistributedRCB(P, comm, mpisize, tgt, perextra ? &band : 0);
+    const bool fix0 = perextra && !freeBand;
+    if (fix0) BandAround(P, plabs, nbandp, band, comm, mpisize, tol);
+    DistributedRCB(P, comm, mpisize, tgt, fix0 ? &band : 0);
     DPiece F, B;
     std::set<DXY> sd;
     Migrate(P, tgt, comm, mpisize, tol, F, B, sd);
@@ -5162,32 +5169,53 @@ static long RemapP0DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const 
 //   the finite volumes on the median dual (builddualmesh of a meshL: the control volume of a vertex from the middle
 //   of a segment to the middle of the next one); uo (P1 on the old local mesh Tho, with overlap, consistent on it:
 //   after exchange; or m components [P1,...,P1]) reconstructed affine along the curve in each old control volume
-//   (the slope: the mean of the differences to the 2 neighbours divided by the distances of the centers, limited:
+//   (the slope: the mean of the differences to the 2 neighbours divided by the distances of the vertices, limited:
 //   the values at the ends between the min and the max of uo on the vertex and its neighbours, Barth-Jespersen, the
-//   same limiter for the components of a group), then u = its exact mean on each new control volume of the new
-//   local mesh Th (with overlap), divided by the part of it covered by Tho; the vertices owned by this process are
-//   covered (the overlap of Tho, 2*order-1 layers, gives the 2 sides of an interface): then
+//   same limiter for the components of a group; with one layer of overlap, the same slope on all the processes
+//   which see the vertex), then u = its exact mean on each new control volume of the new local mesh Th (with
+//   overlap): each process integrates the reconstruction only on its owned old segments (the old control volume of
+//   a vertex cut at the vertex, each half with its segment); the partial integrals of the control volumes which
+//   meet the segments of other processes (the vertices near an interface) are summed over the processes (the
+//   vertices matched by their coordinates); the vertices of the owned new segments get their exact means; then
 //   exchange(A, u[], scaled=true) (A on Th) for the others; the mass of the finite volumes sum |C_i| u_i is
-//   conserved (Do: the partition of unity of Tho, P1, only checked)
+//   conserved exactly (the owned old segments cover the domain once). The owned old segments: the P0 partition
+//   (DTh.owned of the old DmeshL, kept by adaptmeshddm), or from Do (the P1 partition of unity of Tho, remapP1ddm
+//   with meshes): a segment goes to the process of its smallest vertex (x, then y, then z)
 //   remapP1ddmBuild(Tho, Do[], Th, R): the geometry once (per old control volume: its neighbours, the coefficients
-//   of its slope, its ends; per new vertex: the old control volumes which meet its control volume, the weights and
-//   the offsets of the centers), remapP1ddmApply(R, uo[], u[] [, groups]) for each field, remapP1ddmFree(R);
-//   remapP1ddm: built, applied once, freed
+//   of its slope, its ends; per new vertex: the owned halves of old control volumes which meet its control volume,
+//   the lengths and the offsets of the centers; the vertices whose partial integrals are exchanged),
+//   remapP1ddmApply(R, uo[], u[] [, groups]) for each field, remapP1ddmFree(R); remapP1ddm: built, applied once,
+//   freed; collective (MPI_COMM_WORLD)
 //   an old control volume is a slot (a vertex at a place of a piece of curve: a vertex at the 2 ends of a closed
 //   piece has 2 half control volumes)
 struct RemapP1DDMLOp {
   int nvo, nvn;// the numbers of vertices of Tho and Th
   std::vector< int > slotV;// per slot: its old vertex
   std::vector< int > nbBeg, nbIdx;// per slot: its neighbour slots along the piece
-  std::vector< double > nbInv;// 1/(the signed distance of the centers)/(the number of neighbours)
+  std::vector< double > nbInv;// 1/(the signed distance of the vertices)/(the number of neighbours)
   std::vector< double > endLo, endHi;// per slot: its 2 ends minus its center (the limiter)
-  std::vector< int > rowBeg, col;// per new vertex: the slots which meet its control volume
-  std::vector< double > wgt, off;// the weights (the part covered) and the offsets (center of the part - center)
+  std::vector< int > rowBeg, col;// per new vertex: the owned halves of slots which meet its control volume
+  std::vector< double > wgt, off;// the lengths of the parts and the offsets (center of the part - center of the slot)
+  std::vector< double > clen;// per new vertex: the length of its control volume
+  std::vector< int > sendV;// the new vertices whose partial integral is sent (a part on the segments of others)
+  std::vector< int > cnt, dsp;// the numbers of vertices sent by each process and their offsets
+  std::vector< int > recvV;// per received vertex: the new vertex of this process at the same place, -1 if none
 };
 static void RemapP1DDMLFree(RemapP1DDMLOp *op) { delete op; }
-static RemapP1DDMLOp *RemapP1DDMLBuild(const Fem2D::MeshL &Tho, const KN_< double > &Do, const Fem2D::MeshL &Th) {
+// ownT: the P0 partition of Tho (1 on the owned segments), or nullptr: the process of the smallest vertex (Do)
+static RemapP1DDMLOp *RemapP1DDMLBuild(const Fem2D::MeshL &Tho, const KN_< double > &Do, const Fem2D::MeshL &Th,
+                                       const KN_< double > *ownT = nullptr) {
   const int nto = Tho.nt, nvo = Tho.nv, nt = Th.nt, nv = Th.nv;
   if (Do.N( ) != nvo) ExecError("remapP1ddm (meshL): Do must be the P1 partition of unity of Tho");
+  if (ownT && ownT->N( ) != nto) ExecError("remapP1ddm (meshL): the owned segments of the old mesh: one value per segment");
+  std::vector< char > ownSeg(nto);// the owned old segments
+  for (int k = 0; k < nto; ++k) {
+    if (ownT) { ownSeg[k] = (*ownT)[k] > 0.5; continue; }
+    const int a = Tho(k, 0), b = Tho(k, 1);
+    const R3 A(Tho(a)), B(Tho(b));
+    const bool aFirst = A.x != B.x ? A.x < B.x : (A.y != B.y ? A.y < B.y : A.z < B.z);
+    ownSeg[k] = Do[aFirst ? a : b] > 0.5;
+  }
   // the pieces of curve of Tho (between the vertices without exactly 2 segments): their vertices in order and the
   // abscissa of each vertex along its piece
   KN< int > deg(nvo + 1), adj(2*nto);
@@ -5257,7 +5285,7 @@ static RemapP1DDMLOp *RemapP1DDMLBuild(const Fem2D::MeshL &Tho, const KN_< doubl
       for (int r = q - 1; r <= q + 1; r += 2) {
         if (r < 0 || r >= nq) continue;
         int sr = slot0[ip] + r;
-        double d = cc[sr] - cc[sl];
+        double d = S[r] - S[q];// the vertices (not the centers: known with one layer of overlap)
         if (fabs(d) < 1e-300) continue;
         nbs[nnb] = sr; D[nnb] = d; nnb++;
       }
@@ -5299,37 +5327,73 @@ static RemapP1DDMLOp *RemapP1DDMLBuild(const Fem2D::MeshL &Tho, const KN_< doubl
     for (int k = 0; k < nt; ++k)
       for (int l = 0; l < 2; ++l) { int i = Th(k, l); adjn[degn[i] + c[i]++] = k; }
   }
-  // the rows: the slots which meet the new control volume of each new vertex
+  // the rows: the owned halves of slots which meet the new control volume of each new vertex (the lengths)
   op->rowBeg.assign(1, 0);
+  op->clen.assign(nv, 0.);
   for (int vn = 0; vn < nv; ++vn) {
     int ip;
     R3 X(Th(vn));
     double s = locate(X, ip), a = s, b = s;
     if (ip >= 0) {
+      double len = 0;// its length on the new mesh (the old local mesh may stop inside it)
       for (int p = degn[vn]; p < degn[vn + 1]; ++p) {// the new control volume: to the middles of its segments
         int k = adjn[p];
         R3 M = (R3(Th(Th(k, 0))) + R3(Th(Th(k, 1))))*0.5;
         double sm = abscissaOn(M, ip);
         a = min(a, sm); b = max(b, sm);
+        len += 0.5*Th[k].mesure( );
       }
-      const size_t row0 = op->col.size( );
+      op->clen[vn] = len;
       double cov = 0;
-      for (int sl = slot0[ip]; sl < slot0[ip + 1]; ++sl) {
-        double lo = max(a, clo[sl]), hi = min(b, chi[sl]);
-        if (hi <= lo) continue;
-        cov += hi - lo;
-        op->col.push_back(sl); op->wgt.push_back(hi - lo); op->off.push_back(0.5*(lo + hi) - cc[sl]);
+      const int nq = pv[ip].size( );
+      for (int q = 0; q < nq; ++q) {
+        const int sl = slot0[ip] + q;
+        for (int h = 0; h < 2; ++h) {// the 2 halves of the slot: in the segments before and after the vertex
+          if ((h == 0 && q == 0) || (h == 1 && q == nq - 1)) continue;
+          if (!ownSeg[pk[ip][h == 0 ? q - 1 : q]]) continue;
+          double lo = max(a, h == 0 ? clo[sl] : ps[ip][q]), hi = min(b, h == 0 ? ps[ip][q] : chi[sl]);
+          if (hi <= lo) continue;
+          cov += hi - lo;
+          op->col.push_back(sl); op->wgt.push_back(hi - lo); op->off.push_back(0.5*(lo + hi) - cc[sl]);
+        }
       }
-      if (cov > 0)
-        for (size_t e = row0; e < op->col.size( ); ++e) op->wgt[e] /= cov;
-      else {// a point control volume (not covered): the nearest old control volume
-        int sb = slot0[ip];
-        double db = 1e300;
-        for (int sl = slot0[ip]; sl < slot0[ip + 1]; ++sl) if (fabs(cc[sl] - s) < db) { db = fabs(cc[sl] - s); sb = sl; }
-        op->col.push_back(sb); op->wgt.push_back(1.); op->off.push_back(0.);
-      }
+      // sent: a part on the segments of others, or an end of the local mesh (a periodic DmeshL: the copy of this
+      // vertex at the other end of the domain, on another process, may have no owned old segment)
+      if (cov > 0 && (cov < len*(1. - 1e-10) || degn[vn + 1] - degn[vn] == 1)) op->sendV.push_back(vn);
     }
     op->rowBeg.push_back(op->col.size( ));
+  }
+  // the vertices sent by the other processes: the new vertex of this process at the same place
+  MPI_Comm comm = MPI_COMM_WORLD;
+  int size = 1, rank = 0;
+  MPI_Comm_size(comm, &size);
+  MPI_Comm_rank(comm, &rank);
+  std::vector< double > xs(3*op->sendV.size( )), xr;
+  for (size_t e = 0; e < op->sendV.size( ); ++e) {
+    const R3 P(Th(op->sendV[e]));
+    xs[3*e] = P.x; xs[3*e + 1] = P.y; xs[3*e + 2] = P.z;
+  }
+  std::vector< int > c3, d3;
+  AllGather(comm, size, xs, xr, c3, d3, MPI_DOUBLE);
+  op->cnt.resize(size);
+  op->dsp.resize(size + 1);
+  for (int r = 0; r < size; ++r) op->cnt[r] = c3[r]/3;
+  for (int r = 0; r <= size; ++r) op->dsp[r] = d3[r]/3;
+  double diam = 0;
+  for (int v = 0; v < nv; ++v) diam = max(diam, R3(Th(v)).norme( ));
+  const double tol = 1e-10*max(diam, 1.);
+  std::vector< std::pair< double, int > > byX(nv);// the new vertices sorted by x
+  for (int v = 0; v < nv; ++v) byX[v] = std::make_pair(Th(v).x, v);
+  std::sort(byX.begin( ), byX.end( ));
+  op->recvV.assign(op->dsp[size], -1);
+  for (int r = 0; r < size; ++r) {
+    if (r == rank) continue;// its own partial integrals: already in its sums
+    for (int e = op->dsp[r]; e < op->dsp[r + 1]; ++e) {
+      const R3 P(xr[3*e], xr[3*e + 1], xr[3*e + 2]);
+      auto it = std::lower_bound(byX.begin( ), byX.end( ), std::make_pair(P.x - tol, -1));
+      for (; it != byX.end( ) && it->first <= P.x + tol; ++it)
+        if ((R3(Th(it->second)) - P).norme( ) <= tol) { op->recvV[e] = it->second; break; }
+    }
   }
   return op;
 }
@@ -5369,7 +5433,8 @@ static void RemapP1DDMLApply(const RemapP1DDMLOp &op, const KN_< double > &uo, K
       for (int c = c0; c < c0 + groups[ig]; ++c) g[m*sl + c] *= a;
     }
   }
-  // the products: the exact means of the affine reconstructions on the new control volumes
+  // the products: the integrals of the affine reconstructions on the owned parts of the new control volumes, plus
+  // the partial integrals of the other processes, divided by the lengths of the control volumes
   u.resize(m*op.nvn);
   for (int vn = 0; vn < op.nvn; ++vn)
     for (int c = 0; c < m; ++c) {
@@ -5380,6 +5445,20 @@ static void RemapP1DDMLApply(const RemapP1DDMLOp &op, const KN_< double > &uo, K
       }
       u[m*vn + c] = s;
     }
+  const int size = op.cnt.size( );
+  if (size > 1) {
+    std::vector< double > bs(m*op.sendV.size( )), br(m*op.dsp[size]);
+    for (size_t e = 0; e < op.sendV.size( ); ++e)
+      for (int c = 0; c < m; ++c) bs[m*e + c] = u[m*op.sendV[e] + c];
+    std::vector< int > cm(size), dm(size);
+    for (int r = 0; r < size; ++r) { cm[r] = m*op.cnt[r]; dm[r] = m*op.dsp[r]; }
+    MPI_Allgatherv(bs.data( ), bs.size( ), MPI_DOUBLE, br.data( ), cm.data( ), dm.data( ), MPI_DOUBLE, MPI_COMM_WORLD);
+    for (int e = 0; e < op.dsp[size]; ++e)
+      if (op.recvV[e] >= 0)
+        for (int c = 0; c < m; ++c) u[m*op.recvV[e] + c] += br[m*e + c];
+  }
+  for (int vn = 0; vn < op.nvn; ++vn)
+    for (int c = 0; c < m; ++c) u[m*vn + c] = op.clen[vn] > 0 ? u[m*vn + c]/op.clen[vn] : 0.;
 }
 // remapP1ddm(Tho, uo[], Do[], Th, u[]) for meshL: built, applied once (all the components together), freed
 static double RemapP1DDML(const pmeshL &pTho, KN_< double > const &uo, KN_< double > const &Do, const pmeshL &pTh,
@@ -5391,15 +5470,74 @@ static double RemapP1DDML(const pmeshL &pTho, KN_< double > const &uo, KN_< doub
   return 0.;
 }
 // remapP1ddmBuild(Tho, Do[], Th, R) for meshL: the operator number R (a former operator R is freed)
-static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const pmeshL &pTh, long *const &pR) {
+static long RemapP1DDMBuildLo(const pmeshL &pTho, KN_< double > const &Do, const pmeshL &pTh, long *const &pR,
+                              const KN_< double > *ownT) {
   if (!pTho || !pTh) ExecError("remapP1ddmBuild: a meshL is not defined");
   RemapP1OpFree(*pR);
   long R = ++remapP1OpCount;
-  remapP1LOps[R] = RemapP1DDMLBuild(*pTho, Do, *pTh);
+  remapP1LOps[R] = RemapP1DDMLBuild(*pTho, Do, *pTh, ownT);
   *pR = R;
   return R;
 }
+static long RemapP1DDMBuildL(const pmeshL &pTho, KN_< double > const &Do, const pmeshL &pTh, long *const &pR) {
+  return RemapP1DDMBuildLo(pTho, Do, pTh, pR, nullptr);// the owned old segments from Do
+}
 
+
+// remapP0ddmBuild(ThOld, Th, R), remapP1ddmBuild(ThOld, Th, R) with two distributed meshes (Dmesh2, Dmesh3, DmeshS,
+// DmeshL): the old one (Dmesh2 ThOld = Th; before Th = adaptmeshddm(Th, ...)) and the new one; their local meshes and
+// owned elements (P0: DTh.owned) or owned vertices (P1, the control volumes of the dual mesh: DTh.ownedvertices) are
+// taken from them (ownedElementsOf, ownedVerticesOf, DistributedMesh.hpp), then as remapP0ddmBuild(ThOld.local,
+// Dold, Th.local, R): remapP0ddmApply(R, u[], uNew) with u on ThOld, uNew on the local mesh of Th (the owned elements
+// or vertices; then exchange)
+template<class Mesh>
+static const DistributedMesh<Mesh> &DmeshOfRemap(const DistributedMesh<Mesh> *const &D, const char *who) {
+  if (!D || !D->LocalMesh) ExecError(who);
+  return *D;
+}
+template<class Mesh> struct RemapD;
+template<> struct RemapD<Mesh2> {
+  static long P0(const Mesh2 *o, KN_<double> Do, const Mesh2 *n, KN_<double>, long *R) { return RemapP0DDMBuild2(o, Do, n, R); }
+  static long P1(const Mesh2 *o, KN_<double> Do, const Mesh2 *n, KN_<double>, KN_<double>, long *R) { return RemapP1DDMBuild2(o, Do, n, R); }
+};
+template<> struct RemapD<Fem2D::Mesh3> {
+  static long P0(const Fem2D::Mesh3 *o, KN_<double> Do, const Fem2D::Mesh3 *n, KN_<double>, long *R) { return RemapP0DDMBuild3(o, Do, n, R); }
+  static long P1(const Fem2D::Mesh3 *o, KN_<double> Do, const Fem2D::Mesh3 *n, KN_<double>, KN_<double>, long *R) { return RemapP1DDMBuild3(o, Do, n, R); }
+};
+template<> struct RemapD<Fem2D::MeshS> {
+  static long P0(const Fem2D::MeshS *o, KN_<double> Do, const Fem2D::MeshS *n, KN_<double> Dn, long *R) { return RemapP0DDMBuildS(o, Do, n, Dn, R); }
+  static long P1(const Fem2D::MeshS *o, KN_<double> Do, const Fem2D::MeshS *n, KN_<double> Dn, KN_<double>, long *R) { return RemapP1DDMBuildS(o, Do, n, Dn, R); }
+};
+template<> struct RemapD<Fem2D::MeshL> {
+  static long P0(const Fem2D::MeshL *o, KN_<double> Do, const Fem2D::MeshL *n, KN_<double>, long *R) { return RemapP0DDMBuildL(o, Do, n, R); }
+  // ownO: the owned segments of the old mesh (its P0 partition): the halves of the old control volumes integrated here
+  static long P1(const Fem2D::MeshL *o, KN_<double> Do, const Fem2D::MeshL *n, KN_<double>, KN_<double> ownO, long *R) { return RemapP1DDMBuildLo(o, Do, n, R, &ownO); }
+};
+template<class Mesh>
+static long RemapP0DDMBuildD(const DistributedMesh<Mesh> *const &Do, const DistributedMesh<Mesh> *const &Dn, long *const &pR) {
+  const DistributedMesh<Mesh> &O = DmeshOfRemap(Do, "remapP0ddmBuild: the old distributed mesh is not defined");
+  const DistributedMesh<Mesh> &N = DmeshOfRemap(Dn, "remapP0ddmBuild: the new distributed mesh is not defined");
+  KN<double> own, ownN;
+  ownedElementsOf(O, own);
+  ownedElementsOf(N, ownN);
+  return RemapD<Mesh>::P0(O.LocalMesh, own, N.LocalMesh, ownN, pR);
+}
+template<class Mesh>
+static long RemapP1DDMBuildD(const DistributedMesh<Mesh> *const &Do, const DistributedMesh<Mesh> *const &Dn, long *const &pR) {
+  const DistributedMesh<Mesh> &O = DmeshOfRemap(Do, "remapP1ddmBuild: the old distributed mesh is not defined");
+  const DistributedMesh<Mesh> &N = DmeshOfRemap(Dn, "remapP1ddmBuild: the new distributed mesh is not defined");
+  KN<double> ownv, ownvN, ownO;
+  ownedVerticesOf(O, ownv);
+  ownedVerticesOf(N, ownvN);
+  ownedElementsOf(O, ownO);// meshL: the owned old segments
+  return RemapD<Mesh>::P1(O.LocalMesh, ownv, N.LocalMesh, ownvN, ownO, pR);
+}
+template<class Mesh>
+static void AddRemapDDMD( ) {
+  typedef const DistributedMesh<Mesh> *DM;
+  Global.Add("remapP0ddmBuild", "(", new OneOperator3_< long, DM, DM, long * >(RemapP0DDMBuildD<Mesh>));
+  Global.Add("remapP1ddmBuild", "(", new OneOperator3_< long, DM, DM, long * >(RemapP1DDMBuildD<Mesh>));
+}
 
 // DTh = adaptmeshddm(DTh, u, ...): DTh a Dmesh2 or a DmeshL; its local mesh adapted as adaptmeshddm(DTh.local, u, ...,
 // owned=DTh.owned, comm=) (each process its own elements), then the overlap of the new mesh built by the neighbours
@@ -5439,21 +5577,52 @@ class AdaptationDDMD : public E_F0mps {
       own.resize(Th.nt);
       for (int k = 0; k < Th.nt; ++k) own[k] = D->coverPartition[D->localToCoverElement[k]] == D->rank ? 1. : 0.;
     }
-    const Mesh *piece = GetAny< const Mesh * >(Run(base, stack, own, D->comm));
+    const bool per = D->periodicLabels.N() > 0;// distribute(..., periodic=): the new mesh periodic too
+    if (agreeOnStatus(per && !PeriodicOK(base) ? 1 : 0, D->comm))
+      distributedError(D->comm, "adaptmeshddm(DTh, ...): DTh is periodic (distribute(..., periodic=)): give the same periodic= to adaptmeshddm");
+    const Mesh *piece = GetAny< const Mesh * >(Run(base, stack, own, D->comm, per));
     if (piece == D->LocalMesh) {// nomeshgeneration=1: the metric arrays only, DTh unchanged
       D->increment();
       Add2StackOfPtr2FreeRC(stack, D);
       return SetAny< Result >(D);
     }
-    DistributedMesh<Mesh> *ND = buildDistributedMeshFromPieces<Mesh>(piece, -111111, duplicateComm(D->comm), D->overlap,
-                                                                     1e-7, 1, true, false);
+    DistributedMesh<Mesh> *ND;
+    if (per) {// the band around the periodic borders gathered, the periodic classes of the new cover
+      std::function<void(const Mesh&, KN<int>&)> classesOf = [&](const Mesh &G, KN<int> &cls) {
+        Classes(base, G, stack, D->periodicLabels, cls);
+      };
+      ND = buildDistributedMeshFromPiecesPeriodic<Mesh>(piece, -111111, duplicateComm(D->comm), D->overlap, 1e-7, 1, true,
+                                                       false, D->periodicLabels, classesOf);
+    } else
+      ND = buildDistributedMeshFromPieces<Mesh>(piece, -111111, duplicateComm(D->comm), D->overlap, 1e-7, 1, true, false);
     Add2StackOfPtr2FreeRC(stack, ND);
     return SetAny< Result >(ND);
   }
   operator aType( ) const { return atype< Result >( ); }
  private:
-  static AnyType Run(const AdaptationDDM *b, Stack s, const KN<double> &own, pcommworld c) { return b->Distributed(s, &own, c); }
-  static AnyType Run(const AdaptationDDML *b, Stack s, const KN<double> &own, pcommworld c) { return b->Run(s, &own, c); }
+  static AnyType Run(const AdaptationDDM *b, Stack s, const KN<double> &own, pcommworld c, bool per) {
+    return b->Distributed(s, &own, c, per);
+  }
+  // 1D: the ends are fixed points, each process keeps its pieces (nothing periodic in the adaptation)
+  static AnyType Run(const AdaptationDDML *b, Stack s, const KN<double> &own, pcommworld c, bool) { return b->Run(s, &own, c); }
+  static bool PeriodicOK(const AdaptationDDM *b) { return b->nbcperiodic > 0; }
+  static bool PeriodicOK(const AdaptationDDML *) { return true; }
+  // the periodic classes of the vertices of the cover G: 2D, the parameters of periodic= (as distribute); 1D, the end
+  // points of the labels of each pair (labels[2i], labels[2i+1]) are one vertex
+  static void Classes(const AdaptationDDM *b, const Mesh2 &G, Stack s, const KN<long> &, KN<int> &cls) {
+    periodicVertexClassesGeom(b->nbcperiodic, b->periodic, G, s, cls);
+  }
+  static void Classes(const AdaptationDDML *, const Fem2D::MeshL &G, Stack, const KN<long> &labels, KN<int> &cls) {
+    cls.resize(G.nv);
+    for (int v = 0; v < G.nv; ++v) cls[v] = v;
+    for (int i = 0; i + 1 < labels.N(); i += 2) {
+      int m = INT_MAX;
+      std::vector<int> vs;
+      for (int b = 0; b < G.nbe; ++b)
+        if (G.be(b).lab == labels[i] || G.be(b).lab == labels[i + 1]) { vs.push_back(G(G.be(b)[0])); m = std::min(m, cls[vs.back()]); }
+      for (int v : vs) cls[v] = m;
+    }
+  }
 };
 
 static void Load_Init() {
@@ -5468,6 +5637,10 @@ static void Load_Init() {
   Global.Add("adaptmeshddm", "(", new OneOperatorCode<AdaptationDDML>);// meshL (1D, distributed)
   Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDMD<Mesh2, AdaptationDDM, 31, 28> >);// Dmesh2
   Global.Add("adaptmeshddm", "(", new OneOperatorCode< AdaptationDDMD<MeshL, AdaptationDDML, 9, 10> >);// DmeshL
+  AddRemapDDMD<Mesh2>( );            // remapP0ddmBuild(ThOld, Th, R), remapP1ddmBuild(ThOld, Th, R): distributed meshes
+  AddRemapDDMD<Fem2D::Mesh3>( );
+  AddRemapDDMD<Fem2D::MeshS>( );
+  AddRemapDDMD<Fem2D::MeshL>( );
   Global.Add("remapP0ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP0DDML));// meshL
   Global.Add("remapP0ddmBuild", "(", new OneOperator4_< long, pmeshL, KN_< double >, pmeshL, long * >(RemapP0DDMBuildL));// meshL
   Global.Add("remapP1ddm", "(", new OneOperator5_< double, pmeshL, KN_< double >, KN_< double >, pmeshL, KN< double > * >(RemapP1DDML));// meshL (the median dual)

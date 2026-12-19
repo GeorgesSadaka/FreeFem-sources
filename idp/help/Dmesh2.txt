@@ -48,7 +48,13 @@ also help("distribute").
     set(A, sparams = "-ksp_type cg -pc_type asm");  u[] = A^-1 * rhs;
     solve P(u, v, sparams = "...") = int2d(DTh)(...) + on(...);
     problem P(u, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = ...;
-  matrix A = vPb(Udh, Udh) is refused: use Mat (PETSc).
+  matrix A = vPb(Udh, Udh): the local matrix of this process, assembled on its
+  local mesh (with the overlap, the same as on the mesh DTh.local), no
+  exchange; for a distributed matrix: Mat A = vPb(Udh, Udh), or
+  Mat A(Udh.ndof, Udh.intersection, D); A = vPb(Udh, Udh);   (D: e.g.
+  DTh.ownedvertices for P1, kept alive as long as A), or Mat A(Udh, owned=true)
+  (the same boolean partition of unity built from DTh.owned and
+  DTh.ownedvertices: P0, P1, [P0,P0,P0], periodic P1, ...).
   solve/problem on a distributed fespace: solver = petsc (the default, may be
   omitted), configured by sparams = and the command line (eps=, nbiter=,
   dimKrylov= are shortcuts of -ksp_rtol, -ksp_max_it, -ksp_gmres_restart);
@@ -57,7 +63,12 @@ also help("distribute").
 
   Members of Udh: Udh.ndof (local), Udh.D (partition of unity), Udh.Th,
     Udh.intersection, Udh.loc2glob (keepGlobal=true), Udh.numbering,
-    Udh.ndofglobal, Udh.checkPoU (collective ones: on all the processes).
+    Udh.ndofglobal, Udh.checkPoU (collective ones: on all the processes);
+    Udh.nt, Udh.ndofK, Udh(k, i): the dof of the local dof i of the element
+    k of the local mesh (as Vh(k, i) on a mesh).
+  matrix I = interpolate(Udh1, Udh2, op=...): the local interpolation matrix
+    between the spaces on the local meshes of this process (as on 2 meshes),
+    no exchange; between two Dmesh: Mat I = interpolateD(Udh1, Udh2) (below).
 
   Evaluation of a distributed FE function (on the local mesh of the rank):
     a = T;  Wh1 b = u1;  T = a;   a component of a vector FE function
@@ -98,7 +109,7 @@ also help("distribute").
     plot(u, global=true) or comm=mpiCommWorld: the global plot (the owned
                                triangles of all the processes); the
                                interfaces: label -111111, not drawn with
-                               cmm="... | ddmborder=0"
+                               ddmborder=0 (or cmm="... | ddmborder=0")
     plot([u1, u2], global=true), plot(DTh, byrank=1), plot(u, rank=r)
 
   Not available on a Dmesh2: arrays of FE functions (Udh[int] u(n)),
@@ -120,11 +131,19 @@ also help("distribute").
                  err=0.01, owned=Aex.D, comm=mpiCommWorld);
     DTh = adaptmeshddm(DTh, metric=[m11[], m12[], m22[]], owned=Aex.D);
   the local mesh of each process adapted (its own elements), the overlap
-  built by the neighbours (as distribute(..., pieces=true)). The FE functions
+  built by the neighbours (as distribute(..., pieces=true)).
+  A periodic DTh (distribute(..., periodic=)) gives a periodic DTh, the 2
+  sides of a periodic border on any processes; adaptmeshddm: the same
+  periodic= as distribute (DmeshL: none, the ends are fixed points);
+  parmmgs, parmmg3d: the labels of DTh by default (the periodic sides of
+  a DmeshS, a Dmesh3: translations of each other):
+    Dmesh2 DTh = distribute(Th, overlap=1, periodic=[[2,y],[4,y]]);
+    DTh = adaptmeshddm(DTh, u, err=0.01, periodic=[[2,y],[4,y]]); The FE functions
   on DTh are transferred (interpolation) at their next use in a collective
-  operation, or by u = u; for a conservative transfer take before
-    mesh ThOld = DTh.local; real[int] own = DTh.owned;
-  then remapP0ddmBuild(ThOld, own, DTh.local, R), remapP0ddmApply(R, ...).
+  operation, or by u = u; for a conservative transfer keep the old mesh:
+    Dmesh2 ThOld = DTh;   // the same distributed mesh: DTh = ... does not change it
+    DTh = adaptmeshddm(DTh, u, ...);
+    remapP0ddmBuild(ThOld, DTh, R); remapP0ddmApply(R, u[], uNew); ...
   The same in two steps: adaptmeshddm on the local mesh with owned=, then
   distribute(..., pieces=true):
     mesh ThL = DTh.local;     // its cut edges: label -111111, the interfaces

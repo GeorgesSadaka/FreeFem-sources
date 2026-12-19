@@ -2,6 +2,9 @@ meshdual Thstar = builddualmesh(Th); : the dual mesh (the control volumes of
   the eq="...dm" schemes of fvscheme); meshdual (2D, dual mesh of F. Bouchut),
   meshdualL (1D), meshdual3 (3D), meshdualS (surface): median dual meshes.
   Thstar = builddualmesh(Th2); builds it again (after adaptmesh).
+  On a distributed mesh (DmeshL, Dmesh2, Dmesh3, DmeshS): builddualmesh(DTh), the
+  dual mesh of its local mesh DTh.local (the control volumes of its vertices,
+  owned or not: DTh.ownedvertices).
   Thstar.cvarea: the measures of the control volumes ([i]: the vertex i).
   The mesh of the control volumes of a meshdual (fespace, int2d,
   dualmeshfan) is a mesh.

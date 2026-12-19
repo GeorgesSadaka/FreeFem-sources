@@ -46,11 +46,16 @@ struct KN_d : public KN_<double>  {
 // the velocity of a model or the unknowns of fluxupdate
 struct FreeVol_FE {
     int dim;    // 1 meshL, 2 mesh, 3 mesh3, 4 meshS (surface in 3D) (0: unset)
+    bool dist;  // a FE function of a distributed fespace (Dmesh2, Dmesh3, DmeshS, DmeshL): its values on the local mesh
     pf2r f2;
     pf3r f3;
     pfLr fL;
     pfSr fS;
-    FreeVol_FE() : dim(0), f2(0,-1), f3(0,-1), fL(0,-1), fS(0,-1) {}
+    pdf2r d2;   // the same on a distributed mesh (dist)
+    pdf3r d3;
+    pdfLr dL;
+    pdfSr dS;
+    FreeVol_FE() : dim(0), dist(false), f2(0,-1), f3(0,-1), fL(0,-1), fS(0,-1), d2(0,-1), d3(0,-1), dL(0,-1), dS(0,-1) {}
     KN<double> *x() const;           // the values of the FE function (all the components), 0 if unset
     int comp() const;                // the component of this function
     int N() const;                   // number of components of the fespace
