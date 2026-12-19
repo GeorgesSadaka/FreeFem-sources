@@ -1,0 +1,98 @@
+// shallow water with topography in 2D (mesh) by finite volumes, periodic, parallel on a native distributed mesh
+//   (Dmesh2) with the distributed adaptation of the mesh, no global mesh during the computation: the parallel version
+//   of freevol_swtopo2d_periodic_adapt.edp
+//   H_t + div(H u) = 0, (H u)_t + div(H u (x) u + g H^2/2 I) = -g H grad(zb) (zb the topography, given: an unknown
+//   of fvscheme not modified)
+//   g = 9.81, on the square [0,L]^2, L = 10, up to t = Tf (5)
+//   data (macro case, here 2DPeriodicHump; the data of the cases: freevol_swtopo_cases_2D.idp, included after
+//   macro case()): a periodic topography zb = 0.3 sin(2 pi x/L) cos(2 pi y/L) + 0.2 cos(4 pi x/L)
+//   - 2DPeriodicLakeAtRest: a lake at rest (H+zb = 2, no velocity): it stays at rest (well balanced, also across
+//     the periodic borders, the interfaces between the processes and after each adaptation)
+//   - 2DPeriodicHump: a hump of water in a uniform flow (Hu = 0.5 H): it crosses the periodic borders, the mass is
+//     conserved
+//   distribution: Dmesh2 Th = distribute(ThG, overlap=order, periodic=[[1,x],[3,x],[2,y],[4,y]]) (ThG: the mesh of
+//   the case, the global mesh at the start; any partition, metis by default: the 2 sides of a pair may be on
+//   different processes, a process with a cell at a periodic side has the cells at its copy too, glued by
+//   fvscheme(..., periodic=), hydrostatic reconstruction with the zb of the 2 sides)
+//   scheme: P0 unknowns [H,Hu,Hv,zb] (fespace PhK(Th, [P0,P0,P0,P0]), given directly to fvscheme and fluxupdate:
+//   the scheme works on the local mesh, its cut edges: label -111111, Neumann), numflux=0 (HLL), MUSCL (order 2)
+//   and Heun in time; the time step the min on all the processes; Mat AK(PhK, owned=true) (Th.owned for the 4
+//   components: 1 on the triangles of this process, 0 on the overlap): exchange(AK, Hr[], scaled=true) gives the
+//   overlap cells the flux balance of their process
+//   adaptation (every nadapt iterations), distributed:
+//   - Dmesh2 ThOld = Th (the old mesh kept), Th = adaptmeshddm(Th, H, ..., periodic=...): the owned triangles of each
+//     process remeshed, then the interfaces by bands of triangles, then a band around the periodic sides (the 2
+//     sides discretized in the same way), then the mesh cut again between all the processes and the overlap built
+//     by the neighbours (the Dmesh2 kept periodic); the new Mat AK
+//   - remapP0ddmBuild(ThOld, Th, R) + remapP0ddmApply + remapP0ddmFree: [H,Hu,Hv,zb] transferred with the 4
+//     components in one group (the same limiter: the mass conserved exactly, no new extremum, the lake at rest
+//     H + zb kept), and the boundary values [HBC,HuBC,HvBC,zbBC] by the same operator, then exchange with AK
+//     (fvscheme rebuilds itself)
+//   the plots: the ground (grey) and the water (blue), all the processes in one window (plotFreeVol2dMPI)
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 20), -nadapt (20), -err (0.03), -hmin (0.2),
+//          -hmax (0.5), -Tf (5), -order (2 or 1), -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_swtopo2d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed 2D mesh; remapP0ddm
+include "getARGV.idp"
+// cases: 2DPeriodicLakeAtRest, 2DPeriodicHump
+IFMACRO(!case)
+  macro case() 2DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_swtopo_cases_2D.idp"// the data of the case (the mesh ThG, z0, h0, hu0, gr, Tf, labBC, bbsw, ...)
+// plotFreeVol2dMPI(Th, H, zb, {options of plot}) (each cell drawn by its process): the ground (grey) and the water
+// (blue) of all the processes in one window, see plotFreeVol.idp
+include "plotFreeVol.idp"
+plotFreeVolbb(bbsw)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "2D adapted" : "2D fixed";
+int order = getARGV("-order", 2), lim = getARGV("-lim", 1), nadapt = getARGV("-nadapt", 20);
+real erru = getARGV("-err", 0.03), hmin = getARGV("-hmin", 0.2), hmax = getARGV("-hmax", 0.5);// a short computation
+Tf = getARGV("-Tf", Tf);
+macro ThPeriodicity()[[1,x],[3,x],[2,y],[4,y]]// EOM the periodic sides: 1 and 3 (in x), 2 and 4 (in y)
+Dmesh2 Th = distribute(ThG, overlap = order, periodic = ThPeriodicity);// overlap: order cells (the MUSCL stencil)
+func PK = [P0,P0,P0,P0];
+fespace PhK(Th, PK);                       // the unknowns (on the local mesh of this process)
+Mat AK(PhK, owned=true);                   // the exchanges of the 4 components on the overlap
+PhK [H,Hu,Hv,zb] = [h0,hu0,0,z0], [HBC,HuBC,HvBC,zbBC] = [0,0,0,0], [Hr,Hur,Hvr,zbr] = [0,0,0,0], [Hp,Hup,Hvp,zbp];
+real[int] params = [gr];
+// labBC of the case: no effect on the periodic borders; the interfaces (-111111): Neumann
+fvscheme FV([H,Hu,Hv,zb], order=order, eq="swtopo", labelBC=labBC, limiter=lim, numflux=0, parameters=params,
+            periodic=ThPeriodicity);// rebuilt after each adaptation
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+plotFreeVol2dMPI(Th,H,zb,{cmm=name + " periodic: H+zb at t = 0 | p0=element",wait=1,value=0})
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) {
+    Dmesh2 ThOld = Th;                     // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, H, err=erru, hmin=hmin, hmax=hmax, periodic=ThPeriodicity);
+    { Mat An(PhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] HNew(1), HBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(ThOld, Th, Rmap);      // the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, H[], HNew);      // the 4 components with one limiter: the lake at rest kept
+    remapP0ddmApply(Rmap, HBC[], HBCNew);  // the boundary values [HBC,HuBC,HvBC,zbBC], with the same operator
+    remapP0ddmFree(Rmap);
+    [H,Hu,Hv,zb] = [0,0,0,0]; H[] = HNew;
+    [HBC,HuBC,HvBC,zbBC] = [0,0,0,0]; HBC[] = HBCNew;
+    exchange(AK, H[], scaled=true);        // the overlap cells: the values of their process
+    exchange(AK, HBC[], scaled=true);
+    [Hr,Hur,Hvr,zbr] = [0,0,0,0]; [Hp,Hup,Hvp,zbp] = [0,0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu,Hv,zb], [Hr,Hur,Hvr,zbr], [HBC,HuBC,HvBC,zbBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);       // Hr of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    plotFreeVol2dMPI(Th,H,zb,{cmm=name + " periodic: H+zb at t = " + t + " | p0=element",wait=0,value=0})
+    tplot = min(tplot + dtplot, Tf);
+  }
+}

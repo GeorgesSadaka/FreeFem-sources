@@ -39,6 +39,17 @@ TESTS_MPI_METIS = DDM-Schwarz-Lame-2d.edp \
 	MPIGMRES2D.edp \
 	MPIGMRES3D.edp
 
+# native distributed meshes (Dmesh3, DmeshS, DmeshL, Dmesh2): alone, and with the solvers of PETSc
+# (on Windows, FreeFem++-mpi.exe registers its MPI distributed layer in libff.dll: FF_DIST_HOOKS)
+TESTS_MPI_METIS_DMESH2 = test_distribute_scatter.edp \
+	test_distribute2d.edp \
+	test_interpolationDMeshes2d.edp \
+	test_plotDistributed2d.edp
+
+TESTS_MPI_METIS_PETSC = distributedmesh2.edp \
+	test_distributedSolver2d.edp \
+	test_periodicDistributed2d.edp
+
 TESTS_MPI_METIS_PARMETIS = parmetis-3d.edp \
 	parmetis.edp
 
@@ -68,6 +79,11 @@ endif PARMETIS
 if PARMMG
 CONDITIONAL_MPI_METIS_PARMMG = $(TESTS_MPI_METIS_PARMMG)
 endif PARMMG
+
+CONDITIONAL_MPI_METIS_DMESH2 = $(TESTS_MPI_METIS_DMESH2)
+if PETSC
+CONDITIONAL_MPI_METIS_PETSC = $(TESTS_MPI_METIS_PETSC)
+endif PETSC
 endif METIS
 
 if MUMPS
@@ -83,6 +99,8 @@ TESTS = $(TESTS_MPI) \
 	$(TESTS_MPI_METIS) \
 	$(TESTS_MPI_METIS_PARMETIS) \
 	$(TESTS_MPI_METIS_PARMMG) \
+	$(TESTS_MPI_METIS_DMESH2) \
+	$(TESTS_MPI_METIS_PETSC) \
 	$(TESTS_MPI_MUMPS) \
 	$(TESTS_MPI_MUMPS_ARPACK)
 
@@ -90,6 +108,8 @@ LIST_CONDITIONAL = $(CONDITIONAL_MPI) \
 	$(CONDITIONAL_MPI_METIS) \
 	$(CONDITIONAL_MPI_METIS_PARMETIS) \
 	$(CONDITIONAL_MPI_METIS_PARMMG) \
+	$(CONDITIONAL_MPI_METIS_DMESH2) \
+	$(CONDITIONAL_MPI_METIS_PETSC) \
 	$(CONDITIONAL_MPI_MUMPS) \
 	$(CONDITIONAL_MPI_MUMPS_ARPACK)
 

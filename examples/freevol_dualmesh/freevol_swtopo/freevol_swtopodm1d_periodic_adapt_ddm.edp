@@ -1,0 +1,117 @@
+// shallow water with topography in 1D (meshL) by finite volumes on the dual mesh (median), periodic, parallel on a
+//   native distributed mesh (DmeshL) with the distributed adaptation of the mesh, no global mesh during the
+//   computation: the parallel version of freevol_swtopodm1d_periodic_adapt.edp
+//   H_t + (H u)_x = 0, (H u)_t + (H u^2 + g H^2/2)_x = -g H zb_x (zb the topography, given: an unknown of fvscheme
+//   not modified)
+//   g = 9.81, on [0,L], L = 10, up to t = Tf (5)
+//   data (macro case, here 1DPeriodicHump; the data of the cases: freevol_swtopodm_cases_1D.idp, included after macro
+//   case()): a periodic topography zb = 0.3 sin(2 pi x/L) + 0.2 cos(4 pi x/L)
+//   - 1DPeriodicLakeAtRest: a lake at rest (H+zb = 2, no velocity): it stays at rest (well balanced, also across
+//     the periodic boundary, the interfaces between the processes and after each adaptation)
+//   - 1DPeriodicHump: a hump of water in a flow (Hu = 0.5 H): it crosses the periodic boundary, the mass is
+//     conserved
+//   distribution: DmeshL Th = distribute(ThG, overlap=2*order-1, periodic=[[1],[2]]) (the stencil of the scheme on
+//   the dual mesh; any partition, metis by default: the 2 ends glued by fvscheme(..., periodic=[[1],[2]]), a process
+//   with one end has the other one too); meshdualL Thstar = builddualmesh(Th): the dual of the local mesh
+//   scheme: P1 unknowns [H,Hu,zb] (one value per vertex = the mean on its control volume, the median dual),
+//   eq="swtopodm", numflux=0 (HLL), MUSCL (order 2) and Heun in time; the time step the min on all the processes;
+//   Mat AK(VhK, owned=true): exchange(AK, Hr[], scaled=true) gives the overlap vertices the flux balances of their
+//   process
+//   adaptation (every nadapt iterations), distributed: DmeshL ThOld = Th, Th = adaptmeshddm(Th, H, ...) (each process
+//   remeshes its own pieces with their ends fixed, the DmeshL kept periodic), then the new Mat AK,
+//   remapP1ddmBuild(ThOld, Th, R) + remapP1ddmApply: the 3 components together (the same limiter: the lake at rest
+//   kept) and the boundary data (the sums |C_i| U_i conserved), Thstar = builddualmesh(Th) (fvscheme rebuilds
+//   itself), exchange of U
+//   the plots: H+zb and zb, all the processes in one window (comm=)
+//   at the end: the mass (int1d(Th) on the owned segments, P1: the sum |C_i| H_i of the whole mesh) and its change,
+//   min H, the range of H + zb (constant for the lake at rest), max |Hu|, the extrema on the owned vertices
+//   (Th.ownedvertices as a 0/1 mask)
+// options: -adapt (1, or 0: fixed mesh), -n (segments, 50), -nadapt (20), -err (0.01), -hmin (0.05), -hmax (0.5),
+//          -Tf (5), -order (2 or 1), -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_swtopodm1d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed meshL; remapP1ddmBuild/Apply/Free
+include "getARGV.idp"
+// cases: 1DPeriodicLakeAtRest, 1DPeriodicHump
+IFMACRO(!case)
+  macro case() 1DPeriodicHump// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_swtopodm_cases_1D.idp"// the data of the case (the domain, z0, h0, hu0, gr, Tf, ...)
+bool adapt = getARGV("-adapt", 1);
+string name = adapt ? "1D adapted" : "1D fixed";
+int n = getARGV("-n", Npx), nadapt = getARGV("-nadapt", 20), order = getARGV("-order", 2), lim = getARGV("-lim", 1);
+real erru = getARGV("-err", 0.01), hmin = getARGV("-hmin", 0.05), hmax = getARGV("-hmax", 0.5);
+Tf = getARGV("-Tf", Tf);
+meshL ThG = segment(n, [xp+(xp1-xp)*x, 0, 0]);// labels: 1 and 2 at the ends (the global mesh, at the start)
+macro ThPeriodicity()[[1],[2]]// EOM the periodic ends: 1 (the left end) and 2 (the right end)
+DmeshL Th = distribute(ThG, overlap = 2*order-1, periodic = ThPeriodicity);// overlap: the stencil of the scheme
+meshdualL Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes of the scheme
+fespace VhK(Th, [P1,P1,P1]);
+Mat AK(VhK, owned=true);                   // the exchanges of the unknowns on the overlap
+fespace Vh(Th, P1);
+VhK [H,Hu,zb] = [h0, hu0, z0], [HBC,HuBC,zbBC] = [0,0,0], [Hr,Hur,zbr] = [0,0,0], [Hp,Hup,zbp];
+real[int] params = [gr];
+int[int] labBC = [1,2, 2,2];               // wall: no effect on the periodic ends
+fvscheme FV([H,Hu,zb], order=order, eq="swtopodm", labelBC=labBC, limiter=lim, numflux=0, parameters=params,
+            periodic=ThPeriodicity);
+real m0 = int1d(Th)(H);                     // the mass sum |C_i| H_i (P1: the trapezoidal rule, the owned segments)
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Vh eta = H + zb, zz = zb; plot(eta, zz, cmm=name + " periodic: H+zb and zb at t = 0 | xlabel=x", wait=1, comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to H
+    DmeshL ThOld = Th;                      // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, H, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(VhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(ThOld, Th, Rmap);       // the parallel conservative transfer: the geometry once
+    remapP1ddmApply(Rmap, H[], UNew);      // the 3 components together (the same limiter)
+    remapP1ddmApply(Rmap, HBC[], UBCNew);    // the boundary values, in the same way
+    remapP1ddmFree(Rmap);
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme follows it
+    [H,Hu,zb] = [0,0,0]; H[] = UNew; exchange(AK, H[], scaled=true);// the overlap: the values of their process
+    [HBC,HuBC,zbBC] = [0,0,0]; HBC[] = UBCNew; exchange(AK, HBC[], scaled=true);
+    [Hr,Hur,zbr] = [0,0,0]; [Hp,Hup,zbp] = [0,0,0];
+  }
+  Hp[] = H[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [H,Hu,zb], [Hr,Hur,zbr], [HBC,HuBC,zbBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, Hr[], scaled=true);        // the residual of the overlap: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    H[] -= dt*Hr[];
+    if (l == 1) t += dt;
+    if (l == 2) { H[] += Hp[]; H[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Vh eta = H + zb, zz = zb; plot(eta, zz, cmm=name + " periodic: H+zb and zb at t = " + t + " | xlabel=x", wait=0, comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the results: global integrals and the owned vertices (extrema over the processes)
+real mass = int1d(Th)(H);
+real hmn, emin, emax, qmax;
+real[int] own = Th.ownedvertices;           // 1 on the vertices of this process, 0 otherwise
+real[int] big(own.n), w(own.n);
+big = 1.; big -= own; big *= 1e30;          // 1e30 on the vertices of the other processes
+Vh hv = H, qv = Hu, ev = H + zb;            // H, Hu and H+zb at the vertices
+w = hv[] .* own; w += big; real hminl = w.min;// the min of H on the owned vertices
+w = ev[] .* own; w += big; real eminl = w.min;
+w = ev[] .* own; w -= big; real emaxl = w.max;
+w = qv[] .* own; real qmaxl = w.linfty;     // max |Hu| on the owned vertices
+mpiAllReduce(hminl, hmn, mpiCommWorld, mpiMIN);
+mpiAllReduce(eminl, emin, mpiCommWorld, mpiMIN);
+mpiAllReduce(emaxl, emax, mpiCommWorld, mpiMAX);
+mpiAllReduce(qmaxl, qmax, mpiCommWorld, mpiMAX);
+int nvg = Th.nvglobal;
+if (mpirank == 0) {
+  cout << "swtopo dual " << name << " periodic (" << mpisize << " processes, DmeshL, case " << Stringification(case)
+       << ", order " << order << ") : t = " << t << " , " << it << " steps , " << nvg << " vertices" << endl;
+  cout << "  mass " << mass << " (difference " << mass-m0 << ") , min H " << hmn << " , H+zb in [" << emin << ", "
+       << emax << "] , max |Hu| " << qmax << endl;
+}
+{ Vh eta = H + zb, zz = zb; plot(eta, zz, cmm=name + " periodic: H+zb and zb at t = " + t + " | xlabel=x", wait=1,
+  comm=mpiCommWorld); }

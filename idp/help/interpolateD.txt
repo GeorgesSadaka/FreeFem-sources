@@ -1,0 +1,41 @@
+interpolateD : interpolation between two distributed fespaces (FreeFem++-mpi), on
+Dmesh2, Dmesh3, DmeshS, DmeshL (the two meshes: other partitions, other meshes, the
+same communicator).
+
+  Transfer of a FE function (u in Udh1, v in Udh2):
+    interpolateD(Udh1, u[], Udh2, v[]);       // or Udh2 v = u;  v = u;
+    Dtransfer2 P = transferPlan(Udh1, Udh2);  // plan reused for several transfers
+    interpolateD(P, u[], v[]);                // (Dtransfer3, DtransferS, DtransferL)
+
+  Destination points found in no source element (destination mesh larger than
+  the source mesh): named parameter outside= of interpolateD(Udh1, u[], Udh2,
+  v[]), transferPlan (stored in the plan, used by its replays and interpolateMat)
+  and Mat P = interpolateD(Udh1, Udh2):
+    outside = "zero"     0, with a warning (the default)
+    outside = "nearest"  the value at the closest point of the closest source
+                         element over all the processes
+  Without outside= (and for v = u): the default set by transferOutside("zero" |
+  "nearest"), see help("transferOutside").
+
+  Interpolation matrix as a PETSc Mat (load "PETSc"), in one instruction:
+    Mat P = interpolateD(Udh1, Udh2);         // rows: Udh2, columns: Udh1
+    Mat P = interpolateD(Udh1, Udh2, outside = "nearest");
+    P = interpolateD(Udh1, Udh2);             // rebuilds an existing Mat
+    v[] = P * u[];     // == interpolateD(Udh1, u[], Udh2, v[])
+    w[] = P' * v[];    // transpose (w in Udh1)
+  The rows and columns have the layouts of Mat(Udh2) and Mat(Udh1) (the same as
+  Mat MD(Udh2), MS(Udh1)); the global sizes are Udh2.ndofglobal x Udh1.ndofglobal.
+  Collective on the communicator of the meshes; the plan and the temporary Mats are
+  freed. Same as the four steps:
+    Dtransfer2 Pl = transferPlan(Udh1, Udh2);
+    Mat MS(Udh1), MD(Udh2);
+    int[int] num; GlobalNumbering(MS, num);
+    matrix lm; real[int] col;
+    interpolateMat(Pl, num, lm, col);         // local block, real coefficients
+    Mat P; constructor(P, MD, MS, lm, numbering = col);
+  With load "PETSc-complex": Mat<complex> P = interpolateD(Udh1, Udh2); (the real
+  coefficients are stored as complex). interpolateD(Udh1, Udh2) alone (not assigned
+  to a Mat) is an error.
+
+  Examples: examples/mpi/test_interpolateMatD.edp, test_transferOutside.edp,
+  test_transferOutsidePETSc.edp

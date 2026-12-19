@@ -17,6 +17,8 @@ on:
 
 jobs:
   build_freefem_ubuntu:
+    permissions:
+      contents: write
     uses: ./.github/workflows/full-mpich.yml
     with:
       ubuntu_versions: ${{ inputs.ubuntu_versions }}
@@ -61,3 +63,4 @@ jobs:
         with:
           name: v${{ inputs.release_version }}-ubuntu-${{ matrix.ubuntu_version }}
           path: ./*.deb
+          retention-days: 1

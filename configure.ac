@@ -9,7 +9,7 @@
 # number in debian/changelog.
 
 
-AC_INIT([FreeFEM],[4.17],[frederic.hecht@sorbonne-universite.fr],[FreeFEM])
+AC_INIT([FreeFEM],[4.18],[frederic.hecht@sorbonne-universite.fr],[FreeFEM])
 dnl : ${CFLAGS=""}
 dnl : ${CXXFLAGS=""}
 dnl : ${FCFLAGS=""}
@@ -567,7 +567,6 @@ fi
 # -------------------------------------------------------------------
 
 AC_ARG_ENABLE(cygwindll,[  --enable-cygwindll	Forces the use of the Cygwin DLL (not recommended)])
-AC_ARG_ENABLE(mingw64,[  --enable-mingw64	Uses mingw64 compilers on Cygwin])
 AC_MSG_CHECKING(wether we are on Microsoft Windows)
 ff_uname=`uname`
 #  flag to build window 32   version   ff_mingw = yes
@@ -575,9 +574,7 @@ ff_mingw=no
 ff_fpic=yes
 case $ff_uname in
     CYGWIN*)
-	ff_fpic=no
-	#    ff_nocygwin=-mno-cygwin
-	AC_SUBST(GCCNOCYGWIN,$ff_nocygwin);;
+	ff_fpic=no;;
     MINGW*|MSYS_NT*)
         enable_cygwindll=no;;
 
@@ -590,10 +587,6 @@ CYGWIN*|MINGW*|MSYS_NT*)
 	ff_suffix_dylib="dll";
 	ff_suffix_dylib_a="dll.a";
         ff_win32=yes;
-    # echo "ff win 32 --------------------------------------------"
-	# FFCS - 8/3/12 - remove -D_MSC_VER under MinGW64 because it forces system calls to be compiled into any object
-	# (which creates thousands of duplicate definitions for sytem calls like time()).
-
 
 	# We need Mingw to avoid Cygwin's extra DLLs
 	if test "$enable_cygwindll" != yes
@@ -616,20 +609,25 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		# FFCS does not use the Cygwin MinGW compilers any more
 		if test $enable_ffcs = no
 		then
-		    CXXFLAGS="$CXXFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    FFLAGS="$FFLAGS $ff_nocygwin"
-		    CFLAGS="$CFLAGS $ff_nocygwin -I/usr/include/mingw"
-                    AC_COMPILE_IFELSE([AC_LANG_SOURCE([int a;])],[],
-			[ff_nocygwin="";
-			    AC_MSG_NOTICE([Sorry $ff_nocygwin optio is wrong try whitout , but try with gcc-3.3])
-			    ])
-		    CXXFLAGS="$CXXFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    FFLAGS="$FFLAGS $ff_nocygwin"
-		    CFLAGS="$CFLAGS $ff_nocygwin -I/usr/include/mingw"
-		    CNOFLAGS="$CNOFLAGS $ff_nocygwin -I/usr/include/mingw"
+		    CXXFLAGS="$CXXFLAGS -I/usr/include/mingw"
+		    CFLAGS="$CFLAGS -I/usr/include/mingw"
+		    CNOFLAGS="$CNOFLAGS -I/usr/include/mingw"
+		    if test "$enable_debug" = yes;
+		    then
+		        # Increase the COFF relocation section size. Address
+			# space isn't large enough otherwise.
+			# See: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#coff-relocations-object-only
+		        CXXFLAGS="$CXXFLAGS -Wa,-mbig-obj"
+		    	CFLAGS="$CFLAGS -Wa,-mbig-obj"
+			# libff.dll exports all its global symbols (no .def file) and a DLL exports at most 65535 of them
+			# (16-bit ordinals): without optimization the inline functions and the template instances are
+			# emitted and exported ("export ordinal too large"); -Og expands them where they are used and
+			# keeps the code debuggable
+		        CXXFLAGS="$CXXFLAGS -Og"
+		    fi
 		fi
 
-		LIBS="$LIBS $ff_nocygwin -mthreads -lws2_32 -lcomdlg32"
+		LIBS="$LIBS -mthreads -lws2_32 -lcomdlg32"
 		LIBSNOCONSOLE="-mwindows"
 
 		# FFCS uses a specific compiler, so we specify its libraries explicitely
@@ -639,8 +637,8 @@ CYGWIN*|MINGW*|MSYS_NT*)
 		    test -z "$MPIRUN" &&  MPIRUN=`which mpiexec.exe`
 		    if test "$enable_fortran" != no -a "$with_flib" != no ;   then
 			case "$F77" in
-	 		    *gfortran) FLIBS="$ff_nocygwin -lgfortran -lquadmath";;
-	 		    *g77) FLIBS="$ff_nocygwin -lg2c";;
+	 		    *gfortran) FLIBS="-lgfortran -lquadmath";;
+	 		    *g77) FLIBS="-lg2c";;
 			    *)   AC_MSG_ERROR([ Sorry no known FLIBS with this $F77  !]) ;;
 			esac
 		    fi
@@ -1007,7 +1005,7 @@ fi
 # Looking for useful configuration utilities
 # ------------------------------------------
 
-AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]))
+AC_ARG_ENABLE(summary,AS_HELP_STRING([--enable-summary],[Display activated libraries list at the end of the configure process]),,[enable_summary=yes])
 
 AC_ARG_ENABLE(download,AS_HELP_STRING([--enable-download],[Download missing libraries (BLAS,ARPACK,UMFPACK,...)]))
 ## PETSc
@@ -1015,9 +1013,9 @@ AC_ARG_WITH(petsc,[ --with-petsc=/usr/local/petsc/conf/petscvariables --without-
 AC_ARG_WITH(prefix_petsc,[ --prefix_petsc=directory where all PETSc/SLEPc will be installed if you download ])
 if test -z "${prefix_petsc}"; then prefix_petsc="${prefix}/ff-petsc"; fi
 AC_SUBST([FF_prefix_petsc],"$prefix_petsc")
-if test "ff_win32" = yes ; then
+if test "$ff_win32" = yes ; then
 	prefix_petsc_win32=`cygpath -w "$prefix_petsc"`
-	AC_SUBST([FF_prefix_petsc_win32],"$prefix_petsc")
+	AC_SUBST([FF_prefix_petsc_win32],"$prefix_petsc_win32")
 	
 fi
 AC_SUBST([FF_prefix_petsc_real],"$prefix_petsc_real")
@@ -2003,6 +2001,30 @@ else
     AC_MSG_NOTICE([ -- NO UMFPACK (ff_wget = $ff_wget)])
 fi
 
+if test "$ff_scotch_ok" = yes; then
+  ff_save_CPPFLAGS="$CPPFLAGS"
+  CPPFLAGS="$CPPFLAGS $ff_SCOTCH_INCLUDE"
+  AC_CHECK_HEADER([scotch.h],
+                  [ff_scotch_h_ok=yes],
+                  [ff_scotch_h_ok=no],
+                  [[#include <stdio.h>
+#include <stdint.h>]])
+  CPPFLAGS="$ff_save_CPPFLAGS"
+else
+  ff_scotch_h_ok=no
+fi
+
+if test "$ff_scotch_h_ok" = yes; then
+  AC_SUBST(SCOTCH_CORE_LIBS, "$ff_SCOTCH_LIB")
+  AC_SUBST(SCOTCH_CORE_CPPFLAGS, "-DFF_WITH_SCOTCH $ff_SCOTCH_INCLUDE")
+else
+  AC_SUBST(SCOTCH_CORE_LIBS, "")
+  AC_SUBST(SCOTCH_CORE_CPPFLAGS, "")
+fi
+
+
+
+
 AC_SUBST(UMFPACKLIBS,$ff_umfpack_libs)
 
 # If times() and sysconf() are not here, UMFPACK should know
@@ -2522,9 +2544,73 @@ test "$ff_mumps_ok" = yes -o -n "$TOOL_COMPILE_mumps" && ff_mumps_=yes || ff_mum
 test "$ff_mumps_seq_ok" = yes -o -n "$TOOL_COMPILE_mumps_seq" && ff_mumps_seq_=yes || ff_mumps_seq_=no
 test "$ff_parmetis_ok" = yes -o -n "$TOOL_COMPILE_parmetis" && ff_parmetis_=yes || ff_parmetis_=no
 test "$ff_scotch_ok" = yes -o -n "$TOOL_COMPILE_scotch" && ff_scotch_=yes || ff_scotch_=no
+test "$ff_scotch_ok" = yes -o -n "$TOOL_COMPILE_scotch" && ff_scotch_=yes || ff_scotch_=no
+test "$ff_scotch_ok" = yes -a "$ff_scotch_h_ok" = yes && ff_scotch_core_=yes || ff_scotch_core_=no
 test "$ff_tetgen_ok" = yes -o -n "$TOOL_COMPILE_tetgen" && ff_tetgen_=yes || ff_tetgen_=no
 test "$ff_umfpack_ok" = yes -o -n "$TOOL_COMPILE_umfpack"  && ff_umfpack_=yes || ff_umfpack_=no
 test "$ff_parmmg_ok" = yes -o -n "$TOOL_COMPILE_parmmg"  && ff_parmmg_=yes || ff_parmmg_=no
+
+if test "$ff_parmetis_" = yes -a "$enable_parmetis" != no -a "$ff_mpi" = yes; then
+  if test -n "$TOOL_COMPILE_parmetis"; then
+    ff_PARMETIS_LIB_CORE="-L$ac_pwd/3rdparty/lib -lparmetis -lmetis"
+    ff_PARMETIS_INC_CORE="-I$ac_pwd/3rdparty/include"
+  else
+    ff_PARMETIS_LIB_CORE="${ff_where_lib_parmetis:--lparmetis} ${ff_where_lib_metis:--lmetis}"
+    ff_PARMETIS_INC_CORE="$ff_where_inc_parmetis"
+  fi
+  ff_save_CXX="$CXX"; ff_save_CPPFLAGS="$CPPFLAGS"
+  CXX="$MPICXX"; CPPFLAGS="$CPPFLAGS $ff_PARMETIS_INC_CORE"
+  AC_LANG_PUSH([C++])
+  AC_CHECK_HEADER([parmetis.h], [ff_parmetis_core_=yes], [ff_parmetis_core_=no],
+                  [[#include <mpi.h>
+#include <stdint.h>]])
+  AC_LANG_POP([C++])
+  CXX="$ff_save_CXX"; CPPFLAGS="$ff_save_CPPFLAGS"
+else
+  ff_parmetis_core_=no
+fi
+
+if test "$ff_parmetis_core_" = yes; then
+  AC_SUBST(PARMETIS_CORE_LIBS, "$ff_PARMETIS_LIB_CORE")
+  AC_SUBST(PARMETIS_CORE_CPPFLAGS, "-DFF_WITH_PARMETIS $ff_PARMETIS_INC_CORE")
+else
+  AC_SUBST(PARMETIS_CORE_LIBS, "")
+  AC_SUBST(PARMETIS_CORE_CPPFLAGS, "")
+fi
+
+# METIS for the kernel (native distributed meshes, src/fflib/distributeMesh.cpp): from the system, from PETSc
+# or from 3rdparty (then only once it is built, as for ParMETIS above)
+if test \( "$ff_metis_" = yes -o -n "$ff_where_lib_metis" \) -a "$enable_metis" != no; then
+  if test -n "$TOOL_COMPILE_metis"; then
+    ff_METIS_LIB_CORE="-L$ac_pwd/3rdparty/lib -lmetis"
+    ff_METIS_INC_CORE="-I$ac_pwd/3rdparty/include"
+  else
+    ff_METIS_LIB_CORE="${ff_where_lib_metis:--lmetis}"
+    ff_METIS_INC_CORE="$ff_where_inc_metis"
+  fi
+  ff_save_CPPFLAGS="$CPPFLAGS"; ff_save_LIBS="$LIBS"
+  CPPFLAGS="$CPPFLAGS $ff_METIS_INC_CORE"; LIBS="$ff_METIS_LIB_CORE $LIBS"
+  AC_LANG_PUSH([C++])
+  AC_MSG_CHECKING([for METIS usable by the kernel])
+  AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <metis.h>]],
+                                  [[idx_t n = 0, c = 1, p = 2, cut, *e = 0;
+                                    METIS_PartMeshDual(&n, &n, e, e, 0, 0, &c, &p, 0, 0, &cut, e, e);]])],
+                 [ff_metis_core_=yes], [ff_metis_core_=no])
+  AC_MSG_RESULT([$ff_metis_core_])
+  AC_LANG_POP([C++])
+  CPPFLAGS="$ff_save_CPPFLAGS"; LIBS="$ff_save_LIBS"
+else
+  ff_metis_core_=no
+fi
+
+if test "$ff_metis_core_" = yes; then
+  AC_SUBST(METIS_CORE_LIBS, "$ff_METIS_LIB_CORE")
+  AC_SUBST(METIS_CORE_CPPFLAGS, "-DFF_WITH_METIS $ff_METIS_INC_CORE")
+else
+  AC_SUBST(METIS_CORE_LIBS, "")
+  AC_SUBST(METIS_CORE_CPPFLAGS, "")
+fi
+
 
 AC_SUBST(DOWNLOADCOMPILE,$DOWNLOADCOMPILE)
 AM_CONDITIONAL([DOWNLOAD], [test "$enable_download" = yes])
@@ -2562,6 +2648,7 @@ AM_CONDITIONAL([PTHREAD], [test -n "$ff_pthread"])
 AM_CONDITIONAL([PTSCOTCH], [test "$ff_ptscotch_ok" = yes])
 AM_CONDITIONAL([SCALAPACK], [test "$ff_scalapack_ok" = yes])
 AM_CONDITIONAL([SCOTCH], [test "$ff_scotch_" = yes])
+AM_CONDITIONAL([SCOTCH_CORE], [test "$ff_scotch_core_" = yes])
 AM_CONDITIONAL([SLEPC], [test "$ff_slepc_ok" = yes])
 AM_CONDITIONAL([SLEPCCOMPLEX], [test "$ff_slepccomplex_ok" = yes])
 AM_CONDITIONAL([SUPERLU], [test "$ff_superlu_ok" = yes])
@@ -2610,6 +2697,8 @@ AC_CONFIG_FILES([Makefile
     examples/3d/Makefile
     examples/3dSurf/Makefile
     examples/3dCurve/Makefile
+    examples/freevol_primalmesh/Makefile
+    examples/freevol_dualmesh/Makefile
 ])
 AC_OUTPUT
 
@@ -2735,6 +2824,7 @@ if test "$enable_summary" = yes; then
   AC_MSG_NOTICE([ - IPOPT: $ff_ipopt_])
   AC_MSG_NOTICE([ - LIBSEQ: $ff_libseq_ok])
   AC_MSG_NOTICE([ - METIS: $ff_metis_])
+  AC_MSG_NOTICE([ - METIS_CORE: $ff_metis_core_])
   AC_MSG_NOTICE([ - MKL: $ff_mkl])
   AC_MSG_NOTICE([ - MMG3D: $ff_mmg3d_ok])
   AC_MSG_NOTICE([ - MMG: $ff_mmg_])
@@ -2747,6 +2837,7 @@ if test "$enable_summary" = yes; then
   AC_MSG_NOTICE([ - MUMPS_seq: $ff_mumps_seq_])
   AC_MSG_NOTICE([ - NLOPT: $ff_nlopt_ok])
   AC_MSG_NOTICE([ - PARMETIS: $ff_parmetis_])
+  AC_MSG_NOTICE([ - PARMETIS_CORE: $ff_parmetis_core_])
   AC_MSG_NOTICE([ - PETSC: $ff_petsc_ok])
   AC_MSG_NOTICE([ - PETSCCOMPLEX: $ff_petsccomplex_ok])
   AC_MSG_NOTICE([ - PTHREAD: $ff_pthread_ok])

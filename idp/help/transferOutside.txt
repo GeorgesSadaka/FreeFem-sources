@@ -1,0 +1,41 @@
+transferOutside : the value given by the transfers between distributed fespaces
+(FreeFem++-mpi; Dmesh2, Dmesh3, DmeshS, DmeshL) to a destination interpolation
+point found in no source element (destination mesh going out of the source mesh).
+
+  string old = transferOutside("nearest");   // sets the default, returns the
+  transferOutside(old);                      // previous one ("zero" at start)
+
+  "zero"     the default: the point gives 0, with the warning "N destination
+             dof(s) are not covered by any source fragment and are set to zero",
+             as the sequential interpolate(Vh, Uh, inside = true)
+  "nearest"  the point gives the value of the source function at the closest
+             point of the closest source element over all the processes (the
+             projection of the point on the source domain; ties: the smallest
+             rank, then the smallest element number); no warning (with
+             verbosity > 1 a message gives the number of such points). A dof
+             partially covered (some interpolation points found) gets its
+             missing points the same way. As the sequential evaluation, the
+             elements that give 0 outside a mesh give 0 (2D: no dof on the
+             vertices and edges, P0, P1dc...; 3D, surface, curve: the elements
+             flagged discontinuous, RT03d...).
+  Any other value: an error which lists the accepted values.
+
+  The default is used by Udh2 u2 = u1; and u2 = u1; (no named parameter), and by
+  the other forms when they get no outside=:
+    interpolateD(Udh1, u1[], Udh2, u2[], outside = "nearest");
+    Dtransfer2 P = transferPlan(Udh1, Udh2, outside = "nearest");  // stored in the
+    interpolateD(P, u1[], u2[]);  interpolateMat(P, ...);          // plan, replayed
+    Mat I = interpolateD(Udh1, Udh2, outside = "nearest");          // PETSc
+  The option must be the same on all the processes (collective error otherwise).
+
+  Sequential comparison: on Dmesh3, DmeshS, DmeshL "nearest" gives the sequential
+  Vh v = u (its Find projects a point outside the mesh on the closest boundary
+  element). On Dmesh2 it gives the value at the closest point; the sequential 2D
+  Find of a point outside the mesh ends a walk on the boundary and may give a
+  farther boundary point.
+
+  Cost: the points not found are sent only to the processes whose box of owned
+  source elements may hold the closest element; the plan stores the evaluation
+  coefficients, each replay exchanges one value by point and component.
+
+  Examples: examples/mpi/test_transferOutside.edp, test_transferOutsidePETSc.edp

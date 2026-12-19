@@ -28,6 +28,9 @@ SolidCompression=yes
 ChangesAssociations=yes
 OutputBaseFilename=FreeFEM-VERSION-amd64-win`'SIZEOFPTR
 ChangesEnvironment=yes
+; a 64 bits program: installed in Program Files (not Program Files (x86)), also on Windows ARM (x64 emulation)
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 
 [Dirs]
 Name: "{app}";
@@ -40,7 +43,19 @@ Name: "{app}\examples\3dSurf"; Permissions: everyone-full
 Name: "{app}\examples\3dCurve"; Permissions: everyone-full
 Name: "{app}\examples\examples"; Permissions: everyone-full
 Name: "{app}\examples\eigen"; Permissions: everyone-full
+; FreeVol (finite volumes): examples on the primal mesh and on the dual mesh
+Name: "{app}\examples\freevol_primalmesh"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_advection"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_euler"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_igd"; Permissions: everyone-full
+Name: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_advection"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_euler"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_igd"; Permissions: everyone-full
+Name: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Permissions: everyone-full
 Name: "{app}\idp"; Permissions: everyone-full
+Name: "{app}\idp\help"; Permissions: everyone-full
 IFMPI Name: "{app}\examples\mpi"; Permissions: everyone-full
 IFMPI Name: "{app}\examples\hpddm"; Permissions: everyone-full
 IFMPI Name: "{app}\examples\ffddm"; Permissions: everyone-full
@@ -67,6 +82,8 @@ Source: "src\bin-win32\FreeFem++.exe"; DestDir: "{app}"
 Source: "freefem++.pref"; DestDir: "{app}"
 ifelse(len(MPIPROG),0,; ,)Source: "src\bin-win32\FreeFem++-mpi.exe"; DestDir: "{app}"
 ifelse(len(MPIPROG),0,; ,)Source: "src\mpi\ff-mpirun"; DestDir: "{app}"
+Source: "ffhelp"; DestDir: "{app}"
+Source: "ffhelp.bat"; DestDir: "{app}"
 Source: "src\bin-win32\launchff++.exe"; DestDir: "{app}"
 Source: "src\bin-win32\md2edp.exe"; DestDir: "{app}"
 ;
@@ -88,62 +105,14 @@ Source: "plugin\seq\WHERE_LIBRARY-download"; DestDir: "{app}"
 Source: "plugin\seq\ff-pkg-download"; DestDir: "{app}"
 Source: "plugin\seq\ff-get-dep"; DestDir: "{app}"
 
-; mingwm10.dll is necessary when "-mthreads" is used as a compilation
-; flag.
-;
-;ldd.exe src/bin-win32/FreeFem++.exe  |awk '/mingw64/ {print "cygpath -w ",$3}'|sh|awk '{print "IFMGW64 Source: @" $0 "@ DestDir: @{app}@"}'|sed 's/@/"/g'
-
-
-
-IFMGW32 ; mingw32  ....    FH. I have put all dll in bin-win32 dir ....
-#ifexist "C:\MinGW\bin\mingwm10.dll"
-	IFMGW32 Source: "C:\MinGW\bin\mingwm10.dll"; DestDir: "{app}"
-	; Source: "C:\Cygwin\bin\glut32.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\msys\1.0\bin\freeglut.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\bin\pthreadGC2.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\bin\libgcc_s_dw2-1.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\bin\libstdc++-6.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\bin\libgfortran-*.dll"; DestDir: "{app}"
-	IFMGW32 Source: "C:\MinGW\bin\libquadmath-*.dll"; DestDir: "{app}"
-
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libgcc_s_seh-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libstdc++-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libwinpthread-1.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libgfortran-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libquadmath-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libfreeglut.dll"; DestDir: "{app}"
-	IFMGW64 Source: "C:\msys64\mingw64\bin\libgsl*.dll"; DestDir: "{app}"
-#endif
-#ifexist "D:\MinGW\bin\mingwm10.dll"
-	IFMGW32 Source: "D:\MinGW\bin\mingwm10.dll"; DestDir: "{app}"
-	; Source: "D:\Cygwin\bin\glut32.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\msys\1.0\bin\freeglut.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\bin\pthreadGC2.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\bin\libgcc_s_dw2-1.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\bin\libstdc++-6.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\bin\libgfortran-*.dll"; DestDir: "{app}"
-	IFMGW32 Source: "D:\MinGW\bin\libquadmath-*.dll"; DestDir: "{app}"
-
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libgcc_s_seh-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libstdc++-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libwinpthread-1.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libgfortran-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libquadmath-*.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libfreeglut.dll"; DestDir: "{app}"
-	IFMGW64 Source: "D:\msys64\mingw64\bin\libgsl*.dll"; DestDir: "{app}"
-#endif
-
-IFMGW64 ; mingw64 ....   FH. I have put all dll in bin-win32 dir ....
-
-;; end of mingw ------------
-
-
 ; Does not include FreeFem++-x11 which would need the Cygwin X-Server
 ; Does not include FreeFem++-glx which would need the Cygwin X-Server
 
 ; Examples
 Source: "idp\*.idp"; DestDir: "{app}\idp"
+Source: "idp\help\*.txt"; DestDir: "{app}\idp\help"
 Source: "examples\misc\*.edp"; DestDir: "{app}\examples\misc"
+Source: "examples\misc\torture.msh"; DestDir: "{app}\examples\misc"
 Source: "examples\eigen\*.edp"; DestDir: "{app}\examples\eigen"
 Source: "examples\tutorial\*.edp"; DestDir: "{app}\examples\tutorial"
 Source: "examples\tutorial\aile.msh"; DestDir: "{app}\examples\tutorial"
@@ -161,10 +130,44 @@ Source: "examples\3d\*.edp"; DestDir: "{app}\examples\3d"
 Source: "examples\3d\dodecaedre01.mesh"; DestDir: "{app}\examples\3d"
 Source: "examples\3d\lac-leman-v4.msh"; DestDir: "{app}\examples\3d"
 Source: "examples\3dSurf\*.edp"; DestDir: "{app}\examples\3dSurf"
+Source: "examples\3dSurf\plane.ply"; DestDir: "{app}\examples\3dSurf"
 Source: "examples\3dCurve\*.edp"; DestDir: "{app}\examples\3dCurve"
+; FreeVol (finite volumes): skipifsourcedoesntexist, the folders and files of the examples may change (a pattern
+; without file would stop the compilation of the installer); the data of the cases: *.idp of each folder
+Source: "examples\freevol_primalmesh\freevol_advection\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_advection\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_advection\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_euler\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_euler\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_euler\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_igd\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_igd\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_igd\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_swtopo\*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_primalmesh\freevol_swtopo\*_ddm*.edp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_primalmesh\freevol_swtopo\*.idp"; DestDir: "{app}\examples\freevol_primalmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_advection\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_advection\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_advection\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_advection"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_euler\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_euler\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_euler\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_euler"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_igd\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_igd\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_igd\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_igd"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_swtopo\*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Excludes: "*_ddm*"; Flags: skipifsourcedoesntexist
+IFMPI Source: "examples\freevol_dualmesh\freevol_swtopo\*_ddm*.edp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
+Source: "examples\freevol_dualmesh\freevol_swtopo\*.idp"; DestDir: "{app}\examples\freevol_dualmesh\freevol_swtopo"; Flags: skipifsourcedoesntexist
 IFMPI Source: "examples\mpi\ff*.txt"; DestDir: "{app}\examples\mpi"
 IFMPI Source: "examples\mpi\*.edp"; DestDir: "{app}\examples\mpi"
+IFMPI Source: "examples\mpi\chamonix_surf.meshb"; DestDir: "{app}\examples\mpi"
 IFMPI Source: "examples\hpddm\*.edp"; DestDir: "{app}\examples\hpddm"
+IFMPI Source: "examples\hpddm\DmeshRedistribute.idp"; DestDir: "{app}\examples\hpddm"
+IFMPI Source: "examples\hpddm\circle.msh"; DestDir: "{app}\examples\hpddm"
+IFMPI Source: "examples\hpddm\sphere.msh"; DestDir: "{app}\examples\hpddm"
+IFMPI Source: "examples\hpddm\cube_5tets.cas"; DestDir: "{app}\examples\hpddm"
+IFMPI Source: "examples\ffddm\*.edp"; DestDir: "{app}\examples\ffddm"
+IFMPI Source: "examples\ffddm\Helmholtz_geophysics_rhs_pos.txt"; DestDir: "{app}\examples\ffddm"
 IFMPI Source: "examples\bem\*.edp"; DestDir: "{app}\examples\bem"
 ;Source: "0ldUserReadMe.txt"; DestDir: "{app}\examples\load"
 ;Source: "0ldUserReadMe.txt"; DestDir: "{app}\examples\tutorial"
@@ -175,9 +178,6 @@ IFMPI Source: "examples\bem\*.edp"; DestDir: "{app}\examples\bem"
 ;PETSc
 #if DirExists("FFPETSC")
 IFPETSC Source: "FFPETSC\*"; DestDir: "{app}\ff-petsc"; Flags: recursesubdirs
-#endif
-#if DirExists("D:\a\_temp\msys64\mingw64\ff-petsc\")
-IFPETSC Source: "D:\a\_temp\msys64\mingw64\ff-petsc\*"; DestDir: "{app}\ff-petsc"; Flags: recursesubdirs
 #endif
 
 ; Documentation files may need to be copied from another machine if
@@ -205,8 +205,11 @@ Name: "{group}\Examples\Eigenvalues"; Filename: "{app}\examples\eigen"
 Name: "{group}\Examples\3d"; Filename: "{app}\examples\3d"
 Name: "{group}\Examples\3dSurf"; Filename: "{app}\examples\3dSurf"
 Name: "{group}\Examples\3dCurve"; Filename: "{app}\examples\3dCurve"
+Name: "{group}\Examples\FreeVol"; Filename: "{app}\examples\freevol_primalmesh"
+Name: "{group}\Examples\FreeVol dual"; Filename: "{app}\examples\freevol_dualmesh"
 IFMPI Name: "{group}\Examples\mpi"; Filename: "{app}\examples\mpi"
 IFMPI Name: "{group}\Examples\hpddm"; Filename: "{app}\examples\hpddm"
+IFMPI Name: "{group}\Examples\ffddm"; Filename: "{app}\examples\ffddm"
 IFMPI Name: "{group}\Examples\bem"; Filename: "{app}\examples\bem"
 
 Name: "{group}\Uninstall FreeFem++ VERSION"; Filename: "{uninstallexe}"

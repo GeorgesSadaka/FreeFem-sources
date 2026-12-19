@@ -822,14 +822,16 @@ void GenericMesh<T,B,V>::BuildjElementConteningVertex()
     for(int i=0;i<nv;++i)
 	if (ElementConteningVertex[i]<0)
 	    if(kerr<10) lerr[kerr++]=i;
-    if(kerr)
+    // 2D mesh: a vertex in no triangle is accepted (some tools produce such meshes)
+    const bool orphanok = (Rd::d==2 && RdHat::d==2);
+    if(kerr && (!orphanok || verbosity>1))
       {
-	cerr << " Fatal error: some vertex are not at least in one element  \n       :   " ;
+	cerr << (orphanok ? " Warning: some vertex are not at least in one element  \n       :   " : " Fatal error: some vertex are not at least in one element  \n       :   ") ;
 	for(int i=0;i<kerr;++i)
 	    cerr << " " << lerr[i];
 	cerr << endl;
       }
-    ffassert(kerr==0);//  Sure Error.
+    ffassert(kerr==0 || orphanok);//  Sure Error.
 
 }
     template<typename T,typename B,typename V>
@@ -1836,8 +1838,14 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 		for(int j=0;j<m;)
 		  {
 		      int i0=j++,i1=j++;
-		      if(keys[i1]<keys[i0]) swap( keys[i0],keys[i1]);
-                      if(keys[i0]< keys[i1] ) // not equal ... Add nov. 2014
+		      // every link must increase strictly, including where periodic faces meet
+		      for (int i = i0; i <= i1; ++i)
+		        while (auto parent = equi.find(keys[i])) {
+		          ffassert(keys[i] < parent->v);
+		          keys[i] = parent->v;
+		        }
+		      if(keys[i1]<keys[i0]) swap(keys[i0],keys[i1]);
+		      if(keys[i0]<keys[i1])
 		        equi.add(keys[i0],keys[i1]);
 		  }
 
@@ -1927,7 +1935,7 @@ DataFENodeDF GenericMesh<T,B,V>::BuildDFNumbering(int ndfon[NbTypeItemElement],i
 	      }
 	  }
       }
-       if(verbosity)
+       if(verbosity > ((Rd::d==2 && RdHat::d==2) ? 2 : 0))    // 2D mesh: no message at verbosity 1 and 2
 	 {   cout << "  -- Build Nodes/DF on mesh :   n.v. " << nv <<  ", n. elmt. " << nt << ", n b. elmt. " <<nbe << endl;
 	     cout << "     nb of Nodes " << nbNodes << "    nb of DoF   " << NbOfDF <<"  DFon="
 	          << ndfon[0]<<ndfon[1]<<ndfon[2]<<ndfon[3]<<endl ;

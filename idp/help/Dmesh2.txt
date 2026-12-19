@@ -1,0 +1,156 @@
+Dmesh2 : the distributed 2D mesh (FreeFem++-mpi), built from a mesh by
+distribute, with partitioning and overlap done in the kernel. Dmesh is the
+same type (as mesh / mesh2). The same tools as Dmesh3, DmeshS, DmeshL: see
+also help("distribute").
+
+  Definition:
+    mesh Th = square(40, 40);
+    Dmesh2 DTh = distribute(Th, overlap=1, partmethod="metis", ...);
+    DTh = distribute(Th2);     // new mesh: the fespaces on DTh follow
+
+  Named parameters of distribute:
+    overlap=     number of layers of overlap (default 1; 0 is possible)
+    partmethod=  "metis" (default), "scotch" or "parmetis"
+    partition=   the user partition (int[int], one rank per triangle)
+    comm=        the communicator (default mpiCommWorld)
+    scatter=     true: the mesh is only needed on rank 0 of comm
+    keepGlobal=  true: keep the global mesh (needed by Udh.loc2glob)
+    partworkers= number of processes used by parmetis
+
+  Members of the distributed mesh:
+    DTh.local       the local mesh (with overlap); a Dmesh2 is also cast to
+                    it: mesh ThL = DTh.local; savemesh(DTh.local, "f.msh");
+    DTh.cover       the cover mesh
+    DTh.bordermesh  the border mesh
+    DTh[k], DTh(i), DTh.be(k), DTh(x,y[,z]), DTh.nt, DTh.nv, DTh.nbe,
+    DTh.measure, DTh.bordermeasure, DTh.hmin, DTh.hmax, DTh.nbnomanifold,
+    DTh.area (Dmesh2): those of the local mesh of this process, overlap
+                    included (as with mesh ThL = DTh.local), no communication
+    DTh.ntglobal, DTh.nvglobal, DTh.nbeglobal, DTh.measureglobal,
+    DTh.bordermeasureglobal, DTh.hminglobal, DTh.hmaxglobal, DTh.areaglobal
+                    (Dmesh2): the values of the global mesh, each element,
+                    vertex, border element counted once (the cut edges -111111
+                    are not border elements); collective, as Udh.ndofglobal
+    DTh.owned       1 on the triangles of this process, 0 on the overlap
+  The edges cut by the distribution have the label -111111 in the local mesh
+  (the interfaces between the processes, as in macro_ddm.idp; an edge of the
+  mesh keeps its label, internal boundaries included).
+
+  Distributed finite element space:
+    fespace Udh(DTh, P1);           // also P2, [P2, P2, P1], Udh<complex>,
+                                    // periodic=[[1, x], [3, x]] (see below)
+    Udh u = f;                      // formula: on the local mesh
+    Udh u = ug;                     // ug a function of the global mesh
+    int2d(DTh)(u), int1d(DTh, 1, 2)(u)    // global values (partition of
+                                    // unity and sum over the processes)
+    varf vPb(u, v) = int2d(DTh)(...) + on(1, u = 0);
+    Mat A = vPb(Udh, Udh);  real[int] rhs = vPb(0, Udh);   // load "PETSc"
+    set(A, sparams = "-ksp_type cg -pc_type asm");  u[] = A^-1 * rhs;
+    solve P(u, v, sparams = "...") = int2d(DTh)(...) + on(...);
+    problem P(u, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = ...;
+  matrix A = vPb(Udh, Udh): the local matrix of this process, assembled on its
+  local mesh (with the overlap, the same as on the mesh DTh.local), no
+  exchange; for a distributed matrix: Mat A = vPb(Udh, Udh), or
+  Mat A(Udh.ndof, Udh.intersection, D); A = vPb(Udh, Udh);   (D: e.g.
+  DTh.ownedvertices for P1, kept alive as long as A), or Mat A(Udh, owned=true)
+  (the same boolean partition of unity built from DTh.owned and
+  DTh.ownedvertices: P0, P1, [P0,P0,P0], periodic P1, ...).
+  solve/problem on a distributed fespace: solver = petsc (the default, may be
+  omitted), configured by sparams = and the command line (eps=, nbiter=,
+  dimKrylov= are shortcuts of -ksp_rtol, -ksp_max_it, -ksp_gmres_restart);
+  solver = LU, CG, GMRES, UMFPACK, sparsesolver, ... is an error which gives
+  the equivalent, e.g. sparams = "-ksp_type preonly -pc_type lu" for LU.
+
+  Members of Udh: Udh.ndof (local), Udh.D (partition of unity), Udh.Th,
+    Udh.intersection, Udh.loc2glob (keepGlobal=true), Udh.numbering,
+    Udh.ndofglobal, Udh.checkPoU (collective ones: on all the processes);
+    Udh.nt, Udh.ndofK, Udh(k, i): the dof of the local dof i of the element
+    k of the local mesh (as Vh(k, i) on a mesh).
+  matrix I = interpolate(Udh1, Udh2, op=...): the local interpolation matrix
+    between the spaces on the local meshes of this process (as on 2 meshes),
+    no exchange; between two Dmesh: Mat I = interpolateD(Udh1, Udh2) (below).
+
+  Evaluation of a distributed FE function (on the local mesh of the rank):
+    a = T;  Wh1 b = u1;  T = a;   a component of a vector FE function
+                         ([u1, u2, p, T] of Wh): as the formula a = 1.*T
+                         (on another Dmesh: the transfer of this component)
+    real v = a(0.3, 0.5);  T(0.3, 0.5)   evaluated on DTh.local of this rank,
+                         as a sequential FE function: a point outside the
+                         local mesh gives the value of the closest element
+                         (as in sequential); a profile on a line: weight by
+                         DTh.owned (or Udh.D) and sum with mpiAllReduce
+    real v = a;  cout << a;   refused (arbitrary current point)
+  Function on a previous mesh of its Dmesh (DTh = distribute(...), also
+  distribute(ThNew, pieces=true), since its last assignment): in a collective
+  operation on this Dmesh (int2d(DTh), varf -> Mat or rhs, convect in a varf,
+  formula Wh1 f = 2*c), it is transferred first, as c = c, then the operation
+  is done (the same functions on all the processes); a function of another
+  Dmesh is still refused. Elsewhere (u(x,y), u[]) it stays on its old mesh:
+  c = c to transfer it.
+
+  Transfer between two distributed 2D meshes (other partition, other mesh):
+    Udh2 u2 = u1;   or   u2 = u1;   [a2, b2] = [a1, b1];
+    Dtransfer2 P = transferPlan(Udh1, Udh2);  interpolateD(P, u1[], u2[]);
+    Mat I = interpolateD(Udh1, Udh2);   // the interpolation matrix (PETSc):
+                                        // u2[] = I * u1[], see help("interpolateD")
+  Destination points outside the source: 0 (default) or, with outside = "nearest"
+  (transferPlan, interpolateD, Mat) or transferOutside("nearest") (u2 = u1), the
+  value at the closest point of the source; see help("transferOutside")
+  To the global mesh (keepGlobal=true): with Udh.loc2glob and Udh.D,
+    acc[l2g[i]] += D[i] * u[][i], then mpiAllReduce(acc, ug[], ...).
+
+  Periodic fespace: fespace Udh(DTh, P1, periodic=[[1, x], [3, x]]); the
+  two periodic sides of a local mesh must be in this local mesh (one
+  process, or a partition= which cuts the periodic boundaries, e.g. in
+  strips), and Udh.loc2glob is not available.
+
+  Plot (as the plots of local meshes in parallel):
+    plot(u), plot(DTh)         the usual plot: the local mesh of process 0
+    plot(u, global=true) or comm=mpiCommWorld: the global plot (the owned
+                               triangles of all the processes); the
+                               interfaces: label -111111, not drawn with
+                               ddmborder=0 (or cmm="... | ddmborder=0")
+    plot([u1, u2], global=true), plot(DTh, byrank=1), plot(u, rank=r)
+
+  Not available on a Dmesh2: arrays of FE functions (Udh[int] u(n)),
+  DTh2 = DTh1 (copy of a variable), an exact partition of unity for RT0
+  with overlap >= 1 (as on Dmesh3).
+  Adaptation of a distributed mesh in one call (no global mesh; the same
+  overlap; owned= and comm= are taken from DTh):
+    DTh = adaptmeshddm(DTh, u, err=0.01, ...);      // Dmesh2, DmeshL
+    DTh = parmmgs(DTh, u, err=0.01, ...);           // DmeshS
+    DTh = parmmg3d(DTh, u, err=0.05, ...);          // Dmesh3
+  adaptmeshddm on a Dmesh2 or a DmeshL also accepts owned= (it replaces
+  DTh.owned: P0, one value per element, or P1, one per vertex, e.g. A.D of
+  Mat A(Wh1) with fespace Wh1(DTh, P1); the same check as for a mesh that
+  the owned elements cover the domain once: Wh1.D, smooth, is refused; the
+  overlap is rebuilt from these owned elements) and comm= (it must be the
+  communicator of DTh); with nomeshgeneration=1 only the metric arrays are
+  set and DTh is returned unchanged:
+    adaptmeshddm(DTh, T, metric=[m11[], m12[], m22[]], nomeshgeneration=1,
+                 err=0.01, owned=Aex.D, comm=mpiCommWorld);
+    DTh = adaptmeshddm(DTh, metric=[m11[], m12[], m22[]], owned=Aex.D);
+  the local mesh of each process adapted (its own elements), the overlap
+  built by the neighbours (as distribute(..., pieces=true)).
+  A periodic DTh (distribute(..., periodic=)) gives a periodic DTh, the 2
+  sides of a periodic border on any processes; adaptmeshddm: the same
+  periodic= as distribute (DmeshL: none, the ends are fixed points);
+  parmmgs, parmmg3d: the labels of DTh by default (the periodic sides of
+  a DmeshS, a Dmesh3: translations of each other):
+    Dmesh2 DTh = distribute(Th, overlap=1, periodic=[[2,y],[4,y]]);
+    DTh = adaptmeshddm(DTh, u, err=0.01, periodic=[[2,y],[4,y]]); The FE functions
+  on DTh are transferred (interpolation) at their next use in a collective
+  operation, or by u = u; for a conservative transfer keep the old mesh:
+    Dmesh2 ThOld = DTh;   // the same distributed mesh: DTh = ... does not change it
+    DTh = adaptmeshddm(DTh, u, ...);
+    remapP0ddmBuild(ThOld, DTh, R); remapP0ddmApply(R, u[], uNew); ...
+  The same in two steps: adaptmeshddm on the local mesh with owned=, then
+  distribute(..., pieces=true):
+    mesh ThL = DTh.local;     // its cut edges: label -111111, the interfaces
+    real[int] own = DTh.owned;
+    mesh ThNew = adaptmeshddm(ThL, u, err=0.01, owned=own);
+    DTh = distribute(ThNew, overlap=2, pieces=true);
+
+  Examples: examples/mpi/distributedmesh2.edp, test_distribute2d.edp,
+  test_distributedSolver2d.edp, test_interpolationDMeshes2d.edp,
+  test_periodicDistributed2d.edp, test_plotDistributed2d.edp, test_interpolateMatD.edp

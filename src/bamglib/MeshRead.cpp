@@ -155,20 +155,6 @@ namespace bamg {
           t = Triangle(this, i1 - 1, i2 - 1, i3 - 1);
           t.color = iref;
         }
-        // verif
-        {
-          int err = 0;
-          for (int i = 0; i < nbv; ++i) {
-            if (ordre[i] == nullptr) {
-              cerr << " Err mesh vertices " << i + 1 << " is not in a  triangle " << endl;
-              err++;
-            }
-          }
-          if (err) {
-            cerr << " Fatal error read mesh  some vertices are in no traingle " << err << endl;
-            MeshError(6666);
-          }
-        }
         // endtria=nbt;
       } else if (!strcmp(fieldname, "Quadrilaterals")) {
 
@@ -187,6 +173,10 @@ namespace bamg {
           Triangle& t1 = triangles[nbt++];
           Triangle& t2 = triangles[nbt++];
           f_in >> i1 >> i2 >> i3 >> i4 >> iref;
+          ordre[i1 - 1]++;
+          ordre[i2 - 1]++;
+          ordre[i3 - 1]++;
+          ordre[i4 - 1]++;
           t1 = Triangle(this, i1 - 1, i2 - 1, i3 - 1);
           t1.color = iref;
           t2 = Triangle(this, i3 - 1, i4 - 1, i1 - 1);
@@ -347,6 +337,20 @@ namespace bamg {
       }
       showfield = field;    // just to show one time
     }
+    // verif: after all the fields, because a vertex can be only in quadrilaterals
+    if (vertices && ordre && nbt) {
+      int err = 0;
+      for (int i = 0; i < nbv; ++i) {
+        if (ordre[i] == nullptr) {
+          cerr << " Err mesh vertices " << i + 1 << " is not in a  triangle " << endl;
+          err++;
+        }
+      }
+      if (err) {
+        cerr << " Fatal error read mesh  some vertices are in no traingle " << err << endl;
+        MeshError(6666);
+      }
+    }
 
     if (ifgeom == 0) {
       if (verbosity)
@@ -430,15 +434,15 @@ namespace bamg {
     }
 
     for (i = 0; i < nbt; i++) {
-      long i;
-      f_in >> i;
-      triangles[i].color = i;
+      long c;    // not `i': it was hiding the loop index
+      f_in >> c;
+      triangles[i].color = c;
     }
 
     for (i = 0; i < nbv; i++) {
-      long i;
-      f_in >> i;
-      vertices[i].ReferenceNumber = i;
+      long c;
+      f_in >> c;
+      vertices[i].ReferenceNumber = c;
     }
   }
 
@@ -774,12 +778,12 @@ namespace bamg {
     // int type_file=0;
 
     int lll = strlen(filename);
-    int am_fmt = !strcmp(filename + lll - 7, ".am_fmt");
-    int amdba = !strcmp(filename + lll - 6, ".amdba");
-    int am = !strcmp(filename + lll - 3, ".am");
-    int nopo = !strcmp(filename + lll - 5, ".nopo");
-    int msh = !strcmp(filename + lll - 4, ".msh");
-    int ftq = !strcmp(filename + lll - 4, ".ftq");
+    int am_fmt = (lll >= 7 && !strcmp(filename + lll - 7, ".am_fmt"));
+    int amdba = (lll >= 6 && !strcmp(filename + lll - 6, ".amdba"));
+    int am = (lll >= 3 && !strcmp(filename + lll - 3, ".am"));
+    int nopo = (lll >= 5 && !strcmp(filename + lll - 5, ".nopo"));
+    int msh = (lll >= 4 && !strcmp(filename + lll - 4, ".msh"));
+    int ftq = (lll >= 4 && !strcmp(filename + lll - 4, ".ftq"));
 
     // cout << " Lecture type  :" << filename + lll - 7 <<":" <<am_fmt<<  endl;
 

@@ -222,7 +222,7 @@ namespace bamg {
       //    1 for computing the length l
       //    2 for find the vertex
       int iii;
-      Vertex *v0 = pvA, *v1;
+      Vertex *v0 = pvA, *v1 = nullptr;    // v1 is not set by the loop when A and B are on the same background edge
       Edge *neee, *eee;
       Real8 lg = 0;    // length of the curve
       Real8 te0;
@@ -537,10 +537,13 @@ namespace bamg {
             kedge[3 * ii + jj] = ks;
           Vertex &A = vertices[ks];
           Real8 aa = 0, bb = 0, cc = 0, dd = 0;
+          // tolerance for the round-off: A is on (or very close to) the edge v0,v1, so one of
+          // the 3 areas is zero up to the rounding errors and can be slightly negative
+          const Real8 tolerance = -1.e-10 * Norme2_2(v1.r - v0.r);
           if ((dd = Area2(v0.r, v1.r, A.r)) >= 0) {    // warning PB roundoff error
-            if (t.link && ((aa = Area2(A.r, t[1].r, t[2].r)) < 0.0 ||
-                           (bb = Area2(t[0].r, A.r, t[2].r)) < 0.0 ||
-                           (cc = Area2(t[0].r, t[1].r, A.r)) < 0.0))
+            if (t.link && ((aa = Area2(A.r, t[1].r, t[2].r)) < tolerance ||
+                           (bb = Area2(t[0].r, A.r, t[2].r)) < tolerance ||
+                           (cc = Area2(t[0].r, t[1].r, A.r)) < tolerance))
               ferr++, cerr << " Error : " << ke + nbvold << " not in triangle " << i
                            << " In=" << !!t.link << " " << aa << " " << bb << " " << cc << " " << dd
                            << endl;
@@ -548,9 +551,9 @@ namespace bamg {
           }
 
           else {
-            if (tt.link && ((aa = Area2(A.r, tt[1].r, tt[2].r)) < 0 ||
-                            (bb = Area2(tt[0].r, A.r, tt[2].r)) < 0 ||
-                            (cc = Area2(tt[0].r, tt[1].r, A.r)) < 0))
+            if (tt.link && ((aa = Area2(A.r, tt[1].r, tt[2].r)) < tolerance ||
+                            (bb = Area2(tt[0].r, A.r, tt[2].r)) < tolerance ||
+                            (cc = Area2(tt[0].r, tt[1].r, A.r)) < tolerance))
               ferr++, cerr << " Warning : " << ke + nbvold << " not in triangle " << ii
                            << " In=" << !!tt.link << " " << aa << " " << bb << " " << cc << " "
                            << dd << endl;

@@ -2,7 +2,6 @@
 <!--
 ## [Version number]
 ### Added
-
 -
 
 ### Changed
@@ -21,6 +20,98 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+### Added
+- `Dmesh2` (alias `Dmesh`), the distributed 2D mesh, with the tools of `Dmesh3`, `DmeshS` and `DmeshL`: `distribute(Th, overlap=, partmethod=, partition=, comm=, scatter=, keepGlobal=)`, distributed fespaces (scalar, vector, complex, periodic), `int2d(DTh)` / `int1d(DTh)`, `Mat A = varf(Udh, Udh)`, `solve` / `problem` with PETSc, transfer between distributed meshes (`u2 = u1`, `Dtransfer2`, `transferPlan`, `interpolateD`), global plots; see `help("Dmesh2")` and `examples/mpi/distributedmesh2.edp`, `test_*2d.edp`
+- the edges cut by `distribute` in the local mesh of a distributed mesh (`Dmesh2`, `Dmesh3`, `DmeshS`, `DmeshL`) have the label -111111 (it was 10): the label of the interfaces between the processes of `macro_ddm.idp`, `adaptmeshddm`, `parmmg3d`, `parmmgs` and of the plots with `ddmborder=0`, also for `distribute(..., pieces=true)`; `DTh.local` is given as it is to `adaptmeshddm(..., owned=DTh.owned)`
+- option `outside =` of the transfers between distributed fespaces (`Dmesh2`, `Dmesh3`, `DmeshS`, `DmeshL`), for the destination points found in no source element: `"zero"` (the default, the previous behaviour: 0 with a warning) or `"nearest"` (the value at the closest point of the closest source element over all the processes, as the sequential `Vh v = u` on 3D, surface and curve meshes); named parameter of `transferPlan(Uh, Vh, outside=)` (stored in the plan: `interpolateD(P, u[], v[])` and `interpolateMat` replay it), `interpolateD(Uh, u[], Vh, v[], outside=)` and `Mat P = interpolateD(Uh, Vh, outside=)` (PETSc); `transferOutside("zero" | "nearest")` sets the default (used by `v = u`) and returns the previous one; see `help("transferOutside")`
+
+### Changed
+- the 2D mesh (`mesh`) is now built on the generic kernel (`GenericMesh`), like `mesh3`, `meshS` and `meshL`: same language, same numbering of vertices, triangles, boundary edges and degrees of freedom, same results; the old 2D kernel (classes `Mesh`, `FESpace`, `TypeOfFE` of `fem.hpp` / `FESpace.hpp`) is removed, so a plugin written on it must be ported to `Mesh2`, `FESpace2`, `GTypeOfFE<Mesh2>` (`AddNewFE("name", &element)`)
+- `mesh2`, `meshdual2` and `readmesh2` are aliases of `mesh`, `meshdual` and `readmesh`
+- `solve` / `problem` on a distributed fespace (`Dmesh2`, `Dmesh3`, `DmeshS`, `DmeshL`): the solver is `solver = petsc` (new solver name, the default: `solver =` may be omitted), configured by `sparams = "..."` and the command line (`eps=`, `nbiter=`, `dimKrylov=` remain shortcuts of `-ksp_rtol`, `-ksp_max_it`, `-ksp_gmres_restart`); the old values (`solver = LU`, `CG`, `GMRES`, `UMFPACK`, `sparsesolver`, `Cholesky`, `Crout`, `"CHOLMOD"`, `"MUMPS"`, ...) are no longer translated but refused with a collective error giving the equivalent (e.g. `solver = petsc, sparams = "-ksp_type preonly -pc_type lu"` for `LU`, `-pc_type cholesky` for the symmetric ones, `-ksp_type cg` / `gmres`); `solver = petsc` keeps `sym = 1`; on a sequential fespace or matrix `solver = petsc` is an error and the other solvers are unchanged
+- version 4.18
+
+### Removed
+- the old 2D kernel: classes `Fem2D::Mesh`, `FESpace`, `TypeOfFE`, `FElement` (`fem.hpp`, `FESpace.hpp`), the
+  language types `pmesh`, `pfes` / `v_fes`, `pfer` / `pfec`, and the files `FESpace.cpp`, `Element_RT.cpp`,
+  `Element_P2h.cpp`, `mortar.cpp`, `glutdraw.cpp`, `glumesh2D.cpp`. Scripts are not affected (`mesh` is the new
+  2D mesh); plugins (including external ones) written on the old classes no longer compile and must be ported.
+  Migration note for plugin authors:
+
+  | old (2D) | new (2D) |
+  |---|---|
+  | `Fem2D::Mesh`, `Mesh::Triangle`, `Mesh::Vertex`, `BoundaryEdge` | `Fem2D::Mesh2`, `Mesh2::Element` (`Triangle2`), `Vertex2`, `BoundaryEdge2` (generic interface, as `Mesh3` / `MeshS` / `MeshL`: `Th.nv`, `Th.nt`, `Th.nbe`, `Th[k]`, `Th(k, i)`, `Th(K[i])`, `Th.be(e)`, `Th.ElementAdj`, `K.mesure()`) |
+  | `FESpace`, `TypeOfFE`, `FElement` | `FESpace2` (`GFESpace<Mesh2>`), `TypeOfFE2d` (`GTypeOfFE<Mesh2>`), `FElement2` |
+  | `pmesh` | `pmesh2` (`const Mesh2 *`) |
+  | `pfes`, `v_fes` | `pfes2d`, `v_fes2d` |
+  | `pfer`, `pfec` | `pf2r`, `pf2c` |
+  | 2D element registered with the old `TypeOfFE` | `static AddNewFE Reg("P3", &elt2d);` with `elt2d` a `TypeOfFE2d`; the 3D / surface / curve versions are bound to the 2D name: `AddNewFE3("P33d", &elt3d, "P3")` (also `AddNewFES`, `AddNewFEL`) |
+
+  The plugins of `plugin/seq` and `plugin/mpi` (e.g. `Element_P3.cpp`, `Element_PkEdge.cpp`, `splitmesh3.cpp`,
+  `mshmet.cpp`) are ported and can be used as examples.
+
+### Fixed
+- bamg: the reference numbers of the vertices on geometry vertices are initialised (`buildmesh` from a geometry file, `adaptmesh`)
+- 2D mesh tools: `gluemesh` with `eps=0` keeps the boundary labels and `eps=` is read as a real (output of
+  `tutorial/glumesh.edp` changed); `splitmesh` no longer loses 2 triangles next to a clockwise hole; `trunc(labels=,
+  region=)` are applied; `change(rmInternalEdges=false)` keeps the internal edges; `SameMesh` no longer asserts;
+  `binside=` of `intalledges` works; `ClosePoints` returns the nearest vertex (the old one was approximate)
+- 2D finite elements: sign of `dx`, `dy` of `P1edge` … `P5edge`; second derivatives of `P1dc1`, `P1dcnc` (were
+  `dy`), `P2pnc`, `P3nc`, `P3pnc` (were 0); no NaN in the second derivatives of `HCT`; second derivatives of `RT1`,
+  `RT2`, `BDM2`, `PkEdgedc`, `P1bnc` computed (were `ffassert(0)`)
+- 2D: label of the edge (not the region) in the linear form `intalledges` (B2); `interpolate` from a 2D fespace to a
+  curve or surface out of the plane z=0 (B7); `vtkload*(…, fields=)` on binary files (B38); `gmshload*` on MSH 4
+  files ends with a message (B54); `plot`: `aspectratio=` in file outputs (B73), `varrow=` no longer changes the
+  number of isovalues (B74), heap overflows with empty `viso=`/`varrow=`, `nbiso=0`, `nbarrow=0` (B75)
+
+### Added
+- FreeVol, finite volumes in the kernel (no load): `fvscheme`, `fluxupdate`, `resetfvscheme` on the primal mesh
+  (cell centered, P0) and on the dual mesh (vertex centered, `eq="...dm"`), order 1 and 2 with limiters, periodic
+  boundary conditions, on `meshL`, `mesh`, `mesh3` and `meshS`, sequential and parallel (PETSc).
+  Models (plugins `FreeVol_*`): advection, Euler (with or without viscosity), isentropic gas dynamics (igd),
+  shallow water with topography (swtopo), BBM.
+  Examples in `examples/freevol_primalmesh` and `examples/freevol_dualmesh` (advection, euler, igd, swtopo)
+- dual meshes: types `meshdual`, `meshdualL`, `meshdual3`, `meshdualS`, `builddualmesh`, `dualmeshcvarea` and the
+  member `Thstar.cvarea` (the measures of the control volumes), `dualtoP0`, `dualfromP0`, plot of a dual mesh
+- `barycentermesh(Th)` (the mesh of the barycenters of the elements, to couple P0 finite volumes with P1 finite
+  elements) and `splitpbface(Th)` (no tetrahedron with 2 faces on the border)
+- conservative transfer of P0 and P1 functions between two meshes after an adaptation: `remapP0`, `remapP1`,
+  `remapP1FE` (and `...Build`, `...Apply`, `...Free`), and in parallel `remapP0ddm`, `remapP1ddm`
+- mesh adaptation to a solution:
+  - `adaptmesh` on a `meshL` (1d)
+  - plugin `adaptmesh_ddm`: `adaptmeshddm`, the parallel adaptation of a distributed 2d mesh, with `interpP1ddm`,
+    `interpP2ddm`
+  - `mshmet`, `mmg3d`, `mmgs` with solutions, and the remeshing of periodic meshes (`periodic=`), also surfaces
+  - plugin `parmmg`: `parmmg3d` with `owned=`, and `parmmgs`, the parallel adaptation of a distributed surface mesh
+- `help(function)`, `help("keyword")` and the shell command `ffhelp`: the help of a function or a keyword, its
+  signatures and named parameters, the members of a type (texts in `idp/help`)
+- debug console: `pause()` or Ctrl-C during a run opens a console (`vars`, `keys`, a variable or an expression,
+  `resume`, `kill`), also in parallel, where Ctrl-C is relayed by `ff-mpirun`; see `help(pause)`
+- `ffglut` and `ffmedit`: the same keys in both, a help of the keys, 2d cut of a 3d or surface mesh with the graph
+  of the functions along the cut line, iso lines of P0 functions, plots of dual meshes, parallel plots (`comm=`)
+- `savemesh` and `readmesh` of a 2d mesh in the binary format `.meshb`
+- CI: packages of the develop branch (`.deb`, Windows installer) in the pre-release `develop-latest`; the external
+  packages of PETSc are downloaded (and cached) before its build
+
+### Changed
+- `adaptmesh`: the maximal number of vertices is computed from the metric, the parameter `nbvx=` is no longer used
+- `ff-mpirun` on Linux: the libraries of the MPI of `mpirun` are first in `LD_LIBRARY_PATH`
+- the tests of the examples which need UMFPACK, mmg, tetgen, PETSc or ParMmg run only when these are built
+
+### Deprecated
+-
+
+### Removed
+- plugin `MatD-VFP0`
+
+### Fixed
+- Ctrl-C during a call to mmg, ParMmg, mshmet or yams ended FreeFEM (these libraries install their own handler)
+- `ff-mpirun`: PETSc could not be loaded when another MPI with the same library name was in `LD_LIBRARY_PATH`
+  (Intel oneAPI: undefined symbol `MPIX_...`)
+- `ffglut`: holes in the 2d cut of a dual mesh
+- Windows installer: a missing folder of examples no longer stops its build
 
 ## [4.17]
 

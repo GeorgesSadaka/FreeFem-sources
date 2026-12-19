@@ -22,10 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [22.04, 24.04]
+        version: [22.04, 24.04, 26.04]
         cfg:
-        - {opts: --enable-debug}
-        - {opts: --enable-optim --enable-generic}
+          - {opts: --enable-debug}
+          - {opts: --enable-optim --enable-generic}
 
     name: Ubuntu ${{ matrix.version }} with ${{ matrix.cfg.opts }} - ${{ github.workflow }}
     runs-on: ubuntu-${{ matrix.version }}
@@ -35,6 +35,9 @@ jobs:
 
       - name: Install
         run: |
+          # the Microsoft package repository of the runner image is not needed and sometimes refused (403):
+          # it would make the update fail
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt update
           sudo apt install autoconf gcc g++ gfortran m4 patch git liblapack-dev flex bison
 
@@ -58,10 +61,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [14, 15, 26]
+        version: [15, 26]
         cfg:
-        - {opts: --enable-debug}
-        - {opts: --enable-optim --enable-generic}
+          - {opts: --enable-debug}
+          - {opts: --enable-optim --enable-generic}
 
     name: macOS ${{ matrix.version }} with ${{ matrix.cfg.opts }} - ${{ github.workflow }}
     runs-on: macos-${{ matrix.version }}
@@ -97,7 +100,8 @@ jobs:
       fail-fast: false
       matrix:
         cfg:
-        - {opts: --enable-optim --enable-generic}
+          - {opts: --enable-debug}
+          - {opts: --enable-optim --enable-generic}
 
     name: Windows Server 2025 with ${{ matrix.cfg.opts }} - ${{ github.workflow }}
     runs-on: windows-2025
@@ -109,11 +113,13 @@ jobs:
     steps:
       - uses: msys2/setup-msys2@v2
         with:
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc-fortran
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-autotools
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-lapack
             make
             m4
             patch
@@ -121,7 +127,6 @@ jobs:
             flex
             bison
             unzip
-            mingw-w64-x86_64-lapack
 
       - uses: actions/checkout@v6
 

@@ -79,6 +79,7 @@ namespace ffapi {
 
     void (*mpi_init)(int &argc, char **& argv);
     void (*mpi_finalize)();
+    void (*mpi_bcast_line)(std::string &line, bool &ok);
 
     // Permanent server control
     // ------------------------

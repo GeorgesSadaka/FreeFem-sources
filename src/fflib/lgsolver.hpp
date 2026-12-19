@@ -613,7 +613,7 @@ const int NB_NAME_PARM_MAT =  24 +6+4  ;
     {  "clusteringdirections",&typeid(string*)}, \
     {  "adaptiveclustering",&typeid(bool)}, \
     {  "hluinplace",&typeid(bool)}, \
-    {  "qforder",&typeid(long)}
+    {  "renumbering",&typeid(KN<long>*)}
 
 const int NB_NAME_PARM_HMAT = 11;
 

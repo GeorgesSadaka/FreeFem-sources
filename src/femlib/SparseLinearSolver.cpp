@@ -56,6 +56,8 @@ void Data_Sparse_Solver::Init_sym_positive_var(int syma)
         if( solver == "CG") {sym = 1;positive=true;}
         if( solver == "SPARSESOLVERSYM") {sym=1;}
         if( solver == "CHOLMOD") {sym=1;}
+        // solver = petsc (distributed fespace): sym = 1 or 2 given by the user is kept
+        if( solver == "PETSC" && syma > 0) {sym = syma;}
     }
 }
 
@@ -84,6 +86,11 @@ template<class Z,class K>
 
     string sn = ds.solver;
     std::transform(sn.begin(), sn.end(), sn.begin(), static_cast<int(*)(int)>(std::toupper));
+    // solver = petsc is the solver of the distributed fespaces only (solved by the PETSc plugin)
+    if (sn == "PETSC")
+        ExecError("solver = petsc is only for solve/problem on a distributed fespace (Dmesh2, Dmesh3, DmeshS, DmeshL);\n"
+                  "  on a sequential fespace or matrix use solver = LU, CG, GMRES, UMFPACK, sparsesolver, ...,\n"
+                  "  or a PETSc Mat (load \"PETSc\") with set(A, sparams = \"...\")");
 
     int typesolve = (sym ? VM::TS_sym: VM::TS_unsym ) + (pos ? VM::TS_def_positif : VM::TS_not_def_positif );
     auto i=  ffsolver.find(sn);
@@ -204,3 +211,10 @@ template void SetSolver(Stack stack,bool VF,VirtualMatrix<int,C> & A, const     
 
 template void DefSolver(Stack stack, VirtualMatrix<int,R>  & A,const Data_Sparse_Solver & ds);
 template void DefSolver(Stack stack, VirtualMatrix<int,C> & A,const  Data_Sparse_Solver & ds);
+
+ostream * ListSolvers(ostream  *f)
+{
+    TheFFSolver<int,R>::list(*f);
+    TheFFSolver<int,Complex>::list(*f);
+    return f;
+}

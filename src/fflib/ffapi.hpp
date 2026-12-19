@@ -102,6 +102,9 @@ namespace ffapi{
 
   extern void (*mpi_init)(int &argc, char **& argv);
   extern void (*mpi_finalize)();
+  /// the line read by the process 0 (and whether it was read: ok) sent to all the processes (MPI_Bcast on
+  /// MPI_COMM_WORLD; nothing without MPI): the console of pause() reads the keyboard on the process 0 only
+  extern void (*mpi_bcast_line)(std::string &line, bool &ok);
 
   // Permanent server control
   // ------------------------

@@ -1,0 +1,127 @@
+// Euler equations of gas dynamics in 2D by finite volumes (P0 on Th), without viscosity, parallel on a native
+//   distributed mesh (Dmesh2) with the distributed adaptation of the mesh, no global mesh during the computation:
+//   the parallel version of freevol_euler2d_adapt.edp
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+// cases (macro case, the data in freevol_euler_cases_2D.idp): 2DForwardStep (the default), the Mach 3 forward-facing
+//   step (Woodward and Colella 1984) on [0,3]x[0,1], Tf = 4; 2DRiemann, a 2D Riemann problem (4 states) on the unit
+//   square, Tf = 0.3; 2DDoubleMach, the double Mach reflection on [0,4]x[0,1] (time dependent Dirichlet data), Tf =
+//   0.2; 2DRarefactionVacuum, a 1D rarefaction wave with vanishing density and temperature, Tf = 0.12
+//   the numerical flux: HLLC for all the cases (nfl of the case)
+// distribution: Dmesh2 Th = distribute(ThG, overlap=order) (ThG: the mesh of the case); the unknowns fespace
+//   PhK(Th, [P0,P0,P0,P0]) given directly to fvscheme and fluxupdate; Mat AK(PhK, owned=true) (the exchanges;
+//   Th.owned for the 4 components); int2d(Th): the global integrals
+// each time step: fvscheme(..., eq="euler"), MUSCL and Heun; the time step is the min on the processes, the residual
+//   of the overlap cells is the one of their process (exchange); the interfaces between the processes, label
+//   -111111: Neumann, not touched by the Dirichlet data of 2DDoubleMach
+// adaptation (every nadapt steps): Dmesh2 ThOld = Th, Th = adaptmeshddm(Th, rho, ...) (each process remeshes its own
+//   pieces, the overlap rebuilt), conservative transfer by remapP0ddmBuild(ThOld, Th, R) + remapP0ddmApply (the
+//   unknowns and the boundary data), the new Mat AK
+// the plots: rho on the cells of all the processes in one window, in 2D
+// at the end (global integrals): the changes of the mass, the momentum and the energy (the fluxes through the
+//   border), the bounds of rho
+// see also: freevol_euler2d_adapt.edp (sequential), freevol_euler2d_viscous_adapt_ddm.edp,
+//   freevol_euler2d_periodic_adapt_ddm.edp
+// options: -adapt (1; 0: fixed mesh), -nadapt (20), -err (0.01), -hmin (L/125), -hmax (L/30) (L: the size of the
+//          domain), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; nfl of the case),
+//          -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_euler2d_adapt_ddm.edp -wg
+// PARAM -Tf 0.01
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed 2D mesh; remapP0ddm
+include "getARGV.idp"
+// cases: 2DRiemann, 2DDoubleMach, 2DRarefactionVacuum, 2DForwardStep
+IFMACRO(!case)
+  macro case() 2DForwardStep// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_euler_cases_2D.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, p0, Tf, labBC, nfl, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 2D adapted" : "euler 2D fixed";
+nfl=getARGV("-nf",nfl); int order=getARGV("-order",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real Ldom;
+{ real[int] bb(4); boundingbox(ThG, bb); Ldom = max(bb[1]-bb[0], bb[3]-bb[2]); }// the size of the domain
+real erru=getARGV("-err",0.01), hmin=getARGV("-hmin",Ldom/125), hmax=getARGV("-hmax",Ldom/30);
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+
+Dmesh2 Th = distribute(ThG, overlap = order);// overlap: order cells (the MUSCL stencil)
+fespace PhK(Th, [P0,P0,P0,P0]);            // the unknowns (on the local mesh of this process)
+fespace Ph(Th, P0);
+Mat AK(PhK, owned=true);                   // the exchanges of the 4 components on the overlap
+PhK [rho,rhou,rhov,E]=[rho0,rho0*u0,rho0*v0,.5*rho0*(u0^2+v0^2)+p0/(gamma-1.)],[rhoBC,rhouBC,rhovBC,EBC]=[0,0,0,0],
+  [rhor,rhour,rhovr,Er]=[0,0,0,0];
+PhK [rhop,rhoup,rhovp,Ep];// for the Heun scheme
+IFMACRO(case,2DForwardStep)
+  [rhoBC,rhouBC,rhovBC,EBC]=[rhoin,rhouin,rhovin,Ein];// the inflow state
+ENDIFMACRO
+// global integrals (each cell counted once)
+real mass0 = int2d(Th)(rho), momentumx0 = int2d(Th)(rhou), momentumy0 = int2d(Th)(rhov), energy0 = int2d(Th)(E);
+real[int] params = [gamma];
+// labBC of the case; the interfaces (-111111): Neumann; rebuilt after each adaptation
+fvscheme FV([rho,rhou,rhov,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=0,cmm=name+": rho at t = "+t,ddmborder=0,comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    Dmesh2 ThOld = Th;                     // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, rho, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(PhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP0ddmBuild(ThOld, Th, Rmap);      // the parallel conservative transfer: the geometry once
+    remapP0ddmApply(Rmap, rho[], UNew);     // the 4 components together (the same limiter)
+    remapP0ddmApply(Rmap, rhoBC[], UBCNew); // the boundary values, in the same way
+    remapP0ddmFree(Rmap);
+    [rho,rhou,rhov,E] = [0,0,0,0]; rho[] = UNew;
+    [rhoBC,rhouBC,rhovBC,EBC] = [0,0,0,0]; rhoBC[] = UBCNew;
+    exchange(AK, rho[], scaled=true);      // the overlap cells: the values of their process
+    exchange(AK, rhoBC[], scaled=true);
+    [rhor,rhour,rhovr,Er] = [0,0,0,0]; [rhop,rhoup,rhovp,Ep] = [0,0,0,0];
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    IFMACRO(case,2DDoubleMach)
+      // time dependent boundary values: the Dirichlet data in the cells of the boundary edges (not the interfaces)
+      for (int ib=0; ib<Th.nbe; ++ib) {
+        if (Th.be(ib).label == -111111) continue;// an interface between the processes
+        int kib=Th.be(ib).Element;           // the triangle of the boundary edge
+        int ee, iib=Th.be(ib).whoinElement;  // the edge in this triangle
+        if (Th[kib].adj((ee=iib)) != kib) continue;// an internal border: not on the boundary
+        x=.5*(Th.be(ib)[0].x+Th.be(ib)[1].x);
+        y=.5*(Th.be(ib)[0].y+Th.be(ib)[1].y);
+        rhoBC[][4*kib]=rhoDir;
+        rhoBC[][4*kib+1]=rhoDir*uxDir;
+        rhoBC[][4*kib+2]=rhoDir*uyDir;
+        rhoBC[][4*kib+3]=.5*rhoDir*(uxDir^2+uyDir^2)+rhoDir*eiDir;
+      }
+    ENDIFMACRO
+    dtl = fluxupdate(FV, [rho,rhou,rhov,E], [rhor,rhour,rhovr,Er], [rhoBC,rhouBC,rhovBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, rhor[], scaled=true);       // the residual of the overlap cells: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=0,cmm=name+": rho at t = "+t,ddmborder=0,
+      comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot of rho
+{ Ph rhos=rho; plot(rhos,dim=2,fill=1,value=1,wait=1,cmm=name+": rho at t = "+t,ddmborder=0,comm=mpiCommWorld); }
+{ real[int] U=[int2d(Th)(rho),int2d(Th)(rhou),int2d(Th)(rhov),int2d(Th)(E),Th.ntglobal];// global, each cell once
+  Ph rhof=rho; real rminl=rhof[].min, rmaxl=rhof[].max, rmin, rmax;
+  mpiAllReduce(rminl,rmin,mpiCommWorld,mpiMIN); mpiAllReduce(rmaxl,rmax,mpiCommWorld,mpiMAX);
+  if (mpirank == 0) {
+    cout << name << " (" << mpisize << " processes, case " << Stringification(case) << ", order " << order
+         << "): t = " << t << " , " << it << " steps , " << int(U[4]+0.5) << " triangles" << endl;
+    cout << "  changes of the mass, the momentum (x, y) and the energy (the fluxes through the border): "
+         << U[0]-mass0 << " " << U[1]-momentumx0 << " " << U[2]-momentumy0 << " " << U[3]-energy0 << endl;
+    cout << "  min rho " << rmin << " , max rho " << rmax << endl;
+  }
+}

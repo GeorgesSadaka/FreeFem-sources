@@ -1,0 +1,73 @@
+// Euler equations of gas dynamics in 1D (meshL) by finite volumes (P0 on Th)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+// cases (macro case, the data in freevol_euler_cases_1D.idp): the Riemann problems 1DSod, 1DLax, 1DToro123 (two
+//   rarefactions), 1DCollision (two shocks) on [0,1], a left and a right state separated at x = 0.5, Neumann at both
+//   ends (the waves stay inside), with their exact solution
+// each time step: fvscheme(..., eq="euler"), MUSCL and Heun
+// the plots: rho with the exact density; at the end rho, u and p with the exact ones
+// at the end: the mass and energy balance errors (with the fluxes at the ends), the minimum of rho over all the
+//   steps, the L1 errors on rho, u and p
+// see also: freevol_euler1d_adapt.edp (with mesh adaptation), freevol_euler1d_viscous.edp
+// options: -n (segments, 400), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -lim
+//          (limiter, 1), -nw: no plot
+// PARAM -Tf 0.05
+include "getARGV.idp"
+// cases: 1DSod, 1DLax, 1DToro123, 1DCollision
+IFMACRO(!case)
+  macro case() 1DSod// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_euler_cases_1D.idp"// the data of the case (gamma, Npx, rho0, u0, p0, Tf, ...), the exact solution riemann, exact
+Tf=getARGV("-Tf",Tf);
+string name = "euler 1D";
+Npx=getARGV("-n",Npx); int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+real t = 0, dt, dtsub, CFL = 0.5;
+
+meshL Th = segment(Npx, [x, 0, 0]);// labels: 1 at x=0, 2 at x=1
+fespace PhK(Th,[P0,P0,P0]);
+fespace Ph(Th,P0);
+PhK [rho,rhou,E]=[rho0,rho0*u0,.5*rho0*u0^2+p0/(gamma-1.)],[rhoBC,rhouBC,EBC]=[0,0,0],[rhor,rhour,Er]=[0,0,0];
+PhK [rhop,rhoup,Ep];// for the Heun scheme
+int[int] labBC=[1,1,2,1];// Neumann
+real mass0=int1d(Th)(rho), momentum0=int1d(Th)(rhou), energy0=int1d(Th)(E);
+real rmin=min(rhoL,rhoR);// the minimum of rho over all the steps
+Ph rex, xc=x;// the exact density and the centroids of the cells
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,E],order=order,eq="euler",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ exact(rex[],xc[],t); Ph rhos=rho; plot(rhos,rex,cmm=name+": rho at t = 0 ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtsub = fluxupdate(FV, [rho,rhou,E], [rhor,rhour,Er], [rhoBC,rhouBC,EBC]);
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  { Ph rhos=rho; rmin=min(rmin,rhos[].min); }
+  if (t > tplot - 1e-10) {
+    {
+      exact(rex[],xc[],t);
+      Ph rhos=rho;
+      plot(rhos,rex,cmm=name+": rho at t = "+t+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0);
+    }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p with the exact solution, and the errors (at the centroids of the cells)
+Ph rhos=rho, u=rhou/max(rho,1.e-13), p=(gamma-1.)*(E-.5*rhou^2/max(rho,1.e-13)), rhoe, ue, pe;
+for (int k=0;k<Th.nt;k++) { riemann((xc[][k]-x0)/t); rhoe[][k]=rexa; ue[][k]=uexa; pe[][k]=pexa; }
+plot(rhos,rhoe,cmm=name+": rho at t = "+t+" ("+Th.nt+" segments) | xlabel=x | ylabel=rho | legend=numerical,exact",wait=1);
+plot(u,ue,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u | legend=numerical,exact",wait=1);
+plot(p,pe,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p | legend=numerical,exact",wait=1);
+Ph rhof=rho;
+cout << name << " (case " << Stringification(case) << ", order " << order << "): t = " << t << " , " << it << " steps , "
+     << Th.nt << " segments" << endl;
+// the fluxes at the ends (the waves stay inside): in at x=0 (the left state), out at x=1 (the right state)
+cout << "  conservation (mass, momentum, energy, with the fluxes at the ends): " << int1d(Th)(rho)-mass0-(rhoL*uL-rhoR*uR)*t << " "
+     << int1d(Th)(rhou)-momentum0-(rhoL*uL^2+pL-rhoR*uR^2-pR)*t << " " << int1d(Th)(E)-energy0-((EL+pL)*uL-(ER+pR)*uR)*t << endl;
+cout << "  min rho " << rhof[].min << " , max rho " << rhof[].max << " , min rho over all the steps " << rmin << endl;
+cout << "  L1 error on rho = " << int1d(Th)(abs(rhos-rhoe)) << " , on u = " << int1d(Th)(abs(u-ue)) << " , on p = " << int1d(Th)(abs(p-pe)) << endl;

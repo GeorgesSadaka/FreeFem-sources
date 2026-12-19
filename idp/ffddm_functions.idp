@@ -444,26 +444,13 @@ func preffe#K[int] pr#PREC1(preffe#K[int] &l, int mrhs)
       }
       else if (!preffe#prmesh#excluded){
         preffe#K[int] aux(mrhs*pr#aR[mpiRank(preffe#prmesh#commddm)].n);
-        /* for bem, the local HMatrix is defined on the Augmented mesh, so we need to extend -> solve -> restrict */
-        if (pr#aR[mpiRank(preffe#prmesh#commddm)].n == preffe#Auginterp.m) {
-          for (int m=0; m<mrhs; m++)
-            aux(m*preffe#Auginterp.m:(m+1)*preffe#Auginterp.m-1) = preffe#Auginterp'*l(m*preffe#Vhi.ndof:(m+1)*preffe#Vhi.ndof-1);
-        }
-        else
-          aux = l;
+        aux = l;
 
         if(pr#prec == "soras")
         for (int m=0; m<mrhs; m++)
           aux(m*preffe#Vhi.ndof:(m+1)*preffe#Vhi.ndof-1) = aux(m*preffe#Vhi.ndof:(m+1)*preffe#Vhi.ndof-1) .* preffe#Dk[mpiRank(preffe#prmesh#commddm)];
 
-        /* for bem, the local HMatrix is defined on the Augmented mesh, so we need to extend -> solve -> restrict */
-        if (pr#aR[mpiRank(preffe#prmesh#commddm)].n == preffe#Auginterp.m) {
-          preffe#K[int] saug = pr#aR[mpiRank(preffe#prmesh#commddm)]^-1 * aux;
-          for (int m=0; m<mrhs; m++)
-            s(m*preffe#Vhi.ndof:(m+1)*preffe#Vhi.ndof-1) = preffe#Auginterp*saug(m*preffe#Auginterp.m:(m+1)*preffe#Auginterp.m-1);
-        }
-        else
-          s = pr#aR[mpiRank(preffe#prmesh#commddm)]^-1 * aux;
+        s = pr#aR[mpiRank(preffe#prmesh#commddm)]^-1 * aux;
 
         if(pr#prec != "asm"){
           for (int m=0; m<mrhs; m++)
@@ -654,6 +641,84 @@ func preffe#K[int] pr#PREC(preffe#K[int] &l)
       return pr#PREC2level(l);
 }
 ENDIFMACRO
+
+func preffe#K[int] pr#FIXEDPOINT(preffe#K[int]& x0, preffe#K[int]& rhs, real eps, int maxit)
+{
+  if (preffe#prmesh#isincomm) {
+    preffe#prmesh#tic(pr#tgmresi)
+
+    preffe#K[int] uni(x0.n);
+
+    IFMACRO((!pr#withhpddm)&(!pr#withhpddmkrylov)&(!pr#withpetsc))
+    preffe#K[int] ri(x0.n), zi(x0.n);
+
+    uni = x0;
+
+    ri = pr#A(x0);
+
+    if (!preffe#prmesh#excluded)
+      ri -= rhs;
+
+    ri *= -1;
+    real normb = sqrt(real(pr#prfe#scalprod(rhs,rhs)));
+    if (normb < 1.e-20 || eps < 0) normb = 1.;
+
+    real relres = 0;
+
+    pr#nbiter = 1;
+    pr#reshistory.resize(maxit);
+
+    while (pr#nbiter <= maxit) {
+
+      zi = pr#PREC(ri);
+      uni += zi;
+      ri = pr#A(uni);
+      if (!preffe#prmesh#excluded)
+        ri -= rhs;
+      ri *= -1;
+
+      relres = sqrt(real(pr#prfe#scalprod(ri,ri)));
+
+      real relerr = 0;
+
+      if (pr#verbosity >= 3 && (mpiRank(preffe#prmesh#mpicomm)==0)) {
+        if (pr#bdirect)
+          cout << "["+Stringification(pr)+"] It: "<< pr#nbiter << " Residual = " << relres << " Rel res = " << relres/normb <<  " Relative L2 Error =  "<< relerr <<  endl;
+        else
+          cout << "["+Stringification(pr)+"] It: "<< pr#nbiter << " Residual = " << relres << " Rel res = " << relres/normb << endl;
+      }
+
+      pr#reshistory[pr#nbiter-1] = relres/normb;
+      if(relres/normb < abs(eps)) {
+        if (pr#verbosity && (mpiRank(preffe#prmesh#mpicomm)==0)) {
+          cout << "["+Stringification(pr)+"] FIXEDPOINT has converged in " + pr#nbiter + " iterations " << endl;
+          cout << "["+Stringification(pr)+"] The relative residual is " +  relres/normb << endl;
+        }
+        break;
+      }
+
+      if(relres/normb > 1e12) {
+        if (pr#verbosity && (mpiRank(preffe#prmesh#mpicomm)==0)) {
+          cout << "["+Stringification(pr)+"] FIXEDPOINT has diverged" << endl;
+          cout << "["+Stringification(pr)+"] The relative residual is " +  relres/normb << endl;
+        }
+        break;
+      }
+      pr#nbiter++;
+    }
+    if(relres/normb >= abs(eps))
+    if (pr#verbosity && (mpiRank(preffe#prmesh#mpicomm)==0)) {
+      cout << "["+Stringification(pr)+"] FIXEDPOINT did not converge in " + maxit + " iterations " << endl;
+      cout << "["+Stringification(pr)+"] The relative residual is " +  relres/normb << endl;
+    }
+    ENDIFMACRO
+    pr#reshistory.resize(min(maxit,pr#nbiter));
+    preffe#prmesh#toc(pr#tgmresi,"",pr#tgmres)
+    return uni;
+  }
+  else
+    return x0; /* dummy, not in comm */
+}
 
 func preffe#K[int] pr#fGMRES(preffe#K[int]& x0, preffe#K[int]& rhs, real eps, int maxit, string sprec)
 {	

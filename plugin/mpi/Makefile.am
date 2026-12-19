@@ -25,7 +25,7 @@
 if FFCS_MPIOK
 # compile nothing if no mpi ... 
 LIST_COMPILE=@TOOL_DYLIB_mumps@ MPICG.$(DYLIB_SUFFIX) \
-mpi-cmaes.$(DYLIB_SUFFIX) @TOOL_DYLIB_parmetis@ @TOOL_DYLIB_parmmg@ @TOOL_DYLIB_hpddm@ @TOOL_DYLIB_bemtool@ 
+mpi-cmaes.$(DYLIB_SUFFIX) adaptmesh_ddm.$(DYLIB_SUFFIX) @TOOL_DYLIB_parmetis@ @TOOL_DYLIB_parmmg@ @TOOL_DYLIB_hpddm@ @TOOL_DYLIB_bemtool@ 
 # RadiativeTransfer_htool is inclus in @TOOL_DYLIB_bemtool@  
 # FFCS - do not set loadpath to be able to run an external version of FF on the examples in this directory with
 # [[../../mkffref]]
@@ -40,7 +40,10 @@ all-local:$(LIST_COMPILE)
 endif
 
 #to force the recompile if change ... FH
-$(LIST_COMPILE): ../seq/ff-c++ ../seq/WHERE_LIBRARY-download
+$(LIST_COMPILE): ../seq/ff-c++ ../seq/WHERE_LIBRARY-download ../seq/include.done
+
+PETSc.$(DYLIB_SUFFIX) PETSc-complex.$(DYLIB_SUFFIX): PETSc-code.hpp SLEPc-code.hpp PETSc.hpp common_hpddm.hpp common.hpp common_bem.hpp
+hpddm.$(DYLIB_SUFFIX) hpddm_substructuring.$(DYLIB_SUFFIX): common_hpddm.hpp common.hpp common_bem.hpp
 
 .cpp.$(DYLIB_SUFFIX): ../seq/ff-c++ ../seq/WHERE_LIBRARY-download ../seq/WHERE_LIBRARY-config Makefile
 #	FFCS needs an error exit code to make sure that all libraries are correctly compiled

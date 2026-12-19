@@ -1,0 +1,89 @@
+// NBPROC 2
+// PARAM -ns
+
+// Dmesh2: Mat A = varf(Vdh, Vdh), rhs = varf(0, Vdh), solve / problem on distributed fespaces (PETSc), compared
+// with the sequential solution on the same global mesh (through loc2glob)
+load "PETSc"
+// ---- helpers: checks printed by process 0, the values checked are global (the same on all the processes)
+int nbErr = 0, nbCheck = 0;
+NewMacro CHECK(name, val, tol)
+{
+  real vvv = val;
+  nbCheck++;
+  if (!(abs(vvv) <= tol)) nbErr++;
+  string sss = "  ok   ";
+  if (!(abs(vvv) <= tol)) sss = "  FAIL ";
+  if (mpirank == 0) cout << sss << name << " : " << vvv << " (tol " << tol << ")" << endl;
+}
+EndMacro
+func real gmax(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiMAX); return b; }
+func real gsum(real a) { real aa = a, b; mpiAllReduce(aa, b, mpiCommWorld, mpiSUM); return b; }
+NewMacro VERDICT(name)
+if (mpirank == 0) cout << name << ": checks " << nbCheck << ", number of errors = " << nbErr << endl;
+if (nbErr) exit(1);
+EndMacro
+mesh Th = square(24, 24);
+func f = 1 + x * y;
+func g = x - y;
+macro grad(u) [dx(u), dy(u)] // EOM
+for (int ov = 0; ov < 3; ++ov) {
+  if (mpirank == 0) cout << "--- overlap " << ov << endl;
+  Dmesh2 DTh = distribute(Th, overlap = ov, keepGlobal = true);
+  mesh ThL = DTh.local;
+  NewMacro SCALAR(FE, name)
+  {
+    fespace Vdh(DTh, FE);
+    fespace Vh(Th, FE);
+    int[int] l2g = Vdh.loc2glob;
+    Vh ug, vg;
+    solve Pg(ug, vg, solver = sparsesolver) = int2d(Th)(grad(ug)' * grad(vg) + ug * vg) - int2d(Th)(f * vg) - int1d(Th, 2)(g * vg) + on(1, 4, ug = g);
+    // 1. Mat + varf
+    varf vP(u, v) = int2d(DTh)(grad(u)' * grad(v) + u * v) + int2d(DTh)(f * v) + int1d(DTh, 2)(g * v) + on(1, 4, u = g);
+    Mat A = vP(Vdh, Vdh);
+    real[int] rhs = vP(0, Vdh);
+    set(A, sparams = "-ksp_type gmres -ksp_rtol 1e-12 -pc_type asm -sub_pc_type lu");
+    Vdh u;
+    u[] = A^-1 * rhs;
+    real e = 0;
+    for (int i = 0; i < Vdh.ndof; ++i) e = max(e, abs(u[][i] - ug[][l2g[i]]));
+    CHECK(name + " Mat A = varf, A^-1 * rhs", gmax(e), 1e-8)
+    // 2. solve on the distributed fespace
+    Vdh w, v;
+    solve Pd(w, v, sparams = "-ksp_type gmres -ksp_rtol 1e-12 -pc_type asm -sub_pc_type lu")
+      = int2d(DTh)(grad(w)' * grad(v) + w * v) - int2d(DTh)(f * v) - int1d(DTh, 2)(g * v) + on(1, 4, w = g);
+    e = 0;
+    for (int i = 0; i < Vdh.ndof; ++i) e = max(e, abs(w[][i] - ug[][l2g[i]]));
+    CHECK(name + " solve", gmax(e), 1e-8)
+    // 3. problem with the solver CG, called twice
+    Vdh z;
+    problem Pc(z, v, solver = petsc, sparams = "-ksp_type cg", eps = 1e-10) = int2d(DTh)(grad(z)' * grad(v) + z * v) - int2d(DTh)(f * v) - int1d(DTh, 2)(g * v) + on(1, 4, z = g);
+    Pc;
+    Pc;
+    e = 0;
+    for (int i = 0; i < Vdh.ndof; ++i) e = max(e, abs(z[][i] - ug[][l2g[i]]));
+    CHECK(name + " problem (CG)", gmax(e), 1e-7)
+    CHECK(name + " int2d of the solution", int2d(DTh)(w) - int2d(Th)(ug), 1e-9)
+  }
+  EndMacro
+  SCALAR(P1, "P1")
+  SCALAR(P2, "P2")
+  {    // vector problem: Lame system [P2, P2]
+    fespace Wdh(DTh, [P2, P2]);
+    fespace Wh(Th, [P2, P2]);
+    int[int] l2g = Wdh.loc2glob;
+    real sqrt2 = sqrt(2.), mu = 1, lambda = 2;
+    macro epsilon(u1, u2) [dx(u1), dy(u2), (dy(u1) + dx(u2)) / sqrt2] // EOM
+    macro div(u1, u2) (dx(u1) + dy(u2)) // EOM
+    Wh [g1, g2], [h1, h2];
+    solve Lg([g1, g2], [h1, h2], solver = sparsesolver) = int2d(Th)(lambda * div(g1, g2) * div(h1, h2) + 2 * mu * (epsilon(g1, g2)' * epsilon(h1, h2)))
+      - int2d(Th)(-h2) + on(4, g1 = 0, g2 = 0);
+    Wdh [u1, u2], [v1, v2];
+    solve Ld([u1, u2], [v1, v2], sparams = "-ksp_type gmres -ksp_rtol 1e-12 -pc_type asm -sub_pc_type lu")
+      = int2d(DTh)(lambda * div(u1, u2) * div(v1, v2) + 2 * mu * (epsilon(u1, u2)' * epsilon(v1, v2)))
+      - int2d(DTh)(-v2) + on(4, u1 = 0, u2 = 0);
+    real e = 0;
+    for (int i = 0; i < Wdh.ndof; ++i) e = max(e, abs(u1[][i] - g1[][l2g[i]]));
+    CHECK("[P2,P2] Lame solve", gmax(e), 1e-7)
+  }
+}
+VERDICT("test_distributedSolver2d")

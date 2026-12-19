@@ -79,17 +79,6 @@ Mesh3 *RemplissageSurf3D_tetgen_new(char *switch_tetgen, const MeshS &Th3, const
                                     const double *tabfacecl, const int &nbinside,
                                     const double *InsidePoint, const int &sizeofmetric,
                                     const double *metric) ;
-Mesh3 *Transfo_Mesh2_tetgen(const double &precis_mesh, char *switch_tetgen, const Mesh &Th2,
-                            const double *tab_XX, const double *tab_YY, const double *tab_ZZ,
-                            int &border_only, int &recollement_border, int &point_confondus_ok,
-                            const int &label_tet, const map< int, int > &maptri);
-Mesh3 *Transfo_Mesh2_tetgen_new(const double &precis_mesh, char *switch_tetgen, const Mesh &Th2,
-                                const double *tab_XX, const double *tab_YY, const double *tab_ZZ,
-                                int &border_only, int &recollement_border, int &point_confondus_ok,
-                                const int &label_tet, const map< int, int > &maptri,
-                                const int &nbhole, const double *tabhole, const int &nbregion,
-                                const double *tabregion, const int &nbfacecl,
-                                const double *tabfacecl);
 Mesh3 *ReconstructionRefine_tetgen(char *switch_tetgen, const Mesh3 &Th3, const int &nbhole,
                                    const double *tabhole, const int &nbregion,
                                    const double *tabregion, const int &nbfacecl,
@@ -180,21 +169,20 @@ basicAC_F0::name_and_type Build2D3D_Op::name_param[] = {
 
 class Build2D3D : public OneOperator {
  public:
-  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< pmesh >( )) {}
+  Build2D3D( ) : OneOperator(atype< pmesh3 >( ), atype< const Mesh2 * >( )) {}
 
   E_F0 *code(const basicAC_F0 &args) const { return new Build2D3D_Op(args, t[0]->CastTo(args[0])); }
 };
 
 AnyType Build2D3D_Op::operator( )(Stack stack) const {
   MeshPoint *mp(MeshPointStack(stack)), mps = *mp;
-  Mesh *pTh = GetAny< Mesh * >((*eTh)(stack));
+  const Mesh2 *pTh = GetAny< const Mesh2 * >((*eTh)(stack));
 
   ffassert(pTh);
-  Mesh &Th = *pTh;
-  Mesh *m = pTh;       // question a quoi sert *m ??
+  const Mesh2 &Th = *pTh;
   int nbv = Th.nv;     // nombre de sommet
   int nbt = Th.nt;     // nombre de triangles
-  int neb = Th.neb;    // nombre d'aretes fontiere
+  int neb = Th.nbe;    // nombre d'aretes fontiere
   if (verbosity) {
     cout << " Vertex Triangle Border " << nbv << "  " << nbt << " " << neb << endl;
   }
@@ -300,7 +288,6 @@ AnyType Build2D3D_Op::operator( )(Stack stack) const {
     takemesh[ii] = 0;
   }
 
-  Mesh &rTh = Th;
 
   for (int it = 0; it < nbt; ++it) {
     for (int iv = 0; iv < 3; ++iv) {
@@ -1716,11 +1703,11 @@ class Remplissage_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[9]) {
+    if (nargs[1] && nargs[9]) {
       CompileError("uncompatible movemesh3 (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[10]) {
+    if (nargs[2] && nargs[10]) {
       CompileError("uncompatible movemesh3 (Th, label= , refface=  ");
     }
 
@@ -1769,7 +1756,7 @@ basicAC_F0::name_and_type Remplissage_Op::name_param[] = {
   {"region", &typeid(long)},                 // 9
   {"label", &typeid(KN_< long >)},           // 10
   {"addpointlist", &typeid(KN_< double  >)},    // 11
-  {"metric", &typeid(KN_< long >)}};
+  {"metric", &typeid(KN_< double >)}};
 
 class Remplissage : public OneOperator {
  public:
@@ -2033,11 +2020,11 @@ class ReconstructionRefine_Op : public E_F0mps {
     }
 
     args.SetNameParam(n_name_param, name_param, nargs);
-    if (nargs[2] && nargs[10]) {
+    if (nargs[1] && nargs[10]) {
       CompileError("uncompatible ... (Th, region= , reftet=  ");
     }
 
-    if (nargs[3] && nargs[11]) {
+    if (nargs[2] && nargs[11]) {
       CompileError("uncompatible ... (Th, label= , refface=  ");
     }
   }
@@ -2432,7 +2419,27 @@ AnyType ConvexHull3D_tetg_file_Op::operator( )(Stack stack) const {
   return Th3;
 }
 
+// the Delaunay triangulation of np points for the kernel (barycentermesh(Th3), src/fflib/FreeVol.cpp): the 4 vertices
+// (from 0) of each tetrahedron in tets, the number of points of the triangulation returned
+void ffSetDelaunay3d(int (*f)(int, const double *, std::vector< int > &));
+static int Delaunay3dPoints(int np, const double *xyz, std::vector< int > &tets) {
+  tetgenio in, out;
+  in.firstnumber = 0;
+  in.numberofpoints = np;
+  in.pointlist = new REAL[3 * np];
+  for (int i = 0; i < 3 * np; ++i) in.pointlist[i] = xyz[i];
+  // T0: no tolerance in the tests of TetGen (default 1e-8, relative to the bounding box: the result would depend on
+  // the order of the points for the nearly flat tetrahedra), the exact predicates only
+  char sw[] = "QT0";
+  tetrahedralize(sw, &in, &out);
+  tets.clear( );
+  if (out.numberofcorners != 4) return -1;
+  tets.assign(out.tetrahedronlist, out.tetrahedronlist + 4 * out.numberoftetrahedra);
+  return out.numberofpoints;
+}
+
 static void Load_Init( ) {    // le constructeur qui ajoute la fonction "splitmesh3"  a freefem++
+  ffSetDelaunay3d(Delaunay3dPoints);    // the Delaunay triangulation for the kernel (barycentermesh)
   if (verbosity && (mpirank == 0)) {
     cout << " load: tetgen  " << endl;
   }

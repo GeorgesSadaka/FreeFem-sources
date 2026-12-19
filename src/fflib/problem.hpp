@@ -54,22 +54,6 @@ namespace  Fem2D {
 
 template<class K> class SolveGCDiag;
 class Plot;
-class v_fes; // [[file:lgfem.hpp::v_fes]]
-
-// real [[file:lgfem.hpp::FEbase]] using [[file:lgfem.hpp::v_fes]]
-typedef FEbase<double,v_fes> * pferbase ;		// <<pferbase>>
-typedef FEbaseArray<double,v_fes> * pferbasearray ;	// <<pferbasearray>>
-typedef pair<pferbase,int> pfer ;			// <<pfer>>
-typedef pair<pferbasearray,int> pferarray ;		// <<pferarray>>
-
-// complex [[file:lgfem.hpp::FEbase]] using [[file:lgfem.hpp::v_fes]]
-typedef FEbase<Complex,v_fes> * pfecbase ;		// <<pfecbase>>
-typedef FEbaseArray<Complex,v_fes> * pfecbasearray ;	// <<pfecbasearray>>
-typedef pair<pfecbase,int> pfec ;			// <<pfec>>
-typedef pair<pfecbasearray,int> pfecarray ;		// <<pfecarray>>
-
-
-//typedef pair<pmesh *,int> pmesharray ;
 
 typedef   LinearComb<MGauche,C_F0> Finconnue;
 typedef   LinearComb<MDroit,C_F0> Ftest;
@@ -101,7 +85,6 @@ typedef  const Finconnue  finconnue;
 typedef  const Ftest ftest;
 typedef  const Foperator foperator;
 
-Expression IsFebaseArray(Expression f);
 
 void SetArgsFormLinear(const ListOfId *lid,int ordre);
 /*
@@ -327,24 +310,29 @@ public:
   Expression mapt[3],mapu[3];
   vector<Expression> what;
   vector<int> whatis; // 0 -> long , 1 -> array ???
+  Expression DTh = nullptr; // distributed mesh
   CDomainOfIntegration( const basicAC_F0 & args,typeofkind b=int2d,int ddim=2,int ddHat=0) // 3d
     :kind(b),d(ddim),dHat(ddHat==0 ? d : ddHat), Th(nullptr), what(args.size()-1),whatis(args.size()-1)
 
   {
-      
   //  isMeshS=surface;
  //   isMeshL=curve;
     mapt[0]=mapt[1]=mapt[2]=nullptr; // no map of intergration points for test function
     mapu[0]=mapu[1]=mapu[2]=nullptr; // no map of intergration points for unknows function
     args.SetNameParam(n_name_param,name_param,nargs);
-    if(d==2) // 2d
-      Th=CastTo<pmesh>(args[0]);
+    if(d==2) { // 2D mesh
+      if (args[0].left() == atype<const DistributedMesh<Mesh2>**>()) DTh = CastTo<const DistributedMesh<Mesh2>**>(args[0]);    // distributed 2D mesh
+      Th=CastTo<pmesh2>(args[0]);}
     else if(d==3 && dHat==3){
-        Th=CastTo<pmesh3>(args[0]);}
+      // Check if distributed mesh
+      if(args[0].left() == atype<const DistributedMesh<Mesh3>**>()) DTh = CastTo<const DistributedMesh<Mesh3>**>(args[0]);
+      Th=CastTo<pmesh3>(args[0]);}
     else if(d==3 && dHat==2){
-        Th=CastTo<pmeshS>(args[0]);}
+      if (args[0].left() == atype<const DistributedMesh<MeshS>**>()) DTh = CastTo<const DistributedMesh<MeshS>**>(args[0]);
+      Th=CastTo<pmeshS>(args[0]);}
     else if(d==3 && dHat==1){
-        Th=CastTo<pmeshL>(args[0]);}
+      if (args[0].left() == atype<const DistributedMesh<MeshL>**>()) DTh = CastTo<const DistributedMesh<MeshL>**>(args[0]);
+      Th=CastTo<pmeshL>(args[0]);}
     else ffassert(0); // a faire
     int n=args.size();
 
@@ -376,7 +364,7 @@ public:
       }
     // cout << " CDomainOfIntegration " << this << endl;
   }
-  static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh>(), true);} // all type
+  static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
   AnyType operator()(Stack ) const  { return SetAny<const CDomainOfIntegration *>(this);}
   operator aType () const { return atype<const CDomainOfIntegration *>();}
 
@@ -392,24 +380,6 @@ public:
   bool withmap() const {return mapu[0] || mapt[0]; }
 };
 
-
-class CDomainOfIntegrationBorder: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationBorder( const basicAC_F0 & args) :CDomainOfIntegration(args,int1d) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int1d);}
-};
-
-class CDomainOfIntegrationAllEdges: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationAllEdges( const basicAC_F0 & args) :CDomainOfIntegration(args,intalledges) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intalledges);}
-};
-
-class CDomainOfIntegrationVFEdges: public CDomainOfIntegration {
-public:
-  CDomainOfIntegrationVFEdges( const basicAC_F0 & args) :CDomainOfIntegration(args,intallVFedges) {}
-  static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intallVFedges);}
-};
 
 // 3D Volume
 class CDomainOfIntegration3d: public CDomainOfIntegration {
@@ -438,6 +408,36 @@ public:
     CDomainOfIntegrationAll0d( const basicAC_F0 & args) :CDomainOfIntegration(args,intall0d,3) {}
   static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intall0d,3,1);}
   static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmeshL>(), true);} // all type
+};
+
+// 2D mesh: int2d(Th), int1d(Th), intalledges(Th)
+class CDomainOfIntegration2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegration2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int2d,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int2d,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationBorder2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationBorder2d( const basicAC_F0 & args) :CDomainOfIntegration(args,int1d,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,int1d,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+class CDomainOfIntegrationAllEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationAllEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intalledges,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intalledges,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
+};
+
+// intallVFedges(Th): the assembly functions refuse it ("a faire")
+class CDomainOfIntegrationVFEdges2d: public CDomainOfIntegration {
+public:
+    CDomainOfIntegrationVFEdges2d( const basicAC_F0 & args) :CDomainOfIntegration(args,intallVFedges,2) {}
+    static  E_F0 * f(const basicAC_F0 & args) { return new CDomainOfIntegration(args,intallVFedges,2);}
+    static  ArrayOfaType  typeargs() {  return ArrayOfaType(atype<pmesh2>(), true);} // all type
 };
 
 // 3D surface
@@ -505,10 +505,15 @@ inline int cestac(const complex<double_st> & z)
 class Problem  : public Polymorphic {
   //  typedef double R;
   static basicAC_F0::name_and_type name_param[] ;
-  static const int n_name_param =3+NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT; // modi FH oct 2005 add tol_pivot 02/ 2007 add nbiter
+  static const int NB_NAME_PARM_DIST = 3; // prefix, fields, names
+  static const int n_name_param =3+NB_NAME_PARM_MAT + NB_NAME_PARM_HMAT + NB_NAME_PARM_DIST; // modi FH oct 2005 add tol_pivot 02/ 2007 add nbiter
   int Nitem,Mitem;
   const int dim;
 public:
+  static const int DIM_DFES3 = 7; // solve problem on Dmesh3
+  static const int DIM_DFESS = 8; // solve problem on DmeshS
+  static const int DIM_DFESL = 9; // solve problem on DmeshL
+  static const int DIM_DFES2 = 10; // solve problem on Dmesh2 (distributed 2D mesh)
  template<class FESpace>
   struct Data {
     typedef typename FESpace::Mesh Mesh;
@@ -521,15 +526,17 @@ public:
     typedef  CadnaType<complex<double> >::Scalaire cmplx_st;
     MatriceCreuse<double_st>  * AcadnaR;
     MatriceCreuse<cmplx_st>  * AcadnaC;
+    void* distSolveHandle; // Dmat of distribute backend
 
-    void init()  {pTh=nullptr; AcadnaR=nullptr;AcadnaC=nullptr; Uh.init(),Vh.init();AR.init();AC.init();}
+    void init()  {pTh=nullptr; AcadnaR=nullptr;AcadnaC=nullptr; distSolveHandle=nullptr; Uh.init(),Vh.init();AR.init();AC.init();}
+
     void destroy() {
       pTh=nullptr;
       Uh.destroy();
       Vh.destroy();
       AR.destroy();
       AC.destroy();
-
+      if (distSolveHandle) { g_distributedBackend->destroySolveHandle(distSolveHandle); distSolveHandle=nullptr; };
       if(AcadnaR) AcadnaR->destroy();
       if(AcadnaC) AcadnaC->destroy();
       }
@@ -578,29 +585,36 @@ public:
   Problem(const C_args * ca,const ListOfId &l,size_t & top) ;
   static ArrayOfaType  typeargs() { return ArrayOfaType(true);}// all type
 
-  Data<FESpace> * dataptr (Stack stack) const   {return   (Data<FESpace> *) (void *) (((char *) stack)+offset);}
   Data<FESpace3> * dataptr3 (Stack stack) const {return   (Data<FESpace3> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceS> * dataptrS (Stack stack) const {return   (Data<FESpaceS> *) (void *) (((char *) stack)+offset);}
   Data<FESpaceL> * dataptrL (Stack stack) const {return   (Data<FESpaceL> *) (void *) (((char *) stack)+offset);}
+  Data<FESpace2> * dataptr2d (Stack stack) const {return   (Data<FESpace2> *) (void *) (((char *) stack)+offset);}
 
   DataComposite *dataptrCompo(Stack stack) const {return  (DataComposite *) (void *) (((char *) stack)+offset);}
     
   void init(Stack stack) const  {
-      if(dim==2)
-      dataptr(stack)->init();
-      else if(dim==3)
+      if(dim==3)
       dataptr3(stack)->init();
       else if(dim==4)
       dataptrS(stack)->init();
       else if(dim==5)
       dataptrL(stack)->init();
+      else if(dim==DIM_DFES3) dataptr3(stack)->init();
+      else if(dim==DIM_DFESS) dataptrS(stack)->init();
+      else if(dim==DIM_DFESL) dataptrL(stack)->init();
+      else if(dim==DIM_DFES2) dataptr2d(stack)->init();
+      else if(dim==2) dataptr2d(stack)->init();
       else if(dim==6) dataptrCompo(stack)->init(); // allocation pour que les offset soit correct
   }
   void destroy(Stack stack)  const  {
-      if(dim==2) dataptr(stack)->destroy();
-      else if(dim==3) dataptr3(stack)->destroy();
+      if(dim==3) dataptr3(stack)->destroy();
       else if(dim==4) dataptrS(stack)->destroy();
       else if(dim==5) dataptrL(stack)->destroy();
+      else if(dim==DIM_DFES3) dataptr3(stack)->destroy();
+      else if(dim==DIM_DFESS) dataptrS(stack)->destroy();
+      else if(dim==DIM_DFESL) dataptrL(stack)->destroy();
+      else if(dim==DIM_DFES2) dataptr2d(stack)->destroy();
+      else if(dim==2) dataptr2d(stack)->destroy();
       else if(dim==6) dataptrCompo(stack)->destroy(); // allocation pour que les offset soit correct
   }
 
@@ -986,6 +1000,64 @@ struct OpArraytoLinearFormVG
 
 };
 
+// Weight of a point of a boundary element in int1d(DTh, labels)(f) without overlap: 1, but on a distributed 2D mesh
+// a boundary edge given inside the domain (internal boundary) which is on the interface of two processes is a
+// boundary edge of the two local meshes: 1/2 on each one
+// (DM = DistributedMesh<MMesh>, the last argument selects the kind of mesh)
+template< class DM, class MMesh >
+inline double PoUWeightNoOverlap(const DM&, const MeshPoint&, bool, const MMesh*) { return 1.; }
+template< class DM >
+inline double PoUWeightNoOverlap(const DM& D, const MeshPoint& mp, bool onborder, const Mesh2*) {
+  if (!onborder || mp.e < 0 || !D.CoverMesh || mp.Th2 != D.LocalMesh || D.localToCoverElement.N() != D.LocalMesh->nt
+      || D.coverPartition.N() != D.CoverMesh->nt)
+    return 1.;
+  const Mesh2& Cv = *D.CoverMesh;
+  const int kc = D.localToCoverElement[mp.t];
+  // the edge of the triangle of the cover mesh opposite to the same vertex
+  const R2 P = (*mp.T2)[mp.e];
+  int ec = 0;
+  double dmin = 1e300;
+  for (int j = 0; j < 3; ++j) {
+    const double d = (R2(Cv[kc][j]) - P).norme2();
+    if (d < dmin) { dmin = d; ec = j; }
+  }
+  const int kk = Cv.ElementAdj(kc, ec);
+  if (kk < 0 || kk == kc) return 1.;
+  return D.coverPartition[kk] != D.coverPartition[kc] ? 0.5 : 1.;
+}
+
+template< class R, class MMesh >
+class E_F0_PoUWeight : public E_F0mps {
+  public:
+    Expression fOrig;
+    Expression DThExpr;
+    bool onborder;    // integral on the boundary elements (int1d of a 2D mesh)
+    E_F0_PoUWeight(Expression f, Expression dth, bool onb = false) : fOrig(f), DThExpr(dth), onborder(onb) { }
+    AnyType operator()(Stack stack) const {
+      MeshPoint* mp = MeshPointStack(stack);
+      const DistributedMesh<MMesh>** pp =
+          GetAny<const DistributedMesh<MMesh>**>((*DThExpr)(stack));
+      const DistributedMesh<MMesh>& DTh = **pp;
+
+      if (DTh.overlap == 0) {
+        // No duplication of element: straightforward sum already exact
+        const double w = PoUWeightNoOverlap(DTh, *mp, onborder, (const MMesh*)0);
+        if (w != 1.) return SetAny<R>(GetAny<R>((*fOrig)(stack)) * w);
+        return SetAny<R>(GetAny<R>((*fOrig)(stack)));
+      }
+
+      const MMesh& Th = *DTh.LocalMesh;        
+      double lam[4];
+      mp->PHat.toBary(lam);
+      double pou = 0;
+      for (int j = 0; j < MMesh::Element::nv; ++j)
+        pou += lam[j] * DTh.partitionOfUnity[Th(mp->t, j)];
+      R v = GetAny<R>((*fOrig)(stack));
+      return SetAny<R>(v * pou);
+  }
+  operator aType() const { return atype<R>(); }
+};
+
 template<class R>
 class IntFunction  : public E_F0mps { public:
   typedef R Result;
@@ -996,7 +1068,15 @@ class IntFunction  : public E_F0mps { public:
   IntFunction(const basicAC_F0 & args) {
     di= dynamic_cast<A>(CastTo<A>(args[0]));
     fonc= CastTo<B>(args[1]);
-    ffassert(di && fonc); }
+    ffassert(di && fonc); 
+    if (di->DTh) {
+      if (di->d == 3 && di->dHat == 3) fonc = new E_F0_PoUWeight<R, Mesh3>(fonc, di->DTh);
+      else if (di->d == 3 && di->dHat == 2) fonc = new E_F0_PoUWeight<R, MeshS>(fonc, di->DTh);
+      else if (di->d == 3 && di->dHat == 1) fonc = new E_F0_PoUWeight<R, MeshL>(fonc, di->DTh);
+      else if (di->d == 2)    // distributed 2D mesh
+        fonc = new E_F0_PoUWeight<R, Mesh2>(fonc, di->DTh, di->kind == CDomainOfIntegration::int1d);
+    }
+  }
 
   static ArrayOfaType  typeargs() { return ArrayOfaType(atype<A>(),atype<B>());}// all type
   AnyType operator()(Stack ) const;
@@ -1282,26 +1362,6 @@ template<class K> class Matrice_Creuse_inv_trans  { public:// add aug 2018 FH.
 
 namespace Fem2D {
 
-  inline void F_Pi_h(R* v, const R2 & P,const baseFElement & K,int,const R2 & Phat,void * arg)
-  {
-    TabFuncArg &tabe(*(TabFuncArg*)arg);
-    //MeshPoint & mp = *MeshPointStack(tabe.s);
-    MeshPointStack(tabe.s)->set(P,Phat,K);
-    tabe.eval(v);
-    // if (Norme2_2(P-mp.P) > 1e-10)
-    //  cout << " bug?? F_Pi_h " << endl;
-
-  }
-
-  inline void FoX_1_Pi_h(R* v, const R2 & P,const baseFElement & K,int,const R2 & Phat,void * arg)
-  {
-    TabFuncArg &tabe(*(TabFuncArg*)arg);
-    MeshPointStack(tabe.s)->set(P,Phat,K);
-    R2 X=tabe.eval_X();
-    MeshPointStack(tabe.s)->set(X.x,X.y);
-    tabe.eval_2(v);
-  }
-
 //general templates for 2d and 3d volume // for Surf version ...
 template<class R,typename MC,class MMesh,class FESpace1,class FESpace2>  bool AssembleVarForm(Stack stack,const MMesh & Th,
                                                                    const FESpace1 & Uh,const FESpace2 & Vh,bool sym,
@@ -1311,18 +1371,6 @@ template<class R,class MMesh,class FESpace1,class FESpace2>   void AssembleBC(St
                                                   const FESpace1 & Uh,const FESpace2 & Vh,bool sym,
                                                   MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X,
                                                   const list<C_F0> &largs , double tgv , int * mpirankandsize = nullptr);
-
-// 2d case
-template<class R>   void AssembleLinearForm(Stack stack,const Mesh & Th,const FESpace & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
-template<class R>   void  Element_rhs(const FElement & Kv,int ie,int label,const LOperaD &Op,double * p,void * stack,KN_<R> & B,bool all,int optim);
-template<class R>   void  Element_rhs(const FElement & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,int optim);
-template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpace> & mat,const FElement & Ku,const FElement & Kv,double * p,
-                                     int ie,int label, void *stack,R2 *B);
-template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpace> & mat,const FElement & Ku,double * p,int ie,int label,
-                                     void * stack,R2 *B);
-template<class R>   void AssembleBC(Stack stack,const Mesh & Th3,const FESpace & Uh3,const FESpace & Vh3,bool sym,
-                                    MatriceCreuse<R>  * A,KN_<R> * B,KN_<R> * X, const  BC_set * bc , double tgv, int * mpirankandsize = nullptr);
-
 
 // 3d volume case
 template<class R>   void AssembleLinearForm(Stack stack,const Mesh3 & Th,const FESpace3 & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
@@ -1341,6 +1389,14 @@ template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpaceS> & mat,
                                      int ie,int label, void *stack,R3 *B);
 template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpaceS> & mat,const FElementS & Ku,double * p,int ie,int label,
                                     void * stack,R3 *B);
+// 2D mesh
+template<class R>   void AssembleLinearForm(Stack stack,const Mesh2 & Th,const FESpace2 & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
+template<class R>   void  Element_rhs(const FElement2 & Kv,int ie,int label,const LOperaD &Op,double * p,void * stack,KN_<R> & B,bool all,int optim);
+template<class R>   void  Element_rhs(const FElement2 & Kv,const LOperaD &Op,double * p,void * stack,KN_<R> & B,int optim);
+template<class R>   void  Element_Op(MatriceElementairePleine<R,FESpace2> & mat,const FElement2 & Ku,const FElement2 & Kv,double * p,
+                                     int ie,int label, void *stack,R2 *B);
+template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpace2> & mat,const FElement2 & Ku,double * p,int ie,int label,
+                                    void * stack,R2 *B);
 
 // 3d curve case
 template<class R>   void AssembleLinearForm(Stack stack,const MeshL & Th,const FESpaceL & Vh,KN_<R> * B,const  FormLinear * const l, int * mpirankandsize = nullptr);
@@ -1353,6 +1409,91 @@ template<class R>   void  Element_Op(MatriceElementaireSymetrique<R,FESpaceL> & 
     
 }
 
+
+template<class MMesh,class v_fes, class R>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedExchange(v_fes* const&, KN_<R>&) {}
+
+template<class MMesh,class v_fes, class R>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value >::type
+maybeDistributedExchange(v_fes* const& f, KN_<R>& xx) {
+  distributedExchangeDispatch(f, xx);
+}
+
+template<class MMesh>
+inline bool distributedExchangeScaled(const DGFESpace<MMesh>& V) {
+  return V.DTh().overlap > 0;
+}
+
+template<class MMesh, class R>
+void distributedExchangeDispatch(v_dfes<MMesh>* f, KN_<R>& xx) {
+  GFESpace<MMesh>* fes = *f;
+  ffassert(fes);
+  const DGFESpace<MMesh>& V = dist(*fes);
+  ffassert(xx.N() == V.NbOfDF);
+  DistExchangeArgs<R> a;
+  a.handle = &V.exchangeHandle;
+  a.dofIntersectionDof = &V.dofIntersectionDof;
+  a.Ddof = &V.Ddof;
+  a.comm = V.DTh().comm;
+  a.xx = &xx;
+  a.scaled = distributedExchangeScaled(V);
+  g_distributedBackend->exchange(a);
+}
+
+// true: late functions of the Dmesh of f transferred (c = c), the assembly must be done again
+template<class MMesh, class v_fes>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedEvalCheck(v_fes* const&, DistributedEvalScope&) { return false; }
+
+template<class MMesh, class v_fes>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedEvalCheck(v_fes* const& f, DistributedEvalScope& scope) {
+  GFESpace<MMesh>* fes = *f;
+  return scope.check(fes ? dist(*fes).DTh().comm : nullptr, fes ? &dist(*fes).DTh() : nullptr);
+}
+
+// solve/problem on a distributed fespace: the solver is PETSc (solver = petsc, the default),
+// configured by sparams =; any other solver = is a collective error giving the equivalent sparams.
+void checkDistributedSolver(pcommworld comm, const Data_Sparse_Solver& ds, unsigned given);
+
+// solve/problem on a distributed fespace : controle collectif, echange du second
+// membre, resolution par le backend. Fespace non distribue : rien, renvoie false.
+template<class MMesh, class v_fes, class R>
+typename std::enable_if<!std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedSolve(vector<FEbase<R, v_fes>*>&, int, void**, MatriceCreuse<R>*, KN<R>*, KN<R>*,
+                      const Data_Sparse_Solver&, unsigned, const DistProblemParams&, DistributedEvalScope&) { return false; }
+
+template<class MMesh, class v_fes, class R>
+typename std::enable_if<std::is_same<v_fes, v_dfes<MMesh>>::value, bool>::type
+maybeDistributedSolve(vector<FEbase<R, v_fes>*>& u_h, int Nb, void** handle, MatriceCreuse<R>* A,
+                      KN<R>* B, KN<R>* X, const Data_Sparse_Solver& ds, unsigned given, const DistProblemParams& params,
+                      DistributedEvalScope& scope) {
+  v_fes* f = *(u_h[0]->pVh);
+  if (Nb != 1 || *(u_h[1]->pVh) != f)
+    ExecError("solve/problem on a distributed fespace: unknown and test functions must belong to the same fespace");
+  
+  GFESpace<MMesh>* fes = *f;
+  ffassert(fes);
+  const DGFESpace<MMesh>& V = dist(*fes);
+  checkDistributedSolver(V.DTh().comm, ds, given); // collective: solver = petsc only
+  scope.check(V.DTh().comm);                       // collectif : avant l'echange
+  maybeDistributedExchange<MMesh, v_fes>(f, *B);   // apres AssembleBC, comme rhs = varf(0, Udh)
+  DistSolveArgs<R> a;
+  a.handle = handle;
+  a.dofIntersectionDof = &V.dofIntersectionDof;
+  a.Ddof = &V.Ddof;
+  a.comm = V.DTh().comm;
+  a.overlap = V.DTh().overlap;
+  a.A = A ? dynamic_cast<HashMatrix<int, R>*>(A) : nullptr;
+  a.B = B;
+  a.X = X;
+  a.ds = &ds;
+  a.given = given;
+  a.params = &params;
+  g_distributedBackend->solve(a);
+  return true;
+}
 
 template<class R,class MMesh,class v_fes>
 AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
@@ -1367,6 +1508,7 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
   pfes  &  pp= *GetAny<pfes * >((*l->ppfes)(stack));
   FESpaceT * pVh = *pp ;
   FESpaceT & Vh = *pVh ;
+  DistributedEvalScope dscope(IsDistributedFE<v_fes>::value);   // assemblage distribue : collectif
   double tgv= ff_tgv;
   if (l->nargs[0]) tgv= GetAny<double>((*l->nargs[0])(stack));
   long NbOfDF =  pVh ? Vh.NbOfDF: 0;
@@ -1399,6 +1541,8 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
             continue;
         }
     }
+  KN<R> xx0;    // += on a distributed fespace: the vector before, if the assembly is done again (late functions)
+  if (IsDistributedFE<v_fes>::value && !zero && NbOfDF) { xx0.resize(xx.n); xx0 = xx; }
   if(zero && NbOfDF)
     xx=R();
   else if(!zero && NbOfDF && ret) {
@@ -1417,6 +1561,11 @@ AnyType OpArraytoLinearForm<R,MMesh,v_fes>::Op::operator()(Stack stack)  const
     else
       AssembleBC<R,MMesh,FESpaceT,FESpaceT>(stack,Vh.Th,Vh,Vh,false,0,&xx,0,l->largs,tgv);
   }
+  if (maybeDistributedEvalCheck<MMesh, v_fes>(pp, dscope)) {   // avant l'echange
+    if (xx0.N()) xx = xx0;
+    return (*this)(stack);    // late functions transferred (c = c): the assembly again
+  }
+  maybeDistributedExchange<MMesh, v_fes>(pp, xx);
   return SetAny<KN_<R> >(xx);
 }
 
@@ -1537,15 +1686,7 @@ AnyType OpArraytoLinearFormVG<R>::Op::operator()(Stack stack)  const
         KN<R> xxblock2(M_block);
         xxblock2=R();   // initiallise the block to zero ??? (get previous value of xxblock2).
 
-        if( (*pCompoVh)->typeFE[j] == 2 ){
-          // 2d Mesh 
-          FESpace * pVh = (FESpace*) (*pCompoVh)->vect[j]->getpVh();
-          FESpace & Vh = *pVh;
-
-          if (  pVh && AssembleVarForm<R,MatriceCreuse<R>,Mesh,FESpace,FESpace>(stack,Vh.Th,Vh,Vh,false,0,&xxblock2,b_largs) )
-            AssembleBC<R,Mesh,FESpace,FESpace>(stack,Vh.Th,Vh,Vh,false,0,&xxblock2,0,b_largs,tgv);
-
-        }else if( (*pCompoVh)->typeFE[j] == 3 ){
+        if( (*pCompoVh)->typeFE[j] == 3 ){
           // 3d Mesh
           FESpace3 * pVh = (FESpace3*) (*pCompoVh)->vect[j]->getpVh();
           FESpace3 & Vh = *pVh;

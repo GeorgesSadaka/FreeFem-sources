@@ -1,0 +1,7 @@
+meshdual2 : the same type as meshdual (an alias kept for scripts written
+  during the migration). The mesh of the control volumes of a
+  meshdual (a fan of triangles by control volume) is a mesh:
+  int2d(Thstar)(w), mesh Ts = Thstar, dualmeshfan(Thstar), Thstar.sub.
+  Example: meshdual Thstar = builddualmesh(Th); plot(Th, Thstar, u[]);
+           fespace Wstar(Thstar.sub, P0dual); Wstar w = u;
+  See help(meshdual), help(builddualmesh).

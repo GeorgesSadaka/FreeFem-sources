@@ -81,6 +81,7 @@ namespace ffapi {
 
     void (*mpi_init)(int &argc, char **& argv);
     void (*mpi_finalize)();
+    void (*mpi_bcast_line)(std::string &line, bool &ok);
 
     // Permanent server control
     // ------------------------
@@ -91,6 +92,22 @@ namespace ffapi {
     bool (*protectedservermode)();
 
 }
+
+// Hook table of the distributed layer (see FF_DIST_HOOKS in DistributedMesh.hpp): it lives in libff.dll,
+// FreeFem++-mpi.exe fills it with its MPI (PARALLELE) versions, the sequential entry points read it.
+#if defined(_WIN32) && !defined(FF_DIST_HOOKS)
+#define FF_DIST_HOOKS
+#endif
+#ifdef FF_DIST_HOOKS
+#include <cstdlib>
+typedef void (*FFDistFn)();
+static FFDistFn ffDistHooks[64];   // FF_DIST_HOOKS_MAX in DistributedMesh.hpp
+void ffDistSetHook(int id, FFDistFn f) {
+  if (id < 0 || id >= 64) { std::cerr << "ffDistSetHook: bad id " << id << std::endl; std::abort(); }
+  ffDistHooks[id] = f;
+}
+FFDistFn ffDistGetHook(int id) { return (id >= 0 && id < 64) ? ffDistHooks[id] : 0; }
+#endif
 
 // TODO: remove this block as soon as autoconf is removed from FreeFem++
 #ifndef CMAKE
@@ -128,8 +145,16 @@ long verbosity = 1;
 long searchMethod = 0; //pichon
 long npichon2d=0, npichon3d=0;
 long npichon2d1=0, npichon3d1=0;
+long checkDfespace = 1;
 
  FILE *ThePlotStream=0; //  Add for new plot. FH oct 2008
+// parallel plot (plot(..., comm=)): set by FreeFem++-mpi (parallelempi.cpp), null in FreeFem++ (sequential);
+// comm: a MPI_Comm* (the comm= of plot), null: MPI_COMM_WORLD
+#include <string>
+#include <vector>
+void (*ff_plot_comm_rank_size)(void *comm, int &rank, int &size) = 0;
+void (*ff_plot_allgather_long)(const long *mine, long n, long *all, void *comm) = 0;
+void (*ff_plot_gather_bytes)(const std::string &mine, std::vector< std::string > &all, void *comm) = 0;
 
   KN<String> *pkarg;//  for the list of argument  mars 2010
  Map_type_of_map map_type_of_map ; //  to store te type
@@ -146,6 +171,11 @@ bool lexdebug;
 YYSTYPE *plglval;
 
  int TheCurrentLine=-1; // unset: by default
+ volatile int ff_ctrlCRequested=0; // set by the SIGINT handler, see error.hpp
+ volatile int ff_ffglutPid=0; // the pid of the ffglut of this process (0: none), see error.hpp
+ volatile int ff_killRequested=0; // set by SIGURG (Ctrl-K in the window of ffglut): kill, see error.hpp
+ volatile int ff_resumeRequested=0; // set by SIGUSR2 (Ctrl-R in the window of ffglut): resume, see error.hpp
+ void (*ff_sigintHandler)(int)=0; // the SIGINT handler of FreeFEM, see error.hpp
 //int NbNewVarWithDel =0; // add FH sep 2016 (bof bof global variable not got but hard to set in E_F0 or C_F0
  long mpisize=0,mpirank=0;
 

@@ -7,6 +7,7 @@
  */
 
 #include <cstdio>
+#include <cstring>
 #ifdef _WIN32
 #include <fcntl.h>
 #endif
@@ -18,7 +19,6 @@
 //FFCS visualization stream redirection
 #include "ffapi.hpp"
 
-using  Fem2D::Mesh;
 using  Fem2D::Mesh3;
 namespace Fem2D {
     
@@ -102,24 +102,50 @@ public:
     }
 
 
-  PlotStream & operator << (const Mesh& Th) {
-      /*
-    Serialize s=Th.serialize();
-    long  n=s.size();
-    write( n );
-    write(s,s.size());*/
-    GSave2(TheStream , Th) ; 
-    return *this;}
-
   PlotStream & operator << (const Fem2D::Mesh2& Th) { Th.GSave(TheStream); return *this;}
   PlotStream & operator << (const Fem2D::Mesh3& Th) { Th.GSave(TheStream); return *this;}
   PlotStream & operator << (const Fem2D::MeshS& Th) { Th.GSave(TheStream); return *this;}
   PlotStream & operator << (const Fem2D::MeshL& Th) { Th.GSave(TheStream); return *this;}
     
+  // Ecrit un maillage au format GSave depuis des tableaux bruts (indices 0-based)
+  // nve / nvbe : sommets par element / par element de bord
+  template<int nve, int nvbe>
+  void writeGSaveArrays(const string& gsbegin, const string& gsend,
+                        int nnv, const double* xyz, const int* vlab,
+                        int nnt, const int* tv, const int* tlab,
+                        int nnbe, const int* bv, const int* blab, int offset = 0) {
+    *this << gsbegin;
+    *this << nnv << nnt << nnbe;
+    for (int k = 0; k < nnv; ++k) *this << xyz[3*k] << xyz[3*k+1] << xyz[3*k+2] << vlab[k];
+    for (int k = 0; k < nnt; ++k) {
+      for (int i = 0; i < nve; ++i) *this << tv[nve*k+i] + offset;
+      *this << tlab[k];
+    }
+    for (int k = 0; k < nnbe; ++k) {
+      for (int i = 0; i < nvbe; ++i) *this << bv[nvbe*k+i] + offset;
+      *this << blab[k];
+    }
+    *this << gsend;
+  }
+
+
   void read( void *data,size_t l) {
 	char * p= (char*)data;
-	for(int i=0;i<l;++i)	
+	//  getc locks the stream at each byte (very slow with a fine mesh): ffglut locks the stream
+	//  once for the reading of a plot (flockfile in ReadOnePlot), so we can use getc_unlocked
+#ifdef _WIN32
+	for(int i=0;i<l;++i)
 	  *p++ = (char) getc(TheStream);
+#else
+	//  a large block (an array, a mesh): one fread; a small value: getc_unlocked (cheaper than a call of fread)
+	if (l > 64) {
+	  size_t r = fread(p, 1, l, TheStream);
+	  if (r < l) memset(p + r, 0, l - r);    // the end of the stream
+	}
+	else
+	  for(size_t i=0;i<l;++i)
+	    *p++ = (char) getc_unlocked(TheStream);
+#endif
 	//	fread(  p++,1,1,TheStream);
 	//       read(data,l);
 }
@@ -194,15 +220,6 @@ public:
     // cout << " fread string " << s <<endl;
   }
   
-  PlotStream & operator >> ( Mesh *& Th)
-  {
-    long n;
-    read(n);
-    Serialize s(n,Mesh::magicmesh);
-    read(s,n );
-    Th= new Mesh(s);
-    return *this;
-  }
  
  
   template<class T>  
@@ -214,10 +231,16 @@ public:
       //  read empty array .... (n ==0)
     if( ! b.N() && n) b.init(n);//   if n ==0 do nothing ..  Add FH nov. 2016
     ffassert( b.N()==n); 
-    for (int i=0;i<n;++i)
-      read(b[i]);
+    if (n > 1 && &b[1] - &b[0] != 1)
+      for (int i=0;i<n;++i)
+        read(b[i]);
+    else if (n)
+      readn(&b[0], n);
     return *this;
   }
+  //  the values of an array: one block for an array of doubles (the solutions of the plots)
+  template<class T> void readn(T *p, long n) { for (long i=0;i<n;++i) read(p[i]); }
+  void readn(double *p, long n) { read(p, n*sizeof(double)); for (long i=0;i<n;++i) p[i]=r_endian(p[i]); }
   //  PlotStream & operator << (const Mesh3& Th);   
   //  PlotStream & operator >> ( Mesh3 *& Th);
     PlotStream &  operator >> ( Fem2D::Mesh3 *& Th) {	Th= new Fem2D::Mesh3(TheStream); return *this;}

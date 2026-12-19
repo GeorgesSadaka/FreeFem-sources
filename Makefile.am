@@ -27,7 +27,7 @@ SUBDIRS=3rdparty src \
 	plugin  \
 	examples 
 
-EXTRA_DIST=README.md CHANGELOG.md AUTHORS\
+EXTRA_DIST=README.md CHANGELOG.md AUTHORS ffhelp ffhelp.bat\
 	bin/keys.awk \
 	bin/mpic++.in \
 	bin/Install-MacOS.command \
@@ -108,6 +108,7 @@ EXTRA_DIST=README.md CHANGELOG.md AUTHORS\
 	readme/BUGS readme/HISTORY_BEFORE_2005 readme/README_MAC.md readme/TODO \
 	readme/COPYRIGHT readme/INNOVATION readme/README_COMPILATION.md	readme/README_WINDOWS.md \
 	readme/HISTORY readme/README readme/README_GIT.md readme/README_XCODE.md \
+idp/help \
 idp/CC.idp \
 idp/DDM-Schwarz-macro.idp \
 idp/DDM-funcs-v2.idp \
@@ -221,13 +222,15 @@ visualcheck: all
 # Windows package script (for Inno Setup). We extract version
 # information from the Debian Changelog to get the package release
 # number as well.
+# Also copy MSYS2 .dlls
 win32: WindowsPackage.iss FreeFEM-documentation.pdf
+	ntldd -R src/bin-win32/*.{dll,exe} | grep -oiE '[A-Za-z0-9_.+-]+\.dll' | sort -u | while read d; do [ -f "$${MINGW_PREFIX}/bin/$$d" ] && echo "cp -p \"$${MINGW_PREFIX}/bin/$$d\" ./src/bin-win32/"; done | sh
 	rm -rf plugin/include-tmp
 	cd plugin; mkdir include-tmp; cp -Lr seq/include/* */*.h include-tmp
 	cp -r 3rdparty/include/. plugin/include-tmp/.
 	/c/Program\ Files\ \(x86\)/Inno\ Setup\ 6/ISCC.exe "`cygpath.exe WindowsPackage.iss`"
 WindowsPackage.iss: etc/config/m4/WindowsPackage.m4 configure.ac Makefile.am
-	sed -i 's;/mingw64/ff-petsc;/c/Program\\ Files/FreeFem++/ff-petsc;g' plugin/seq/WHERE_LIBRARY-config
+	sed -i 's;$(FF_prefix_petsc);/c/Program\\ Files/FreeFem++/ff-petsc;g' plugin/seq/WHERE_LIBRARY-config
 	m4 -DVERSION='$(VERSION)$(ADD_PACKAGE_NAME)' \
 	-DMPIPROG='$(MPIPROG)' -DSIZEOFPTR='$(SIZEOF_PTRINBIT)' \
 	-DHOSTOS='$(host_os)' -DFFPETSC='$(FF_prefix_petsc_win32)' \
@@ -274,9 +277,7 @@ bin/init-var.sh:Makefile
 	echo "ff_prefix_dir_lib_mpi=$(ff_prefix_dir_lib_mpi)" >>$@
 	echo "ff_data=$(pkgdatadir)/$(VERSION)" >>$@
 	chmod a+x $@
-	
-	
-	
+
 install-exec-local:: bin/script/PostInstall.sh FreeFEM-documentation.pdf bin/md2edp$(EXEEXT)
 
 	test `uname` != Darwin || $(MAKE) FreeFem++-CoCoa bin/script/PostInstall.sh
@@ -290,10 +291,14 @@ install-exec-local:: bin/script/PostInstall.sh FreeFEM-documentation.pdf bin/md2
 	$(mkinstalldirs) -m 755 "$(DESTDIR)$(ff_prefix_dir)/idp"
 	cd idp; for i in *.idp; do \
 		if [ -f $$i ]; then $(INSTALL) -m 555 $$i "$(DESTDIR)$(ff_prefix_dir)/idp"; fi; done
+	$(mkinstalldirs) -m 755 "$(DESTDIR)$(ff_prefix_dir)/idp/help"
+	cd idp/help; for i in *.txt; do \
+		if [ -f $$i ]; then $(INSTALL) -m 444 $$i "$(DESTDIR)$(ff_prefix_dir)/idp/help"; fi; done
 	test ! -s FreeFEM-documentation.pdf || $(INSTALL_DATA) FreeFEM-documentation.pdf "$(DESTDIR)$(pkgdatadir)" 	
 #  not error if PB insall FreeFem++-CoCoa in /usr/local/bin/
 	-test `uname` != Darwin || ( rm "$(DESTDIR)/usr/local/bin/FreeFem++-CoCoa"; $(INSTALL_SCRIPT) FreeFem++-CoCoa "$(DESTDIR)/usr/local/bin" )		
 	test `uname` != Darwin || $(INSTALL_SCRIPT) FreeFem++-CoCoa "$(DESTDIR)${bindir}"
+	$(INSTALL_SCRIPT) ffhelp "$(DESTDIR)${bindir}"
 #    need sudo ...	
 #winDssSSs	test `uname` != Darwin || echo "$(bindir)" > "$(DESTDIR)/etc/paths.d/FreeFem++"
 #	test `uname` != Darwin || ( $(MAKE) FreeFem++.app.tgz; test -d "$(DESTDIR)/Applications" || mkdir -p "$(DESTDIR)/Applications"; tar zxf FreeFem++.app.tgz -C "$(DESTDIR)/Applications" )
@@ -448,7 +453,9 @@ LIST_GENERATE_FILE= configure config.h.in \
     examples/bug/Makefile.in \
     examples/3d/Makefile.in \
     examples/3dSurf/Makefile.in \
-    examples/3dCurve/Makefile.in
+    examples/3dCurve/Makefile.in \
+    examples/freevol_primalmesh/Makefile.in \
+    examples/freevol_dualmesh/Makefile.in
 
 LIST_GENERATE_FILE_AM= \
   Makefile.am \
@@ -489,7 +496,9 @@ LIST_GENERATE_FILE_AM= \
     examples/bug/Makefile.am \
     examples/3d/Makefile.am \
     examples/3dSurf/Makefile.am \
-    examples/3dCurve/Makefile.am
+    examples/3dCurve/Makefile.am \
+    examples/freevol_primalmesh/Makefile.am \
+    examples/freevol_dualmesh/Makefile.am
 
 
 #$(LIST_GENERATE_FILE):$(LIST_GENERATE_FILE_AM)

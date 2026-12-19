@@ -22,13 +22,15 @@ class MeshPointBase { public:
   R3 P;
   R3 PHat;
   union {
-  const Mesh * Th;
+  const void * Th;    // any of the pointers of the union
+  const Mesh2 * Th2;
   const Mesh3 * Th3;
   const MeshS * ThS;
   const MeshL * ThL;
   };
   union{
-  const Triangle * T;
+  const void * T;    // any of the pointers of the union
+  const Triangle2 * T2;
   const Tet * T3;
   const TriangleS * TS;
   const EdgeL * TL;
@@ -43,182 +45,11 @@ class MeshPointBase { public:
   int dHat;
   R3 Nt; //  surface Normal/curve tangent
     
-  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement & K,int ll,const R2 &NN,int iedge)
-   {
-     P.x=P2.x;
-     P.y=P2.y;
-     P.z=0;
-     PHat.x=P_Hat.x;
-     PHat.y=P_Hat.y;
-     PHat.z=0.;
-     T=&K.T;
-     Th=&K.Vh.Th;
-     region = T->lab;
-     label = ll;
-     v=f=-1;
-     e=iedge;
-     t=(*Th)(T);
-     throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
-     N.x=NN.x;
-     N.y=NN.y;
-     N.z=0;
-     Nt=R3(0.,0.,-1.);
-     VF=0;
-     d=2;
-     dHat=2;
-   }
-  void set(const Mesh & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle & aK,int ll,const R2 &NN,int iedge,int VFF=0)
-   {
-     P.x=P2.x;
-     P.y=P2.y;
-     P.z=0;
-     PHat.x=P_Hat.x;
-     PHat.y=P_Hat.y;
-     PHat.z=0.;
-     T=&aK;
-     Th=&aTh;
-     region = T->lab;
-     label = ll;
-     v=f=-1;
-     t=(*Th)(T);
-     e=iedge;
-     throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
-     N.x=NN.x;
-     N.y=NN.y;
-     N.z=0;
-     VF=VFF;
-     Nt=R3(0.,0.,-1.);
-     d=2;
-     dHat=2;
-   }
-
-  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement & K,int ll)
-   {
-     P.x=P2.x;
-     P.y=P2.y;
-     P.z=0;
-     PHat.x=P_Hat.x;
-     PHat.y=P_Hat.y;
-     PHat.z=0.;
-     T=&K.T;
-     Th=&K.Vh.Th;
-     region = T->lab;
-     label = ll;
-     t=(*Th)(T);
-     v=f=e=-1;
-     Nt=R3(0.,0.,-1.);
-     N=R3();
-     VF=0;
-     d=2;
-     dHat=2;
-   }
-
-     void set(const R2 &P2,const R2 & P_Hat,const  baseFElement & K)
-   {
-     P.x=P2.x;
-     P.y=P2.y;
-     P.z=0;
-     PHat.x=P_Hat.x;
-     PHat.y=P_Hat.y;
-     PHat.z=0.;
-     T=&K.T;
-     Th=&K.Vh.Th;
-     region = T->lab;
-     v=f=e=-1;
-     Nt=R3(0.,0.,-1.);
-     N=R3();
-     VF=0;
-     int ll[3]={0,0,0},kk(0);
-     if ( P_Hat.x<1.e-6) ll[kk++]=1;
-     if ( P_Hat.y<1.e-6) ll[kk++]=2;
-     if ( P_Hat.y+P_Hat.x>0.999999) ll[kk++]=0;
-     if (kk==0) label=0;
-     else if (kk==2)
-      {
-	 v = 3-ll[0]-ll[1];// 3 = 0+1+2 sommet oppose
-        label=(*T)[v].lab;
-      }
-     else  {
-       e = ll[0];
-       int i1,i2;
-       Th->VerticesNumberOfEdge(K.T,e,i1,i2);
-       const BoundaryEdge * be=Th->TheBoundaryEdge(i1,i2);
-       label= be ? be->lab : 0;
-      // R2 E(K.T.Edge(ke));
-      // (R2 &) N = E.perp()/Norme2(E);
 
 
-      //cout << "lab =" <<  label << " " << e << " " <<  kk << " " << P_Hat
-       //    << ": " <<  K.number << " , " << (R2) P << " " << N << endl;
-      }
 
-     t=(*Th)(T);
-     d=2;
-     dHat=2;
-   }
 
-  void set(const  Mesh &aTh, const R2 &P2,const R2 & P_Hat,const  Triangle & aK,const int ll,bool coutside=false)
-   {
-     P.x=P2.x;
-     P.y=P2.y;
-     P.z=0;
-     PHat.x=P_Hat.x;
-     PHat.y=P_Hat.y;
-     PHat.z=0.;
-     T=&aK;
-     Th=&aTh;
-     region = T->lab;
-     label = ll;
-     t= aTh(aK); // Miss correct Nov. 2012 ...
-     v=f=e=-1;
-     outside=coutside;
-     VF=0;
-     d=2;
-     dHat=2;
-     Nt=R3(0.,0.,-1.);
-     N=R3();
 
-   }
-
-  void setP(const Mesh * pTh,int tt,int ss)
-   {
-     T=&(*pTh)[tt];
-     Vertex & V=(*T)[ss];
-     (R2 &) P= V ;
-     P.z=0;
-     (R2 &) PHat = TriangleHat[ss];
-     PHat.z=0;
-     Th=pTh;
-     region = T->lab;
-     label = V.lab;
-     t=tt;
-     v=f=e=-1;
-     v=ss;
-     VF=0;
-     d=2;
-     dHat=2;
-     Nt=R3(0,0,1.);
-     N=R3();
-
-   }
-
-  void change(const R2 & PH,const Triangle & tt,int ll)
-   {
-     T= &tt;
-     (R2 &) PHat = PH;
-     (R2 &) P = (*T)(PH);
-     region = T->lab;
-     label = ll;
-
-     t=(*Th)(T);
-     v=f=e=-1;
-     VF=0;
-     d=2;  
-     dHat=2;
-     Nt=R3(0,0,1.);
-     N=R3();
-
-   }
     void change(const R3 & PH,const Tet & tt,int ll)
     {
 	T3= &tt;
@@ -226,7 +57,7 @@ class MeshPointBase { public:
 	(R3 &) P = (*T3)(PH);
 	region = T3->lab;
 	label = ll;
-    t=(*Th)(T);
+    t=(*Th3)(T3);
 	v=f=e=-1;
 	VF=0;
     d=3;// Bug correct v4
@@ -270,6 +101,142 @@ class MeshPointBase { public:
    }
 
 
+
+  // ------- 2D mesh
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll,const R2 &NN,int iedge)
+   {
+     P.x=P2.x; P.y=P2.y; P.z=0;
+     PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
+     T2=&K.T;
+     Th2=&K.Vh.Th;
+     region = T2->lab;
+     label = ll;
+     v=f=-1;
+     e=iedge;
+     t=(*Th2)(T2);
+     throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
+     N.x=NN.x; N.y=NN.y; N.z=0;
+     Nt=R3(0.,0.,1.);
+     VF=0;
+     d=2;
+     dHat=2;
+   }
+  void set(const Mesh2 & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle2 & aK,int ll,const R2 &NN,int iedge,int VFF=0)
+   {
+     P.x=P2.x; P.y=P2.y; P.z=0;
+     PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
+     T2=&aK;
+     Th2=&aTh;
+     region = T2->lab;
+     label = ll;
+     v=f=-1;
+     e=iedge;
+     t=(*Th2)(T2);
+     throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
+     N.x=NN.x; N.y=NN.y; N.z=0;
+     Nt=R3(0.,0.,1.);
+     VF=VFF;
+     d=2;
+     dHat=2;
+   }
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll)
+   {
+     P.x=P2.x; P.y=P2.y; P.z=0;
+     PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
+     T2=&K.T;
+     Th2=&K.Vh.Th;
+     region = T2->lab;
+     label = ll;
+     t=(*Th2)(T2);
+     v=f=e=-1;
+     N=R3();
+     Nt=R3(0.,0.,1.);
+     VF=0;
+     d=2;
+     dHat=2;
+   }
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K)   // interpolation: label of the vertex or of the boundary edge
+   {
+     P.x=P2.x; P.y=P2.y; P.z=0;
+     PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
+     T2=&K.T;
+     Th2=&K.Vh.Th;
+     region = T2->lab;
+     v=f=e=-1;
+     Nt=R3(0.,0.,1.);
+     N=R3();
+     VF=0;
+     t=(*Th2)(T2);
+     int ll[3]={0,0,0},kk(0);
+     if ( P_Hat.x<1.e-6) ll[kk++]=1;
+     if ( P_Hat.y<1.e-6) ll[kk++]=2;
+     if ( P_Hat.y+P_Hat.x>0.999999) ll[kk++]=0;
+     if (kk==0) label=0;
+     else if (kk==2)
+      {
+        v = 3-ll[0]-ll[1];// 3 = 0+1+2 opposite vertex
+        label=(*T2)[v].lab;
+      }
+     else
+      {
+        e = ll[0];
+        int ib = Th2->BoundaryEdgeOfElement(t,e);
+        label= ib>=0 ? Th2->be(ib).lab : 0;
+      }
+     d=2;
+     dHat=2;
+   }
+  void set(const  Mesh2 &aTh, const R2 &P2,const R2 & P_Hat,const  Triangle2 & aK,const int ll,bool coutside=false)
+   {
+     P.x=P2.x; P.y=P2.y; P.z=0;
+     PHat.x=P_Hat.x; PHat.y=P_Hat.y; PHat.z=0.;
+     T2=&aK;
+     Th2=&aTh;
+     region = T2->lab;
+     label = ll;
+     t= aTh(aK);
+     v=f=e=-1;
+     outside=coutside;
+     VF=0;
+     d=2;
+     dHat=2;
+     Nt=R3(0.,0.,1.);
+     N=R3();
+   }
+  void setP(const Mesh2 * pTh,int tt,int ss)
+   {
+     T2=&(*pTh)[tt];
+     const Mesh2::Vertex & V=(*T2)[ss];
+     P.x=V.x; P.y=V.y; P.z=0;
+     PHat.x=R2::KHat[ss].x; PHat.y=R2::KHat[ss].y; PHat.z=0;
+     Th2=pTh;
+     region = T2->lab;
+     label = V.lab;
+     t=tt;
+     f=e=-1;
+     v=ss;
+     VF=0;
+     d=2;
+     dHat=2;
+     Nt=R3(0,0,1.);
+     N=R3();
+   }
+  void change(const R2 & PH,const Triangle2 & tt,int ll)
+   {
+     T2= &tt;
+     PHat.x=PH.x; PHat.y=PH.y; PHat.z=0;
+     R2 PP=(*T2)(PH);
+     P.x=PP.x; P.y=PP.y; P.z=0;
+     region = T2->lab;
+     label = ll;
+     t=(*Th2)(T2);
+     v=f=e=-1;
+     VF=0;
+     d=2;
+     dHat=2;
+     Nt=R3(0,0,1.);
+     N=R3();
+   }
 
   // ------- 3D volume
   void set(const R3 &P2,const R3 & P_Hat,const  baseFElement3 & K,int ll,const R3 &NN,int iface)
@@ -318,7 +285,7 @@ class MeshPointBase { public:
      Th3=&K.Vh.Th;
      region = T3->lab;
      label = ll;
-     t=(*Th)(T);
+     t=(*Th3)(T3);
      v=f=e=-1;
      N=R3();
      Nt=R3();
@@ -347,7 +314,7 @@ class MeshPointBase { public:
      else if (kk==3)
       {
 	 v = 6-ll[0]-ll[1]-ll[2];// 3 = 0+1+2 sommet oppose
-	 label=(*T)[v].lab;
+	 label=(*T3)[v].lab;
       }
      else  {
        //  on edge
@@ -462,7 +429,7 @@ class MeshPointBase { public:
         region = TS->lab;
         label = ll;
         v=f=-1;
-        t=(*Th)(T);
+        t=(*ThS)(TS);
         e=iedge;
         throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -483,7 +450,7 @@ class MeshPointBase { public:
         region = TS->lab;
         label = ll;
         v=f=-1;
-        t=(*Th)(T);
+        t=(*ThS)(TS);
         e=iedge;
       //  throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         Nt = TS->NormalTUnitaire();//
@@ -535,7 +502,7 @@ class MeshPointBase { public:
         if (kk==0) label=0;
         else if (kk==2) {
           v = 3-ll[0]-ll[1];// 3 = 0+1+2 sommet oppose
-          label=(*T)[v].lab;
+          label=(*TS)[v].lab;
         }
         else  {
           //  e = ll[0];
@@ -670,7 +637,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         region = TS->lab;
         label = ll;
         v=f=e=-1;
-        t=(*Th)(T);
+        t=(*ThL)(TL);
         v=ipoint;// correction FH juin 2021
         throwassert( Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -689,7 +656,7 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
         region = TS->lab;
         label = ll;
         v=f=e=-1;
-        t=(*Th)(T);
+        t=(*ThL)(TL);
         v=ipoint;// correction FH juin 2021
         throwassert( ipoint <0 || Abs( (NN,NN) -1.0) < 1e-5 );
         N=NN;
@@ -799,25 +766,22 @@ void set(const R3 &P2,const R1 & P_Hat,const baseFElementL & K,int ll,const R3 &
 };
 class MeshPoint : public MeshPointBase { public:
   MeshPointBase other;
+  // 2D mesh (Mesh2)
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll,const R2 &NN,int iedge) {
+     MeshPointBase::set(P2,P_Hat,K,ll,NN,iedge); }
+  void set(const Mesh2 & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle2 & aK,int ll,const R2 &NN,int iedge,int VFF=0) {
+     MeshPointBase::set(aTh,P2,P_Hat,aK,ll,NN,iedge,VFF); }
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K,int ll) {
+     MeshPointBase::set(P2,P_Hat,K,ll); }
+  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement2 & K) {
+     MeshPointBase::set(P2,P_Hat,K); }
+  void set(const  Mesh2 &aTh, const R2 &P2,const R2 & P_Hat,const  Triangle2 & aK,const int ll,bool coutside=false) {
+     MeshPointBase::set(aTh,P2,P_Hat,aK,ll,coutside); }
+  void setP(const Mesh2 * pTh,int tt,int ss) {
+     MeshPointBase::setP(pTh,tt,ss); }
+  void change(const R2 & PH,const Triangle2 & tt,int ll) {
+     MeshPointBase::change(PH,tt,ll); }
   void unset() {  MeshPointBase::unset(); }
-  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement & K,int ll,const R2 &NN,int iedge) {
-     MeshPointBase::set(P2,P_Hat,K,ll,NN,iedge);
-     }
-  void set(const Mesh & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle & aK,int ll,const R2 &NN,int iedge) {
-    MeshPointBase::set(aTh,P2,P_Hat,aK,ll,NN,iedge);
-    }
-  void set(const Mesh & aTh,const R2 &P2,const R2 & P_Hat,const  Triangle & aK,int ll,const R2 &NN,int iedge,int VFF) {
-    MeshPointBase::set(aTh,P2,P_Hat,aK,ll,NN,iedge,VFF);
-    }
-  void set(const R2 &P2,const R2 & P_Hat,const  baseFElement & K) {
-     MeshPointBase::set(P2,P_Hat,K);
-     
-    }
-  void set(const  Mesh &aTh, const R2 &P2,const R2 & P_Hat,const  Triangle & aK,
-           const int ll,bool coutside=false) {
-      MeshPointBase::set(aTh,P2,P_Hat,aK,ll,coutside);
-    
-           }
 
   // 3D volume
   void set(const R3 &P2,const R3 & P_Hat,const  baseFElement3 & K,int ll,const R3 &NN,int iedge) {
@@ -897,15 +861,9 @@ class MeshPoint : public MeshPointBase { public:
   void set(R x=0.0,R y=0.0,R z=0.0) {
      MeshPointBase::set(x,y,z);
      }
-  void change(const R2 & PH,const Triangle & tt,int ll) {
-     MeshPointBase::change(PH,tt,ll);
-      }
     void change(const R3 & PH,const Tet & tt,int ll) {
 	MeshPointBase::change(PH,tt,ll);
      }
-  void setP(const Mesh * pTh,int tt,int ss) {
-      MeshPointBase::setP(pTh,tt,ss);
-       }
   void setP(const Mesh3 * pTh,int tt,int ss) {  // 3D volume
       MeshPointBase::setP(pTh,tt,ss);
        }
@@ -920,21 +878,21 @@ class MeshPoint : public MeshPointBase { public:
       return T == mp.T &&  P.x == mp.P.x && P.y == mp.P.y
           && P.z == mp.P.z ;}
   bool  SetAdj() {// for jump, mean , etc ...
-      if( d==2) {
-          if (!(Th && T && t >=0 && e>=0)) return false;//  modif
+      if (d==2 && T2) {    // 2D mesh
+          if (!(Th2 && t >=0 && e>=0)) return false;
           if(VF==0)
           {
+              static const int nve[3][2] = {{1,2},{2,0},{0,1}};    // vertices of the edges of a triangle
               int ieo=e,to=t,ie=e;
-              
-              t=Th->ElementAdj(t,ie);
-              if ( t == to && t >= 0 ) return false;
+              int ta=Th2->ElementAdj(t,ie);
+              if ( ta < 0 || ta == to ) return false;    // boundary edge
+              t=ta;
               e=ie;
-              int io0=VerticesOfTriangularEdge[ieo][0];
-              //     int io1=VerticesOfTriangularEdge[ieo][1];
-              int i0=VerticesOfTriangularEdge[e][0];
-              int i1=VerticesOfTriangularEdge[e][1];
-              T= &(*Th)[t];
-              region = T->lab;
+              int io0=nve[ieo][0];
+              int i0=nve[e][0];
+              int i1=nve[e][1];
+              T2= &(*Th2)[t];
+              region = T2->lab;
               R l[3];
               l[1]=PHat.x;
               l[2]=PHat.y;
@@ -948,18 +906,17 @@ class MeshPoint : public MeshPointBase { public:
               gsens = -gsens;
           }
           else
-          { //
-              VF = 1 + VF%2;
-              ffassert(0); // a faire
-          }}
-      else if (d==3)
+              ffassert(0);
+          return true;
+      }
+      if (d==3)
       { //  long region, t,v,f,e,gsens; // triangle,vertex, face or edge
 
           if( dHat==1)
               if(VF==0)
               {
                   int ieo=v,to=t,ie=v;
-                  t=ThS->ElementAdj(t,ie);
+                  t=ThL->ElementAdj(t,ie);
                   if ( t == to ||  t <  0 ) { t=to; return false;}
                   v=ie;
                   TL = &(*ThL)[t];
@@ -1011,7 +968,7 @@ class MeshPoint : public MeshPointBase { public:
               }
              
           }
-          if( dHat==3)
+          else if( dHat==3)
           {
               if (!(Th3 && T3 && t >=0 && f>=0)) return false;//  modif
               if(VF==0)

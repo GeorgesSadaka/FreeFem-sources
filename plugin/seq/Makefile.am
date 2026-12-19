@@ -49,12 +49,16 @@ LIST_COMPILE=myfunction.$(DYLIB_SUFFIX) BernardiRaugel.$(DYLIB_SUFFIX) \
 	Element_P2bulle3.$(DYLIB_SUFFIX) \
 	Element_P2pnc.$(DYLIB_SUFFIX) SaveHB.$(DYLIB_SUFFIX) IncompleteCholesky.$(DYLIB_SUFFIX) \
 	Schur-Complement.$(DYLIB_SUFFIX) biofunc.$(DYLIB_SUFFIX) mat_edgeP1.$(DYLIB_SUFFIX) \
-	geophysics.$(DYLIB_SUFFIX) CircumCenter.$(DYLIB_SUFFIX) MatD-VFP0.$(DYLIB_SUFFIX) \
+	geophysics.$(DYLIB_SUFFIX) CircumCenter.$(DYLIB_SUFFIX) \
 	meshtools.$(DYLIB_SUFFIX) Helmholtz_FD.$(DYLIB_SUFFIX)  Element_P3pnc.$(DYLIB_SUFFIX) \
 	vortextools.$(DYLIB_SUFFIX)  MatrixMarket.$(DYLIB_SUFFIX) Element_P3nc.$(DYLIB_SUFFIX) \
 	plotPDF.$(DYLIB_SUFFIX) Element_P2pnc_3d.$(DYLIB_SUFFIX) Element_P3pnc_3d.$(DYLIB_SUFFIX) \
 	Element_P1nc_3d.$(DYLIB_SUFFIX) Element_PkLagrange.$(DYLIB_SUFFIX) \
-	GrundmannMoller.$(DYLIB_SUFFIX)
+	GrundmannMoller.$(DYLIB_SUFFIX) \
+	FreeVol.$(DYLIB_SUFFIX) FreeVol_advection.$(DYLIB_SUFFIX) FreeVol_igd.$(DYLIB_SUFFIX) \
+	FreeVol_euler.$(DYLIB_SUFFIX) FreeVol_swtopo.$(DYLIB_SUFFIX) FreeVol_bbm.$(DYLIB_SUFFIX) \
+	FreeVol_advectiondm.$(DYLIB_SUFFIX) FreeVol_igddm.$(DYLIB_SUFFIX) \
+	FreeVol_eulerdm.$(DYLIB_SUFFIX) FreeVol_swtopodm.$(DYLIB_SUFFIX) FreeVol_bbmdm.$(DYLIB_SUFFIX)
 
 
 # FFCS - some libraries are skipped because the corresponding tool is deactivated.
@@ -100,7 +104,7 @@ allheaders=../../src/fflib/AddNewFE.h ../../src/fflib/AFunction_ext.hpp ../../sr
 	../../src/Graphics/getprog-unix.hpp ../../src/Graphics/glrgraph.hpp ../../src/femlib/gmres.hpp				\
 	../../src/femlib/GQuadTree.hpp ../../src/femlib/HashTable.hpp ../../src/femlib/HeapSort.hpp ../../src/fflib/InitFunct.hpp	\
 	../../src/fflib/ffapi.hpp ../../src/femlib/Label.hpp ../../src/fflib/lex.hpp ../../src/fflib/lgfem.hpp			\
-	../../src/fflib/lgmesh3.hpp ../../src/fflib/lgsolver.hpp ../../src/lglib/lg.tab.hpp ../../src/femlib/libmeshb7.h		\
+	../../src/fflib/lgmesh3.hpp ../../src/fflib/lgsolver.hpp ../../src/fflib/DistributedMesh.hpp ../../src/fflib/DistributedFESpace.hpp ../../src/lglib/lg.tab.hpp ../../src/femlib/libmeshb7.h		\
 	../../src/Algo/LineSearch.hpp ../../src/femlib/MatriceCreuse.hpp ../../src/femlib/MatriceCreuse_tpl.hpp			\
 	../../src/femlib/Mesh1dn.hpp ../../src/femlib/Mesh2dn.hpp ../../src/bamglib/Mesh2.h ../../src/femlib/Mesh3dn.hpp		\
 	../../src/femlib/MeshSn.hpp ../../src/femlib/MeshLn.hpp   												\
@@ -127,7 +131,9 @@ allheaders=../../src/fflib/AddNewFE.h ../../src/fflib/AFunction_ext.hpp ../../sr
 	../../src/femlib/VirtualSolverSparseSuite.hpp \
 	../../src/femlib/HashMatrix.hpp \
 	../../src/femlib/MatriceElementaire.hpp \
-	../../src/femlib/DataFindBoundary.hpp
+	../../src/femlib/DataFindBoundary.hpp \
+	../../src/fflib/fvdualmesh.hpp \
+	../../src/fflib/FreeVol.hpp ../../src/fflib/FreeVolDualMesh.hpp
 
 if ENABLE_FFCS
 include.done: $(allheaders)

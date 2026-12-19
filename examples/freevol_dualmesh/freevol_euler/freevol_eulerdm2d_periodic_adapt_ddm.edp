@@ -1,0 +1,128 @@
+// the Euler system of gas dynamics in 2D (mesh) by finite volumes on the dual mesh of F. Bouchut, periodic,
+//   parallel on a native distributed mesh (Dmesh2) with the distributed adaptation of the mesh, no global mesh
+//   during the computation: the parallel version of freevol_eulerdm2d_periodic_adapt.edp:
+//   rho_t + div(rho u) = 0, (rho u)_t + div(rho u (x) u + p I) = 0, E_t + div((E + p) u) = 0,
+//   p = (gamma-1)(E - rho |u|^2/2)
+//   gamma = 1.4 (parameters=[gamma]), on the unit square periodic in x and y, up to t = Tf (0.3)
+//   data (macro case, here 2DPeriodicWave; the data of the cases: freevol_eulerdm_cases_2D.idp, included after
+//   macro case()):
+//   - 2DPeriodicConstant: a constant state (rho = 1, u = (1, 0.5), p = 1): it stays constant (also after the
+//     adaptations: remapP1ddm keeps the constants)
+//   - 2DPeriodicWave: a periodic wave rho = 1+0.2 sin(2 pi (x+y)), u = (1, 0.5), p = 1: the mass, the momentum and
+//     the energy are conserved exactly, also by the adaptations
+//   the numerical flux: HLLC (nfl of the case, option -nf)
+//   distribution: Dmesh2 Th = distribute(ThG, overlap=2*order-1, periodic=[[1,x],[3,x],[2,y],[4,y]]) (ThG: the mesh
+//   of the case; any partition, metis by default: the 2 sides of a pair may be on different processes, a process
+//   with a vertex of a periodic side has the triangles around its copies too, glued by fvscheme(..., periodic=));
+//   the dual mesh Thstar = builddualmesh(Th) of the local mesh (its cut edges: label -111111)
+//   scheme: P1 unknowns (one value per vertex = the mean on its control volume, the dual of F. Bouchut, fespace
+//   VhK(Th, [P1,P1,P1,P1]) given directly to fvscheme and fluxupdate), eq="eulerdm", MUSCL (order 2) and Heun in
+//   time; the time step the min on all the processes; Mat AK(VhK, owned=true): exchange(AK, rhor[], scaled=true)
+//   gives the overlap vertices the flux balances of their process
+//   adaptation (every nadapt iterations), distributed:
+//   - Dmesh2 ThOld = Th (the old mesh kept), Th = adaptmeshddm(Th, rho, ..., periodic=...): the owned triangles of
+//     each process remeshed, then the interfaces by bands of triangles, then a band around the periodic sides (the 2
+//     sides discretized in the same way), then the mesh cut again between all the processes and the overlap built by
+//     the neighbours (2*order-1 layers, the Dmesh2 kept periodic)
+//   - remapP1ddmBuild(ThOld, Th, R) + remapP1ddmApply: the 4 components together (the same limiter), the limited
+//     affine reconstruction on the owned old control volumes integrated exactly on the new ones (the sums |C_i| U_i
+//     conserved exactly, no new extremum), and the boundary data in the same way; then the new Mat AK,
+//     Thstar = builddualmesh(Th) (fvscheme rebuilds itself), exchange of U
+//   the plots: rho on the control volumes of all the processes in one window (comm=)
+//   at the end: the conservation of the mass, the momentum and the energy (the sums |C_i| U_i over the processes,
+//   each control volume once: D[] = Th.ownedvertices, 1 on the vertices of this process), the bounds of rho
+// options: -adapt (1, or 0: fixed mesh), -n (segments per side, 32), -nadapt (20), -err (0.01), -hmin (0.02),
+//          -hmax (0.05), -Tf (0.3), -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2),
+//          -lim (limiter, 1), -nw: no plot
+// run: ff-mpirun -np 4 freevol_eulerdm2d_periodic_adapt_ddm.edp -wg
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed 2D mesh; remapP1ddmBuild/Apply/Free
+include "getARGV.idp"
+// cases: 2DPeriodicConstant, 2DPeriodicWave
+IFMACRO(!case)
+  macro case() 2DPeriodicWave// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_eulerdm_cases_2D.idp"// the data of the case (gamma, the mesh ThG, rho0, u0, v0, p0, Tf, bbsw, labBC, ...)
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 2D dual periodic adapted" : "euler 2D dual periodic fixed";
+nfl=getARGV("-nf",nfl); int order=getARGV("-order",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real erru=getARGV("-err",0.01), hmin=getARGV("-hmin",0.02), hmax=getARGV("-hmax",0.05);
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+
+macro ThPeriodicity()[[1,x],[3,x],[2,y],[4,y]]// EOM the periodic sides: 1 and 3 (in x), 2 and 4 (in y)
+Dmesh2 Th = distribute(ThG, overlap = 2*order-1, periodic = ThPeriodicity);// overlap: 2*order-1 layers on the dual
+func PK = [P1,P1,P1,P1];
+meshdual Thstar = builddualmesh(Th);       // the dual mesh of the local mesh
+fespace VhK(Th, PK);
+fespace Vh(Th, P1);
+Mat AK(VhK, owned=true);                    // the exchange of the 4 components on the overlap
+fespace Phstar(Thstar, P0);                // the plots on the control volumes
+Vh D;                                      // Th.ownedvertices as a function (the sums)
+D[] = Th.ownedvertices;
+VhK [rho,rhou,rhov,E]=[rho0,rho0*u0,rho0*v0,.5*rho0*(u0^2+v0^2)+p0/(gamma-1.)],[rhoBC,rhouBC,rhovBC,EBC]=[0,0,0,0],
+  [rhor,rhour,rhovr,Er]=[0,0,0,0];
+VhK [rhop,rhoup,rhovp,Ep];// for the Heun scheme
+real mass0, momentumx0, momentumy0, energy0;// the sums |C_i| U_i on the vertices of the processes (D)
+{ real[int] cv = Thstar.cvarea, U(4); cv = cv .* D[];
+  Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = E; real[int] Ul = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[]];
+  mpiAllReduce(Ul,U,mpiCommWorld,mpiSUM); mass0=U[0]; momentumx0=U[1]; momentumy0=U[2]; energy0=U[3]; }
+real[int] params = [gamma];
+// labBC of the case: no effect on the periodic boundaries; the interfaces (-111111): Neumann
+fvscheme FV([rho,rhou,rhov,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params,
+  periodic=ThPeriodicity);// rebuilt after each adaptation
+real tplot = min(dtplot, Tf);// the solution is plotted every dtplot (dt is cut to reach these times)
+{ Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=1,cmm=name+": rho at t = "+t,ddmborder=0,comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    Dmesh2 ThOld = Th;                     // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, rho, err=erru, hmin=hmin, hmax=hmax, periodic=ThPeriodicity);
+    { Mat An(VhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(ThOld, Th, Rmap);      // the parallel conservative transfer: the geometry once
+    remapP1ddmApply(Rmap, rho[], UNew);    // the 4 components together (the same limiter)
+    remapP1ddmApply(Rmap, rhoBC[], UBCNew);// the boundary values, in the same way
+    remapP1ddmFree(Rmap);
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme finds it
+    D = 0; D[] = Th.ownedvertices;
+    [rho,rhou,rhov,E] = [0,0,0,0]; rho[] = UNew;
+    exchange(AK, rho[], scaled=true);        // the overlap vertices: the values of their process
+    [rhoBC,rhouBC,rhovBC,EBC] = [0,0,0,0]; rhoBC[] = UBCNew;
+    exchange(AK, rhoBC[], scaled=true);
+    [rhor,rhour,rhovr,Er] = [0,0,0,0]; [rhop,rhoup,rhovp,Ep] = [0,0,0,0];// on the new mesh
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [rho,rhou,rhov,E], [rhor,rhour,rhovr,Er], [rhoBC,rhouBC,rhovBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, rhor[], scaled=true);       // the flux balances of the overlap vertices: the ones of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  if (t > tplot - 1e-10) {
+    { Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=0,cmm=name+": rho at t = "+t,ddmborder=0,
+      comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plot of rho
+{ Vh rhos=rho; Phstar w=rhos; plot(w,value=1,wait=1,cmm=name+": rho at t = "+t,ddmborder=0,comm=mpiCommWorld); }
+{ real[int] cv = Thstar.cvarea, U(5); cv = cv .* D[];// the sums |C_i| U_i (D: each vertex once)
+  Vh w0 = rho, w1 = rhou, w2 = rhov, w3 = E; real[int] Ul = [cv'*w0[], cv'*w1[], cv'*w2[], cv'*w3[], D[].sum];
+  mpiAllReduce(Ul,U,mpiCommWorld,mpiSUM);
+  Vh rhof=rho; real rminl=rhof[].min, rmaxl=rhof[].max, rmin, rmax;
+  mpiAllReduce(rminl,rmin,mpiCommWorld,mpiMIN); mpiAllReduce(rmaxl,rmax,mpiCommWorld,mpiMAX);
+  if (mpirank == 0) {
+    cout << name << " (" << mpisize << " processes, case " << Stringification(case) << ", order " << order
+         << "): t = " << t << " , " << it << " steps , " << int(U[4]+0.5) << " vertices" << endl;
+    cout << "  conservation (mass, momentum x, momentum y, energy): " << U[0]-mass0 << " " << U[1]-momentumx0 << " "
+         << U[2]-momentumy0 << " " << U[3]-energy0 << endl;
+    cout << "  min rho " << rmin << " , max rho " << rmax << endl;
+  }
+}

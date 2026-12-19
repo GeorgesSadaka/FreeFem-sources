@@ -21,10 +21,10 @@
 // E-MAIL  : frederic.hecht@sorbonne-universite.fr
 // E-MAIL  :  P. Jolivet <pierre.jolivet@enseeiht.fr>
 
-// *INDENT-OFF* //
+/* clang-format off */
 //ff-c++-LIBRARY-dep: parmetis metis mpi
 //ff-c++-cpp-dep:
-// *INDENT-ON* //
+/* clang-format on */
 
 #include <ff++.hpp>
 #include <cmath>
@@ -122,7 +122,7 @@ AnyType ParMETIS_Op<Type, Mesh>::operator()(Stack stack) const {
             for(idx_t j = 0; j < nve; ++j) {
                 int l = j;
                 idx_t m = Th.ElementAdj(k, l);
-                if(k != m && m > 0)
+                if(k != m && m >= 0)
                     adjncy.push_back(m);
             }
             xadg[k + 1 - vtxdist[rank]] = adjncy.size();
@@ -173,10 +173,10 @@ AnyType ParMETIS_Op<Type, Mesh>::operator()(Stack stack) const {
 }
 
 static void Load_Init() {
-    Global.Add("parmetis", "(", new ParMETIS<long, Mesh>);
-    Global.Add("parmetis", "(", new ParMETIS<double, Mesh>);
     Global.Add("parmetis", "(", new ParMETIS<long, Mesh3>);
     Global.Add("parmetis", "(", new ParMETIS<double, Mesh3>);
+    Global.Add("parmetis", "(", new ParMETIS<long, Mesh2>);
+    Global.Add("parmetis", "(", new ParMETIS<double, Mesh2>);
 }
 
 LOADFUNC(Load_Init)

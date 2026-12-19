@@ -1,6 +1,6 @@
 #ifndef GETPROG_UNIX_HPP_
 #define GETPROG_UNIX_HPP_
-
+#include "environment.hpp"
 #include "mode_open.hpp"
 #if _WIN32
 #include "ff-win32.cpp"
@@ -15,6 +15,9 @@
 #include "ffapi.hpp"
 #include "strversionnumber.hpp"
 #include <string>
+#include <climits>    // PATH_MAX
+#include <cstdlib>    // realpath, setenv
+#include <cstring>    // strchr
 
 extern long mpirank;
 extern long verbosity;
@@ -114,6 +117,20 @@ check_plugin=0; // no pluging to check ..
   bool ch2edpdir = false;
   if(argc)
     prognamearg = argv[0];
+#ifndef _WIN32
+  // the directory of this FreeFem++ first in the PATH: its ffglut (popen) and its ffmedit (plugin medit) are
+  // used, also when another FreeFEM is in the PATH (no -glut, no meditff= needed)
+  if (argc && argv[0] && strchr(argv[0], '/')) {
+    char absprog[PATH_MAX];
+    if (realpath(argv[0], absprog)) {
+      string dir(absprog);
+      dir = dir.substr(0, dir.rfind('/'));
+      const char *oldpath = getenv("PATH");
+      string newpath = oldpath ? dir + ":" + oldpath : dir;
+      setenv("PATH", newpath.c_str(), 1);
+    }
+  }
+#endif
 
   if (prognamearg) { // FH add to remove ffglut in case of -nw or -nw.exe , mpi ,mpi.exp program FH juin 2014 - april 2017
     int l = strlen(prognamearg);
@@ -198,6 +215,9 @@ check_plugin=0; // no pluging to check ..
         noffglut = false;
         NoGraphicWindow = false;
         }
+      }
+      else if (strcmp(argv[i], "-rc") == 0 && i + 1 < argc) {
+          EnvironmentInsert("init-files",argv[++i],"$");
       }
       else if (strcmp(argv[i], "-check_plugin") == 0 && i + 1 < argc) {
           check_plugin=argv[++i];
@@ -328,7 +348,8 @@ check_plugin=0; // no pluging to check ..
     cout << "\t-fglut: [filename]  redirect graphics in file" << endl;
     cout << "\t-glut:  [command]   use custom glut" << endl;
     cout << "\t-gff:   [command]   use custom glut (with space quoting)" << endl;
-    cout << "\t-check_plugin [plugin1,plugin2,...]        just try if this plugins are correct" <<endl;
+    cout << "\t-rc:   init-pref file to  change loadpath or includepath " << endl;
+      cout << "\t-check_plugin [plugin1,plugin2,...]        just try if this plugins are correct" <<endl;
     cout << "\t-?:                 show help" << endl << endl;
 
     if (noffglut) cout << "without default ffglut: " << ffglut << endl;

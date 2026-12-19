@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
   // some verification
   NoMeshReconstruction = fmeshr != nullptr;
   if (!fmeshback) fmeshback = fmeshr;
-  fileout = fmeshout || fam || fnopo || fftq || fam || famdba || famfmt || wbb || wBB;
+  fileout = fmeshout || fam || fnopo || fftq || fmsh || famdba || famfmt || wbb || wBB;
   if (!fileout && !foM) {
     cerr << " No Output file a given " << endl;
     MeshError(1);
@@ -428,7 +428,7 @@ int main(int argc, char **argv) {
     exit(3);
   }
   if (iso) anisomax = 1;
-  if (!(fmetrix || fMbb)) NbSmooth = 0;    // no metric -> no smoothing
+  if (!(fmetrix || fMbb || fMBB)) NbSmooth = 0;    // no metric -> no smoothing (-MBB gives a metric as -Mbb)
   if (!rbb)                                // to set the rbb filename by default
     rbb = fMbb;
   if (!rBB)    // to set the rbb filename by default
@@ -572,8 +572,8 @@ int main(int argc, char **argv) {
         MeshError(99);
       }
       assert(lsolBB == BTh.nbv);
-      BTh.IntersectConsMetric(solMBB, nbsolBB, nullptr, hmin, hmax, sqrt(err) * coef, 1e30,
-                              AbsError ? 0.0 : CutOff, nbjacoby, Rescaling, ChoiseHessien);
+      BTh.IntersectConsMetric(solMBB, nbsolBB, typesolsBB, hmin, hmax, sqrt(err) * coef, 1e30,
+                              AbsError ? 0.0 : CutOff, nbjacoby, Rescaling, power, ChoiseHessien);
       if (!rBBeqMBB) delete[] solMBB, solMBB = nullptr;
     }
 
@@ -712,11 +712,13 @@ int main(int argc, char **argv) {
           Int4 iBB2 = nbfieldBB * i2;
           Int4 j = 0;
 
-          for (j = 0; j < nbfieldbb; j++)
-            *fbb << " " << (a[0] * solbb[ibb0++] + a[1] * solbb[ibb1++] + a[2] * solbb[ibb2++]);
+          if (fbb)    // -wbb may be absent while a bb file was read (rbb defaults to the -Mbb file)
+            for (j = 0; j < nbfieldbb; j++)
+              *fbb << " " << (a[0] * solbb[ibb0++] + a[1] * solbb[ibb1++] + a[2] * solbb[ibb2++]);
 
-          for (j = 0; j < nbfieldBB; j++)
-            *fBB << " " << (a[0] * solBB[iBB0++] + a[1] * solBB[iBB1++] + a[2] * solBB[iBB2++]);
+          if (fBB)
+            for (j = 0; j < nbfieldBB; j++)
+              *fBB << " " << (a[0] * solBB[iBB0++] + a[1] * solBB[iBB1++] + a[2] * solBB[iBB2++]);
 
           if (fbb) *fbb << endl;
           if (fBB) *fBB << endl;

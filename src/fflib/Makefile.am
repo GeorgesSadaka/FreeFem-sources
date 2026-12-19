@@ -29,12 +29,12 @@ noinst_LIBRARIES=libff.a
 libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	AFunction.cpp AFunction2.cpp \
 	array_long.cpp array_real.cpp array_complex.cpp \
-	lex.cpp lgmesh.cpp lgmesh3.cpp \
-	CodeAlloc.cpp lgmat.cpp global.cpp \
+	lex.cpp lgmesh.cpp lgmesh3.cpp lgmesh2bamg.cpp lgmesh2tools.cpp \
+	CodeAlloc.cpp lgmat.cpp DistributedFESpace.cpp global.cpp \
 	../femlib/Drawing.cpp ../femlib/gibbs.cpp \
 	../femlib/CheckPtr.cpp ../femlib/fem.cpp \
-	../femlib/QuadratureFormular.cpp ../femlib/FESpace.cpp \
-	../femlib/Element_RT.cpp ../femlib/mshptg.cpp ../femlib/FQuadTree.cpp \
+	../femlib/QuadratureFormular.cpp \
+	../femlib/mshptg.cpp ../femlib/FQuadTree.cpp \
 	../bamglib/QuadTree.cpp ../bamglib/R2.cpp ../bamglib/Meshio.cpp \
 	../bamglib/Mesh2.cpp ../bamglib/Metric.cpp ../femlib/BamgFreeFem.cpp \
 	../bamglib/MeshDraw.cpp ../bamglib/MeshGeom.cpp \
@@ -43,9 +43,9 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../bamglib/MeshWrite.cpp problem.cpp mt19937ar.cpp \
 	../Graphics/DefColor.cpp \
 	InitFunct.cpp ../Algo/lgalgo.cpp \
-	../femlib/Element_P2h.cpp load.cpp lgfem.cpp AFunction.hpp AnyType.hpp \
+	load.cpp lgfem.cpp AFunction.hpp AnyType.hpp \
 	error.hpp ../femlib/gmres.hpp InitFunct.hpp lex.hpp lgfem.hpp lgmesh3.hpp \
-	lgmesh.hpp lgsolver.hpp \
+	lgmesh.hpp lgsolver.hpp DistributedMesh.hpp DistributedFESpace.hpp \
 	Operator.hpp problem.hpp Serialize.hpp showverb.hpp String.hpp \
 	throwassert.hpp versionnumber.hpp  CodeAlloc.hpp \
 	array_init.hpp  array_tlp.hpp array_resize.hpp \
@@ -64,7 +64,6 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../femlib/MeshLn.cpp \
 	../femlib/GQuadTree.cpp \
 	../femlib/libmeshb7.c \
-	glumesh2D.cpp \
 	PlotStream.hpp \
 	endian.hpp \
 	ff++.hpp \
@@ -86,7 +85,8 @@ libff_a_SOURCES2=  UMFPack_Solver.cpp \
 	../femlib/SolverSkyLine.hpp \
 	../femlib/VirtualSolverSparseSuite.hpp \
 	../femlib/VirtualSolverSkyLine.hpp \
-	msh3.cpp msh3.hpp renumb.hpp
+	fvdualmesh.hpp fvdualmesh.cpp msh3.cpp msh3.hpp renumb.hpp \
+	FreeVol.cpp FreeVol.hpp FreeVolDualMesh.hpp barycentermesh.cpp ffhelp.cpp
 
 libff_a_SOURCES=$(libff_a_SOURCES2)  strversionnumber.cpp
 

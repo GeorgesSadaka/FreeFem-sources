@@ -1,0 +1,120 @@
+// Euler equations of gas dynamics in 1D (meshL) by finite volumes on the median dual mesh, parallel on a native
+//   distributed mesh (DmeshL) with the distributed adaptation of the mesh, no global mesh during the computation:
+//   the parallel version of freevol_eulerdm1d_adapt.edp (P1 unknowns on Th, one control volume of
+//   Thstar = builddualmesh(Th) per vertex)
+//   rho_t + (rho u)_x = 0, (rho u)_t + (rho u^2 + p)_x = 0, E_t + ((E + p) u)_x = 0, p = (gamma-1)(E - rho u^2/2)
+// cases (macro case, the data in freevol_eulerdm_cases_1D.idp): the Riemann problems 1DSod, 1DLax, 1DToro123 (two
+//   rarefactions), 1DCollision (two shocks) on [0,1], a left and a right state separated at x = 0.5, Neumann at both
+//   ends (the waves stay inside), with their exact solution
+// distribution: DmeshL Th = distribute(ThG, overlap=2*order-1); meshdualL Thstar = builddualmesh(Th); Mat AK(VhK,
+//   owned=true): the exchanges (1 on the vertices of this process, Th.ownedvertices)
+// each time step: fvscheme(..., eq="eulerdm"), MUSCL and Heun; the time step the min on all the processes, the
+//   residual of the overlap vertices: the one of their process (exchange)
+// adaptation (every nadapt steps): DmeshL ThOld = Th, Th = adaptmeshddm(Th, rho, ...) (each process remeshes its
+//   own pieces), Thstar = builddualmesh(Th), conservative transfer by remapP1ddmBuild(ThOld, Th, R) +
+//   remapP1ddmApply, the new Mat AK
+// the plots (P1 on Th, all the processes in one window, comm=): rho and the exact density; at the end rho, u and
+//   p with the exact ones
+// at the end (int1d(Th) on the owned segments): the mass and energy balance errors (with the fluxes at the ends),
+//   the minimum of rho over all the steps, the L1 errors on rho, u and p (one value per control volume)
+// see also: freevol_eulerdm1d_adapt.edp (sequential), freevol_eulerdm1d_periodic_adapt_ddm.edp
+// options: -adapt (1; 0: fixed mesh), -n (segments, 400), -nadapt (20), -err (0.002), -hmin (L/2000), -hmax (L/50)
+//          (L = 1), -Tf, -order (2 or 1), -nf (numflux: 0 HLL, 1 Rusanov, 2 Suliciu/HLLC; 2), -lim (limiter, 1),
+//          -nw: no plot
+// run: ff-mpirun -np 4 freevol_eulerdm1d_adapt_ddm.edp -wg
+// PARAM -Tf 0.05
+// NBPROC 2
+load "PETSc"// PETSc plugin
+load "adaptmesh_ddm"// adaptmeshddm: the adaptation of a distributed meshL; remapP1ddmBuild/Apply/Free
+include "getARGV.idp"
+// cases: 1DSod, 1DLax, 1DToro123, 1DCollision
+IFMACRO(!case)
+  macro case() 1DSod// the default case (another one: -Dcase=<name> on the command line)
+ENDIFMACRO
+include "freevol_eulerdm_cases_1D.idp"// the data of the case (gamma, Npx, rho0, u0, p0, Tf, ...), the exact solution riemann, exact
+Tf=getARGV("-Tf",Tf);
+bool adapt=getARGV("-adapt",1);
+string name = adapt ? "euler 1D dual adapted" : "euler 1D dual fixed";
+Npx=getARGV("-n",Npx); int order=getARGV("-order",2), nfl=getARGV("-nf",2), lim=getARGV("-lim",1);
+int nadapt=getARGV("-nadapt",20);
+real erru=getARGV("-err",0.002), hmin=getARGV("-hmin",1./2000), hmax=getARGV("-hmax",1./50);
+real t = 0, dt, dtsub, dtl, CFL = 0.5;
+
+meshL ThG = segment(Npx, [x, 0, 0]);// labels: 1 and 2 at the ends (the global mesh, at the start)
+DmeshL Th = distribute(ThG, overlap = 2*order-1);// overlap: the stencil of the scheme
+meshdualL Thstar = builddualmesh(Th);      // the median dual mesh: the control volumes
+fespace VhK(Th,[P1,P1,P1]);
+Mat AK(VhK, owned=true);                   // the exchanges of the unknowns on the overlap
+fespace Vh(Th,P1);
+VhK [rho,rhou,E]=[rho0,rho0*u0,.5*rho0*u0^2+p0/(gamma-1.)],[rhoBC,rhouBC,EBC]=[0,0,0],[rhor,rhour,Er]=[0,0,0];
+VhK [rhop,rhoup,Ep];// for the Heun scheme
+int[int] labBC=[1,1,2,1];// Neumann
+real mass0=int1d(Th)(rho), momentum0=int1d(Th)(rhou), energy0=int1d(Th)(E);// the sums |C_i| U_i
+real rmin=min(rhoL,rhoR);// the minimum of rho over all the steps
+Vh rex, xv=x;// the exact density and the vertices (the centers of the control volumes)
+
+real[int] params=[gamma];
+fvscheme FV([rho,rhou,E],order=order,eq="eulerdm",labelBC=labBC,limiter=lim,numflux=nfl,parameters=params);
+
+real tplot = min(dtplot, Tf);// the next plot time
+{ exact(rex[],xv[],t); Vh rhos=rho; plot(rhos,rex,cmm=name+": rho at t = 0 | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0,comm=mpiCommWorld); }
+int it;
+for (it = 0; t < Tf - 1e-10; it++) {
+  if (adapt && it > 0 && it % nadapt == 0) { // adaptation to the density
+    DmeshL ThOld = Th;                      // the mesh before the adaptation (kept for the transfer)
+    Th = adaptmeshddm(Th, rho, err=erru, hmin=hmin, hmax=hmax);
+    { Mat An(VhK, owned=true); AK = An; }// the exchanges on the new mesh
+    real[int] UNew(1), UBCNew(1);
+    int Rmap = 0;
+    remapP1ddmBuild(ThOld, Th, Rmap);       // the parallel conservative transfer: the geometry once
+    remapP1ddmApply(Rmap, rho[], UNew);      // the 3 components together (the same limiter)
+    remapP1ddmApply(Rmap, rhoBC[], UBCNew);    // the boundary values, in the same way
+    remapP1ddmFree(Rmap);
+    Thstar = builddualmesh(Th);             // the dual of the new local mesh: fvscheme follows it
+    [rho,rhou,E] = [0,0,0]; rho[] = UNew; exchange(AK, rho[], scaled=true);// the overlap: the values of their process
+    [rhoBC,rhouBC,EBC] = [0,0,0]; rhoBC[] = UBCNew; exchange(AK, rhoBC[], scaled=true);
+    [rhor,rhour,Er] = [0,0,0]; [rhop,rhoup,Ep] = [0,0,0];
+    xv = x; rex = 0;                        // on the new mesh
+  }
+  rhop[] = rho[];
+  for (int l = 1; l <= 2; l++) {           // Heun, second order in time
+    dtl = fluxupdate(FV, [rho,rhou,E], [rhor,rhour,Er], [rhoBC,rhouBC,EBC]);
+    mpiAllReduce(dtl, dtsub, mpiCommWorld, mpiMIN);
+    exchange(AK, rhor[], scaled=true);        // the residual of the overlap: the one of their process
+    if (l == 1) { dt = CFL*dtsub; if (t + dt > tplot) dt = tplot - t; }
+    rho[] -= dt*rhor[];
+    if (l == 1) t += dt;
+    if (l == 2) { rho[] += rhop[]; rho[] *= .5; }
+  }
+  { Vh rhos=rho; rmin=min(rmin,rhos[].min); }
+  if (t > tplot - 1e-10) {
+    { exact(rex[],xv[],t); Vh rhos=rho; plot(rhos,rex,cmm=name+": rho at t = "+t+" | xlabel=x | ylabel=rho | legend=numerical,exact",wait=0,comm=mpiCommWorld); }
+    tplot = min(tplot + dtplot, Tf);
+  }
+}
+// the final plots of rho, u and p with the exact solution (P1 on Th), and the errors (one value per
+// control volume, at its vertex: the lumped quadrature)
+Vh rhos=rho, u=rhou/max(rho,1.e-13), p=(gamma-1.)*(E-.5*rhou^2/max(rho,1.e-13)), rhoe, ue, pe;
+for (int i=0;i<Th.nv;i++) { riemann((xv[][i]-x0)/t); rhoe[][i]=rexa; ue[][i]=uexa; pe[][i]=pexa; }
+plot(rhos,rhoe,cmm=name+": rho at t = "+t+" | xlabel=x | ylabel=rho | legend=numerical,exact",wait=1,comm=mpiCommWorld);
+plot(u,ue,cmm=name+": u at t = "+t+" | xlabel=x | ylabel=u | legend=numerical,exact",wait=1,comm=mpiCommWorld);
+plot(p,pe,cmm=name+": p at t = "+t+" | xlabel=x | ylabel=p | legend=numerical,exact",wait=1,comm=mpiCommWorld);
+// the results: int1d(Th) on the owned segments, the extrema on the owned vertices (over the processes)
+real rminl=1e30, rmaxl=-1e30, rmn, rmx, rming;
+real[int] ownv = Th.ownedvertices;// 1 on the vertices of this process
+{ Vh rhof=rho; real[int] notown = ownv, rm = rhof[] .* ownv, rM = rm;// rho on the owned vertices, 0 elsewhere
+  notown = -notown; notown += 1.; rm += 1e30*notown; rM -= 1e30*notown; rminl = rm.min; rmaxl = rM.max; }
+mpiAllReduce(rminl,rmn,mpiCommWorld,mpiMIN); mpiAllReduce(rmaxl,rmx,mpiCommWorld,mpiMAX);
+mpiAllReduce(rmin,rming,mpiCommWorld,mpiMIN);
+// the fluxes at the ends (the waves stay inside): in at x=0 (the left state), out at x=1 (the right state)
+real dm=int1d(Th)(rho)-mass0-(rhoL*uL-rhoR*uR)*t, dq=int1d(Th)(rhou)-momentum0-(rhoL*uL^2+pL-rhoR*uR^2-pR)*t;
+real de=int1d(Th)(E)-energy0-((EL+pL)*uL-(ER+pR)*uR)*t;
+real e1=int1d(Th,qfe=qf1pElump)(abs(rhos-rhoe)), e2=int1d(Th,qfe=qf1pElump)(abs(u-ue)), e3=int1d(Th,qfe=qf1pElump)(abs(p-pe));
+int nvg=Th.nvglobal;
+if (mpirank == 0) {
+  cout << name << " (" << mpisize << " processes, DmeshL, case " << Stringification(case) << ", order " << order
+       << "): t = " << t << " , " << it << " steps , " << nvg << " vertices" << endl;
+  cout << "  conservation (mass, momentum, energy, with the fluxes at the ends): " << dm << " " << dq << " " << de << endl;
+  cout << "  min rho " << rmn << " , max rho " << rmx << " , min rho over all the steps " << rming << endl;
+  cout << "  L1 error on rho = " << e1 << " , on u = " << e2 << " , on p = " << e3 << endl;
+}

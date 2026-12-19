@@ -77,7 +77,10 @@ TESTS_OTHER = APk-AdaptEpsDeltaPk.edp \
 	ppm2rnm.edp \
 	provadxw.edp \
 	ref.edp \
+	RT13d-tests.edp \
 	RT2-ff.edp \
+	RT23d.edp \
+	RT23d-tests.edp \
 	SaveHB_sample_z.edp \
 	SaveHB_sample.edp \
 	shell.edp \
@@ -110,7 +113,8 @@ TESTS_OTHER = APk-AdaptEpsDeltaPk.edp \
 	RT0dc.edp testFE-P1nc3d.edp \
 	test_GrundmannMoller.edp \
 	test_PKLagrange.edp \
-	convergence_PkLagrange3d.edp
+	convergence_PkLagrange3d.edp \
+	convergence_PkLagrangeS.edp
 
 TESTS_FFTW3 = dfft.edp dfft-3d.edp
 
@@ -271,6 +275,7 @@ EXTRA_DIST = *.edp all.edp regtests.edp regtests.m4 cube.msh  ch.pts fig.pgm lg.
 
 freefem++.pref: Makefile
 	echo loadpath = "../../plugin/seq/" > freefem++.pref
+	echo loadpath += "../../plugin/mpi/" >> freefem++.pref
 	echo includepath = "../../idp/" >> freefem++.pref
 
 clean-local:
@@ -283,7 +288,7 @@ makeref.edp: regtests.m4 ../../etc/config/m4/regtests.m4
 	m4 regtests.m4 > makeref.edp
 
 all.edp:
-	mkdir o
+	mkdir -p o
 	@test -f ../../src/bin-win32/FreeFem++.exe && ffpp=../../src/bin-win32/FreeFem++.exe || ffpp=../../src/nw/FreeFem++; \
 	(echo "NoGraphicWindow=true;NoUseOfWait=true;int verbosityy=verbosity;"; \
 	for i in *`ls *.edp|grep -v -E '^(all|regtests|makeref|ref)\.edp$$'` ; do  \
